@@ -161,6 +161,13 @@ public sealed class SpotifyPanel : Grid
         field.Children.Add(fill);
         field.Children.Add(hover);
         field.Children.Add(ring);
+        // Focus: an accent line sweeps out from the centre along the bottom edge.
+        var sweep = new Border
+        {
+            Height = 2, CornerRadius = new CornerRadius(1), Background = Theme.AccentBrush, IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(SearchHeight / 2, 0, SearchHeight / 2, 1),
+        };
+        field.Children.Add(sweep);
 
         // The box itself: no chrome of its own (the layers above are its look).
         _box.PlaceholderText = "Search songs";
@@ -217,6 +224,9 @@ public sealed class SpotifyPanel : Grid
         (_ringShow, var sset) = Motions.Value(c, Motion.FadeIn, 0);
         Anim.VisualOf(hover).StartAnimation("Opacity", Anim.Expr(c, "Clamp(h.v, 0, 1) * (1 - 0.5 * Clamp(f.v, 0, 1))", ("h", hset), ("f", fset)));
         Anim.VisualOf(ring).StartAnimation("Opacity", Anim.Expr(c, "Clamp(f.v, 0, 1)", ("f", fset)));
+        Motions.CentreOrigin(sweep);
+        Anim.VisualOf(sweep).StartAnimation("Scale", Anim.Expr(c, "Vector3(Clamp(f.v, 0, 1), 1, 1)", ("f", fset)));
+        Anim.VisualOf(sweep).StartAnimation("Opacity", Anim.Expr(c, "Clamp(f.v * 1.5, 0, 1)", ("f", fset)));
         Anim.VisualOf(glow).StartAnimation("Opacity", Anim.Expr(c, "Clamp(f.v, 0, 1) * 0.42", ("f", fset)));
         Anim.VisualOf(dimIcon).StartAnimation("Opacity", Anim.Expr(c, "1 - Clamp(f.v, 0, 1)", ("f", fset)));
         Anim.VisualOf(litIcon).StartAnimation("Opacity", Anim.Expr(c, "Clamp(f.v, 0, 1)", ("f", fset)));
@@ -345,12 +355,7 @@ public sealed class SpotifyPanel : Grid
         int index = 0;
         foreach (var section in _vm.Sections)
         {
-            if (section.Header is { } h)
-                _playlistStack.Children.Add(new TextBlock
-                {
-                    Text = h.ToUpperInvariant(), FontFamily = Theme.FontBold, FontWeight = FontWeights.Bold, FontSize = 10.5, CharacterSpacing = 80,
-                    Foreground = Theme.MediaTertiaryText, Margin = new Thickness(2, index == 0 ? 0 : Theme.S2, 0, 2),
-                });
+            if (section.Header is { } h) _playlistStack.Children.Add(SectionHeader(h, first: index == 0));
             var grid = new Grid { ColumnSpacing = Theme.S2, RowSpacing = Theme.S2 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -368,29 +373,89 @@ public sealed class SpotifyPanel : Grid
         }
     }
 
+    /// <summary>A section label: an accent dot, the name in small caps, and a hairline that draws itself out to the right.</summary>
+    private static FrameworkElement SectionHeader(string text, bool first)
+    {
+        var g = new Grid { Margin = new Thickness(2, first ? 0 : Theme.S3, 0, Theme.S1), ColumnSpacing = Theme.S2 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 5, Height = 5, Fill = Theme.AccentBrush, VerticalAlignment = VerticalAlignment.Center });
+        var label = new TextBlock
+        {
+            Text = text.ToUpperInvariant(), FontFamily = Theme.FontBold, FontWeight = FontWeights.Bold, FontSize = 10.5, CharacterSpacing = 90,
+            Foreground = Theme.MediaSecondaryText, VerticalAlignment = VerticalAlignment.Center,
+        };
+        SetColumn(label, 1);
+        g.Children.Add(label);
+        var rule = new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S1, 0, Theme.S2, 0) };
+        SetColumn(rule, 2);
+        g.Children.Add(rule);
+        if (Anim.Enabled)
+        {
+            var c = Anim.VisualOf(rule).Compositor;
+            var (grow, set) = Motions.Value(c, Motion.FadeIn, 0);
+            Anim.VisualOf(rule).StartAnimation("Scale", Anim.Expr(c, "Vector3(Clamp(p.v, 0, 1), 1, 1)", ("p", set)));
+            grow.SetTarget(1, Motion.FadeIn, 0.08);
+        }
+        return g;
+    }
+
+    /// <summary>
+    /// A playlist card: a soft glass gradient with a hairline edge, the cover inset with rounded corners, the name beside
+    /// it. Hovering lifts the card a touch, lights its edge in the accent colour, brightens it and brings in the play
+    /// button; pressing squashes it. The outer element belongs to the staggered entrance, the inner card to the hover.
+    /// </summary>
     private FrameworkElement Tile(SpotifyPlaylist p)
     {
-        var tile = new Grid { Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)), CornerRadius = new CornerRadius(8) };
-        var fill = new Border { Background = Theme.CardHoverBrush };
-        tile.Children.Add(fill);
-        Motions.HoverFade(tile, fill);
-        Motions.PressScale(tile);
-        tile.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(TileHeight) });
-        tile.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var tile = new Grid { Background = Theme.TransparentBrush };
+        var radius = new CornerRadius(10);
+        var sheen = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 1) };
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF), Offset = 0 });
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x0A, 0xFF, 0xFF, 0xFF), Offset = 1 });
+        var card = new Grid
+        {
+            Background = sheen, CornerRadius = radius, BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x16, 0xFF, 0xFF, 0xFF)),
+        };
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(TileHeight) });
+        card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var fill = new Border { Background = Theme.CardHoverBrush, CornerRadius = radius, IsHitTestVisible = false };
         SetColumnSpan(fill, 2);
-        var cover = Cover(p.ImageUrl, TileHeight, 0);
-        tile.Children.Add(cover);
+        card.Children.Add(fill);
+        var edge = new Border { BorderBrush = Theme.AccentGlowBrush, BorderThickness = new Thickness(1), CornerRadius = radius, IsHitTestVisible = false };
+        SetColumnSpan(edge, 2);
+        card.Children.Add(edge);
+        // The card's 1 px border takes 2 px of its height: the cover fits inside it with 5 px all round (not cut off).
+        var cover = Cover(p.ImageUrl, TileHeight - 12, 7);
+        cover.Margin = new Thickness(5);
+        cover.HorizontalAlignment = HorizontalAlignment.Center;
+        cover.VerticalAlignment = VerticalAlignment.Center;
+        card.Children.Add(cover);
         var name = new TextBlock
         {
             Text = p.Name, FontFamily = Theme.FontSemiBold, FontWeight = FontWeights.SemiBold, FontSize = Theme.FontBody - 0.5,
             Foreground = Theme.PrimaryText, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S3, 0, TilePlaySize + Theme.S3, 0), IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S1 + 2, 0, TilePlaySize + Theme.S3, 0), IsHitTestVisible = false,
         };
         SetColumn(name, 1);
-        tile.Children.Add(name);
+        card.Children.Add(name);
         var play = TilePlayButton(tile, p);
         SetColumn(play, 1);
-        tile.Children.Add(play);
+        card.Children.Add(play);
+        tile.Children.Add(card);
+
+        // Hover: brighter fill, accent edge, a 2px lift; press squash on the card itself.
+        var c = Anim.VisualOf(card).Compositor;
+        var (hover, hset) = Motions.Value(c, Motion.TileHover, 0);
+        Anim.VisualOf(fill).StartAnimation("Opacity", Anim.Expr(c, "Clamp(h.v, 0, 1)", ("h", hset)));
+        Anim.VisualOf(edge).StartAnimation("Opacity", Anim.Expr(c, "Clamp(h.v, 0, 1) * 0.7", ("h", hset)));
+        Anim.VisualOf(card, translation: true).StartAnimation("Translation", Anim.Expr(c, "Vector3(0, -2 * h.v, 0)", ("h", hset)));
+        Motions.PressScale(card);
+        tile.PointerEntered += (_, _) => hover.SetTarget(1, Motion.TileHover);
+        tile.PointerExited += (_, _) => hover.SetTarget(0, Motion.TileHover);
+        tile.PointerCanceled += (_, _) => hover.SetTarget(0, Motion.TileHover);
+
         ToolTipService.SetToolTip(tile, p.Owner is { Length: > 0 } o ? $"{p.Name} · {o}" : p.Name);
         tile.Tapped += (_, e) => { e.Handled = true; _vm.OpenPlaylist(p); };
         return tile;
@@ -414,7 +479,9 @@ public sealed class SpotifyPanel : Grid
         {
             Icon = Icons.Play, Tooltip = $"Play {p.Name}", Backing = Theme.AccentBrush, Foreground = Theme.OnAccentBrush,
         };
-        button.IconElement.Margin = new Thickness(2, 0, 0, 0); // the triangle's optical centre
+        // The play glyph is drawn right of centre in its 24-unit box (its box centre is ~1.1 px right at this size); nudge
+        // it back so it sits centred in the circle, keeping ~0.5 px to the right for the triangle's optical centre.
+        button.IconElement.Margin = new Thickness(-1.2, 0, 0, 0);
         button.Click += () => _ = _vm.PlayPlaylistAsync(p);
         host.Children.Add(button);
 
@@ -466,7 +533,12 @@ public sealed class SpotifyPanel : Grid
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var cover = Cover(t.ImageUrl, 38, 5);
+        // The cover shows a play glyph over a dark veil while the row is hovered (a click anywhere plays the song).
+        var cover = Cover(t.ImageUrl, 38, 6);
+        var veil = new Border { Background = new SolidColorBrush(Color.FromArgb(0x8C, 0, 0, 0)), CornerRadius = new CornerRadius(6), IsHitTestVisible = false };
+        veil.Child = new VectorIcon { Data = Icons.Play, Size = 14, Foreground = Theme.PrimaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(-1.4, 0, 0, 0) }; // centred (see the tile's play button)
+        cover.Children.Add(veil);
+        Motions.HoverFade(row, veil);
         cover.VerticalAlignment = VerticalAlignment.Center;
         line.Children.Add(cover);
         var text = TwoLines(t.Name, t.Artists);

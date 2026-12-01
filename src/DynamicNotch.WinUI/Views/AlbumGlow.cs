@@ -49,7 +49,9 @@ public sealed class AlbumGlow
     private const float SceneW = (float)Theme.ExpandedWidth, SceneH = (float)Theme.MusicExpandedHeight;
 
     // ---- Tuning (main knobs; per-style weights are in Configure) ----
-    private const float BaseSize = 900;           // the blurred-cover base layer (soft-edged, drifting and turning)
+    // The blurred-cover base layer (soft-edged, drifting and turning). Wide enough that its faded rim stays outside the
+    // notch: at 900 the rim reached the left edge, leaving a dark band there beside the colour.
+    private const float BaseSize = 1400;
     private const float BaseLevel = 0.42f;        // its opacity at rest
     private const float BleedScale = 1.95f;       // the halo of the cover around the art, × the art's size
     private const float KickExpand = 0.045f;      // how much the whole glow grows on a kick
@@ -84,6 +86,7 @@ public sealed class AlbumGlow
         // T = time (runs faster with energy), Ph / Lk = beat phase and tempo lock, L1 = (sub, kick, snare, vocal),
         // L2 = (hats, energy, build, -), Drop = the drop burst (1 → 0), W* = effect weights (style × toggles).
         _react = new CompSpring(_g, "R", Motion.GlowReact, 0);
+        _bumpIn = new CompSpring(_g, "BumpIn", Motion.GlowDim, 0);
         _energySpring = new CompSpring(_g, "E", Motion.GlowReact, 0);
         _ab = new CompSpring(_g, "AB", Motion.GlowCrossfade, 0);
         // Ex = extra height below the music page (the lyrics layout), Ly = the lyrics layout's share (0..1);
@@ -146,7 +149,19 @@ public sealed class AlbumGlow
     public CompositionPropertySet Props => _g;
 
     /// <summary>Expression for the album art's scale on a kick (only while the reactive scene shows).</summary>
-    public static string ArtBumpExpression => $"1 + {Anim.F(ArtBump)} * G.L1.Y * G.Wk * G.E * G.R";
+    public static string ArtBumpExpression => $"1 + {Anim.F(ArtBump)} * G.L1.Y * G.Wk * G.E * G.R * G.BumpIn";
+
+    private readonly CompSpring _bumpIn;
+
+    /// <summary>
+    /// The art's beat bump on or off. It's held off while the notch opens and eased in afterwards, so the art doesn't
+    /// seem to keep growing right after it has landed (the bump has a slight average enlargement while beats play).
+    /// </summary>
+    public void SetArtBump(bool on)
+    {
+        if (on) _bumpIn.SetTarget(1, Motion.GlowDim, 0.35);
+        else _bumpIn.Snap(0);
+    }
 
     // =================================================================================================================
     // Static glow

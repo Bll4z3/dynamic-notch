@@ -25,6 +25,12 @@ public static class Motion
     /// <summary>Low power mode: shorter staggers, slower visualiser, no glow breathing.</summary>
     public static bool LowPower { get; set; }
 
+    /// <summary>
+    /// Dev: slow every spring and stagger down to check motion frame by frame (`--anim-slow 0.25` runs everything at
+    /// quarter speed, `0.1` at a tenth). 1 = off. Applies on top of the Animation speed setting.
+    /// </summary>
+    public static double DevSlowdown { get; set; } = 1;
+
     public static void SetFeel(string feel, double speed)
     {
         Feel = feel;
@@ -37,7 +43,7 @@ public static class Motion
     /// </summary>
     public static SpringPreset Tune(SpringPreset p)
     {
-        if (Feel == "smooth" && Speed == 1) return p;
+        if (Feel == "smooth" && Speed == 1 && DevSlowdown == 1) return p;
         double w = Math.Sqrt(p.Stiffness / p.Mass);
         double response = 2 * Math.PI / w, zeta = p.Damping / (2 * Math.Sqrt(p.Stiffness * p.Mass));
         switch (Feel)
@@ -47,18 +53,25 @@ public static class Motion
             case "calm": response *= 1.35; zeta = Math.Max(zeta, 0.92); break;
             case "reduced": response *= 0.6; zeta = Math.Max(zeta, 1); break;
         }
-        response /= Speed;
+        response /= Speed * DevSlowdown;
         return SpringPreset.FromResponse(response, zeta);
     }
 
     /// <summary>A stagger delay under the current speed / power mode.</summary>
-    public static double StaggerScale => (LowPower ? 0.5 : 1) / Speed * (Feel == "reduced" ? 0.3 : 1);
+    public static double StaggerScale => (LowPower ? 0 : 1) / (Speed * DevSlowdown) * (Feel == "reduced" ? 0.3 : 1);
 
     // ---- Core presets (softer than v1: higher damping, small overshoot, longer settle) ---------
     /// <summary>The notch container morph (collapsed ⇄ pill ⇄ expanded).</summary>
     public static readonly SpringPreset Notch = SpringPreset.FromResponse(0.52, 0.80);
     /// <summary>The leading axis of a notch morph (width when opening, height when closing): a little quicker, same damping.</summary>
     public static readonly SpringPreset NotchLead = SpringPreset.FromResponse(0.44, 0.80);
+    /// <summary>
+    /// Closed ⇄ open: ONE spring for both axes, so the shell grows as a single continuous expansion. Critically damped: it
+    /// starts fast and glides into place with no overshoot, settling in ~630 ms at 1x (close ~440 ms, about 70%).
+    /// Performance mode uses a shorter plain pair.
+    /// </summary>
+    public static readonly SpringPreset NotchOpen = SpringPreset.FromResponse(0.6, 1.0), NotchClose = SpringPreset.FromResponse(0.42, 1.0);
+    public static readonly SpringPreset NotchOpenPlain = SpringPreset.FromResponse(0.4, 1.0), NotchClosePlain = SpringPreset.FromResponse(0.28, 1.0);
 
     /// <summary>Horizontal page slides and the page-dot indicator.</summary>
     public static readonly SpringPreset Page = SpringPreset.FromResponse(0.48, 0.86);
@@ -78,6 +91,10 @@ public static class Motion
 
     /// <summary>Content leaving: noticeably quicker than it arrived.</summary>
     public static readonly SpringPreset FadeOut = SpringPreset.FromResponse(0.18, 1.0);
+    /// <summary>A staggered block arriving (quick, no overshoot): the open settles in about half a second.</summary>
+    public static readonly SpringPreset StaggerIn = SpringPreset.FromResponse(0.3, 1.0);
+    /// <summary>The album art's entrance: the same soft ease-out as the shell, starting ~90 ms in and landing with it.</summary>
+    public static readonly SpringPreset ArtEnter = SpringPreset.FromResponse(0.52, 1.0);
 
     /// <summary>Visualiser bars: fast and lively.</summary>
     public static readonly SpringPreset Wobble = SpringPreset.FromResponse(0.24, 0.45);
@@ -97,25 +114,32 @@ public static class Motion
 
     // ---- Staggered entrances ---------------------------------------------------------------
     /// <summary>Delay between consecutive content blocks fading/rising in (ms).</summary>
-    public const int StaggerStepMs = 30;
+    public const int StaggerStepMs = 26;
     /// <summary>How far content rises while it fades in (DIPs).</summary>
-    public const double StaggerRise = 8;
+    public const double StaggerRise = 6;
     /// <summary>Content starts revealing once the container is this far through its morph.</summary>
     public const double ContentRevealThreshold = 0.35;
+    /// <summary>The open notch's entrance starts almost with the shell (each block carries its own delay).</summary>
+    public const double ExpandedRevealThreshold = 0.25; // ~90 ms into the open at 1x
     /// <summary>Shared (matched) elements fade in across this slice of the morph.</summary>
     public const double MatchedFadeFrom = 0.25, MatchedFadeTo = 0.85;
     /// <summary>Closing: layered blocks leave in reverse order, this far apart (ms), before the art flies home.</summary>
     public const int StaggerHideStepMs = 14;
     /// <summary>The media player's blocks (title, progress, controls) grow in from this scale as they fade and rise.</summary>
-    public const double MusicStaggerScale = 0.965;
+    public const double MusicStaggerScale = 1; // no scaling: content is laid out at its final size and only fades and rises
 
     /// <summary>
     /// The album art's shared-element flight between the closed notch and the media player: its own spring (not the
     /// height's), so it has momentum without the shape's slight overshoot (no wobble, no snap at the end). A touch
     /// slower than the shape opening, so the shape always has room ahead of it; closing is quicker.
     /// </summary>
-    public static readonly SpringPreset ArtFlyOpen = SpringPreset.FromResponse(0.54, 0.95);
-    public static readonly SpringPreset ArtFlyClose = SpringPreset.FromResponse(0.42, 1.0);
+    /// <summary>
+    /// The header's shared elements, each on its own spring with a slightly different feel so the open reads as organic:
+    /// the battery ring leads, the clock glides a touch softer, the usage rings sit between. Closing is quicker and settles
+    /// without overshoot (Motion.Tune applies the speed / style settings to all of them).
+    /// </summary>
+    public static readonly SpringPreset RingFlyOpen = SpringPreset.FromResponse(0.56, 1.0), ClockFlyOpen = SpringPreset.FromResponse(0.6, 1.0),
+        UsageFlyOpen = SpringPreset.FromResponse(0.58, 1.0), HeaderFlyClose = SpringPreset.FromResponse(0.4, 1.0);
 
     // ---- Behaviour timings / amounts -------------------------------------------------------
     public const int HoverExpandDelayMs = 60;

@@ -60,6 +60,7 @@ public sealed partial class NotchWindow
         {
             NotchRing.Opacity = s.ShowBatteryRing ? 1 : 0;
             CollapsedTime.Opacity = s.ShowClock ? 1 : 0;
+            SetClosedClockShown(s.ShowClock);
             ClockService.ClockFormat = s.ClockFormat;
             StatusViewModel.ShowDateCollapsed = s.ShowDate;
             Vm.Status.Refresh();

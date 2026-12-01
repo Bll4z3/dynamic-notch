@@ -98,6 +98,7 @@ public sealed class ActivityViewModel : ObservableObject
         }
         if (cur == null || Priority(a.Kind) >= Priority(cur.Kind))
         {
+            if (cur == null) _held = false; // a hold belongs to the pill it was made on: a new pill always times out
             Current = a;
             Updated?.Invoke(a, false);
             Restart(a);
@@ -146,7 +147,7 @@ public sealed class ActivityViewModel : ObservableObject
             Updated?.Invoke(next, false);
             Restart(next);
         }
-        else Current = null;
+        else { Current = null; _held = false; } // nothing up: no hold can outlive its pill
     }
 
     private void Restart(Activity a)

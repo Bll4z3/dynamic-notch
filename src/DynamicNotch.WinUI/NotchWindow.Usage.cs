@@ -29,6 +29,12 @@ public sealed partial class NotchWindow
         _closedUsage.Children.Add(_closedWeekly);
         CollapsedLayer.Children.Add(_closedUsage);
         PlaceClosedUsage();
+        // Shared elements like the battery ring: each closed ring flies into its header twin on its own spring ("UsageFly").
+        bool Shown(FrameworkElement a, FrameworkElement b) => Vm.Overlay == ViewModels.NotchOverlay.None && a.Visibility == Visibility.Visible && b.Visibility == Visibility.Visible;
+        AddMatched(_closedFiveHour, _frame.HeaderFiveHour, edge: +1, parentShifted: false, want: 0, page: () => -1,
+            allowed: () => Shown(_closedFiveHour, _frame.HeaderFiveHour), flight: "UsageFly");
+        AddMatched(_closedWeekly, _frame.HeaderWeekly, edge: +1, parentShifted: false, want: 0, page: () => -1,
+            allowed: () => Shown(_closedWeekly, _frame.HeaderWeekly), flight: "UsageFly");
 
         // Each ring flies between its closed and open spot when it's shown in both (same rules as the battery ring).
         var pairs = new (UsageRing closed, UsageRing open)[] { (_closedFiveHour, _frame.HeaderFiveHour), (_closedWeekly, _frame.HeaderWeekly) };

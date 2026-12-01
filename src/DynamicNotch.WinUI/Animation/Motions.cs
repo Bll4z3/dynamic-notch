@@ -105,7 +105,7 @@ public static class Motions
 /// </summary>
 public sealed class StaggerGroup
 {
-    private sealed record Item(double Order, CompSpring Spring, Func<bool>? Hold, bool Layered);
+    private sealed record Item(double Order, CompSpring Spring, Func<bool>? Hold, bool Layered, SpringPreset? Preset);
     private readonly List<Item> _items = new();
 
     /// <summary>
@@ -116,14 +116,20 @@ public sealed class StaggerGroup
     /// <param name="hold">While true, the block skips the fade: it's shown at once when the notch starts opening
     /// (<see cref="Prime"/>) and stays while it closes (a shared element flying in and out carries it instead).</param>
     /// <param name="layered">Closing, layered blocks leave in reverse order (last in, first out) instead of all at once.</param>
-    public void Add(FrameworkElement el, double order, double scaleFrom = 1, Func<bool>? hold = null, bool layered = false)
+    /// <param name="dx">Where the block comes from horizontally (DIPs; negative = from the left).</param>
+    /// <param name="dy">Where it comes from vertically (DIPs; default <see cref="Motion.StaggerRise"/>, a small rise; negative = from above).</param>
+    /// <param name="preset">Its own spring (default <see cref="Motion.StaggerIn"/>), e.g. a pop with a little overshoot.</param>
+    /// <returns>The block's property set ("v", 0..1): the caller may bind more to it (a clip reveal).</returns>
+    public CompositionPropertySet Add(FrameworkElement el, double order, double scaleFrom = 1, Func<bool>? hold = null, bool layered = false,
+                                      double dx = 0, double? dy = null, SpringPreset? preset = null)
     {
         var visual = Anim.VisualOf(el, translation: true);
         var c = visual.Compositor;
         var (spring, set) = Motions.Value(c, Motion.FadeIn, 0);
         visual.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
-        var t = Anim.Expr(c, "Vector3(0, (1 - p.v) * R, 0)", ("p", set));
-        t.SetScalarParameter("R", (float)Motion.StaggerRise);
+        var t = Anim.Expr(c, "Vector3((1 - p.v) * X, (1 - p.v) * R, 0)", ("p", set));
+        t.SetScalarParameter("X", (float)dx);
+        t.SetScalarParameter("R", (float)(dy ?? Motion.StaggerRise));
         visual.StartAnimation("Translation", t);
         if (scaleFrom < 1)
         {
@@ -132,9 +138,13 @@ public sealed class StaggerGroup
             s.SetScalarParameter("S", (float)scaleFrom);
             visual.StartAnimation("Scale", s);
         }
-        _items.Add(new Item(order, spring, hold, layered));
+        _items.Add(new Item(order, spring, hold, layered, preset));
         _items.Sort((a, b) => a.Order.CompareTo(b.Order));
+        return set;
     }
+
+    /// <summary>Raised when the entrance starts (true) or the exit starts (false), for motion outside the blocks.</summary>
+    public event Action<bool>? Played;
 
     /// <summary>The notch started opening: held blocks show at once (their shared-element flight starts now).</summary>
     public void Prime()
@@ -149,8 +159,12 @@ public sealed class StaggerGroup
         foreach (var i in _items)
         {
             if (i.Hold?.Invoke() == true && i.Spring.Target >= 1) continue;
-            i.Spring.SetTarget(1, Motion.FadeIn, (i.Order - first) * Motion.StaggerStepMs / 1000.0 * Motion.StaggerScale);
+            // Performance mode: no stagger and no overshoot (StaggerScale is 0; plain critically damped fades).
+            var preset = Motion.LowPower ? Motion.StaggerIn : i.Preset ?? Motion.StaggerIn;
+            double delay = (i.Order - first) * Motion.StaggerStepMs / 1000.0 * Motion.StaggerScale;
+            i.Spring.SetTarget(1, preset, delay);
         }
+        Played?.Invoke(true);
     }
 
     public void Hide()
@@ -162,5 +176,6 @@ public sealed class StaggerGroup
             double delay = i.Layered ? (last - i.Order) * Motion.StaggerHideStepMs / 1000.0 * Motion.StaggerScale : 0;
             i.Spring.SetTarget(0, Motion.FadeOut, delay);
         }
+        Played?.Invoke(false);
     }
 }

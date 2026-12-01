@@ -123,7 +123,7 @@ internal sealed class GlowTextures
             Draw();
             _redraw.Add(Draw);
             if (_redraw.Count > 12) _redraw.RemoveAt(5); // keep the masks (first five) and the latest arts
-            CompositionSurfaceBrush Brush(CompositionDrawingSurface s) { var b = _c.CreateSurfaceBrush(s); b.Stretch = CompositionStretch.Fill; return b; }
+            CompositionSurfaceBrush Brush(CompositionDrawingSurface s) { var b = _c.CreateSurfaceBrush(s); b.Stretch = CompositionStretch.Fill; b.BitmapInterpolationMode = CompositionBitmapInterpolationMode.MagLinearMinLinearMipLinear; return b; }
             return (Brush(normal), Brush(vivid));
         }
         catch (Exception ex) { App.LogError(new InvalidOperationException("Blurred album art unavailable", ex)); return null; }
@@ -135,10 +135,9 @@ internal sealed class GlowTextures
     /// and greys stay dark: a dark cover's colours glow instead of turning brown), the soft round fade, and dithering.
     /// Output is valid premultiplied alpha (colour never above alpha).
     /// </summary>
-    private static byte[] Grade(byte[] src, float saturation, float liftTo, int seed)
+    private static byte[] Grade(byte[] src, float saturation, float liftTo, int seed) // seed: kept so callers read the same (no noise any more)
     {
         var bytes = new byte[src.Length];
-        var rng = new Random(seed);
         float half = ArtSize / 2f;
         for (int y = 0; y < ArtSize; y++)
         for (int x = 0; x < ArtSize; x++)
@@ -157,10 +156,12 @@ internal sealed class GlowTextures
             float sat = max <= 0 ? 0 : (max - min) / max;
             float lifted = max + (liftTo + (1 - liftTo) * MathF.Sqrt(max) - max) * Math.Clamp(sat * 1.4f, 0, 1);
             float gain = max > 0.004f ? lifted / max : 1;
-            byte a = Dither(255 * fade, rng);
-            bytes[o] = Math.Min(a, Dither(Math.Min(1, b * gain) * 255 * fade, rng));
-            bytes[o + 1] = Math.Min(a, Dither(Math.Min(1, g * gain) * 255 * fade, rng));
-            bytes[o + 2] = Math.Min(a, Dither(Math.Min(1, r * gain) * 255 * fade, rng));
+            // No per-pixel dither here: this texture is stretched ~4x across the notch, so noise at its own resolution showed as
+            // blocks while the glow faded in. The bilinear stretch already smooths any banding.
+            byte a = (byte)Math.Round(255 * fade);
+            bytes[o] = Math.Min(a, (byte)Math.Round(Math.Min(1, b * gain) * 255 * fade));
+            bytes[o + 1] = Math.Min(a, (byte)Math.Round(Math.Min(1, g * gain) * 255 * fade));
+            bytes[o + 2] = Math.Min(a, (byte)Math.Round(Math.Min(1, r * gain) * 255 * fade));
             bytes[o + 3] = a;
         }
         return bytes;

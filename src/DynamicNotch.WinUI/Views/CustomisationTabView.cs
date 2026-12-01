@@ -96,7 +96,7 @@ internal sealed class CustomisationTabView : Grid
     private void Replay()
     {
         _stagger.Hide();
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, _stagger.Show);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => _stagger.Show());
     }
 
     private void Sync(bool animate)
