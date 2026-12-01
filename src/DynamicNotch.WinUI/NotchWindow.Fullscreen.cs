@@ -19,6 +19,16 @@ public sealed partial class NotchWindow
     /// <summary>The overlay's window handle (the fullscreen check ignores it and uses its monitor).</summary>
     public IntPtr Handle => _hwnd;
 
+    /// <summary>
+    /// A fullscreen app is in front and the notch stays (Hide notch when an app is fullscreen is off): back on top of it,
+    /// without activating (it's called on each fullscreen check, so a player that re-asserts topmost can't keep it covered).
+    /// </summary>
+    public void StayAboveFullscreen()
+    {
+        if (_fullscreenHidden) return;
+        ReassertTopmost();
+    }
+
     public void SetFullscreenHidden(bool hidden)
     {
         if (hidden == _fullscreenHidden) return;

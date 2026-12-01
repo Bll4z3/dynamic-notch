@@ -18,7 +18,7 @@ public enum NotificationAccess
 
 /// <summary>
 /// Mirrors new Windows toast notifications as pills using UserNotificationListener. Requires
-/// package identity (MSIX) and the user's permission; when either is missing, the rest of the
+/// package identity (an MSIX install, or the setup's identity package) and the user's permission; when either is missing, the rest of the
 /// app keeps working and <see cref="Access"/> explains why.
 /// </summary>
 public sealed class NotificationService : IDisposable
@@ -34,9 +34,23 @@ public sealed class NotificationService : IDisposable
     public event Action<PillRequest>? Pill;
     public event Action<NotificationAccess>? AccessChanged;
 
+    /// <summary>Name of the identity package the setup registers (Package\Identity\AppxManifest.xml).</summary>
+    private const string IdentityPackageName = "DynamicNotch.Desktop";
+
     public static bool HasPackageIdentity()
     {
         try { return Package.Current?.Id != null; }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// A real MSIX install (make-msix / register-dev): files live in the package, which owns Start entry, startup task and
+    /// updates. False for unpackaged runs and for copies installed by the setup, whose identity package only lends the
+    /// exe an identity (for app notifications) while the files stay in the install folder and update in place.
+    /// </summary>
+    public static bool IsFullPackage()
+    {
+        try { return Package.Current?.Id is { } id && id.Name != IdentityPackageName; }
         catch { return false; }
     }
 

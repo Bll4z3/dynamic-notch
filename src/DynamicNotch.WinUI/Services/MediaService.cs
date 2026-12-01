@@ -70,6 +70,13 @@ public sealed class MediaService : IDisposable
     /// <summary>Raised on the UI thread.</summary>
     public event Action<MediaSnapshot>? Changed;
 
+    /// <summary>
+    /// Every fresh reading of the player's timeline (UI thread), including the ones <see cref="Changed"/> skips because
+    /// nothing visible changed (a position within a second of the shown one). The lyrics clock re-syncs from these, so
+    /// small corrections reach it instead of being swallowed.
+    /// </summary>
+    public event Action<MediaSnapshot>? TimelineSampled;
+
     private bool _running;
 
     public async Task StartAsync()
@@ -278,15 +285,65 @@ public sealed class MediaService : IDisposable
         try
         {
             if (_session == null) return false;
+            // Shown at once (the bar and lyrics don't wait for the player), and held for a few seconds against reports
+            // that still carry the old position (players confirm a seek late).
+            var before = Snapshot;
+            _seekHold = (Snapshot.Title, DateTimeOffset.Now + TimeSpan.FromSeconds(3));
+            PublishOptimistic(Snapshot with { Position = position, PositionSampledAt = DateTimeOffset.Now });
             // The timeline's start isn't always zero: positions are relative to it.
             var start = _session.GetTimelineProperties().StartTime;
             bool ok = await _session.TryChangePlaybackPositionAsync((position + start).Ticks);
-            if (!ok) return false;
-            Snapshot = Snapshot with { Position = position, PositionSampledAt = DateTimeOffset.Now };
-            Changed?.Invoke(Snapshot);
+            if (!ok)
+            {
+                _seekHold = null;
+                if (SameTitle(Snapshot.Title, before.Title)) PublishOptimistic(Snapshot with { Position = before.PositionNow, PositionSampledAt = DateTimeOffset.Now });
+                QueueRefresh(reselect: false);
+                return false;
+            }
             return true;
         }
-        catch { return false; }
+        catch { _seekHold = null; QueueRefresh(reselect: false); return false; }
+    }
+
+    /// <summary>A seek just shown: until it runs out, a report far from the shown position is the player's stale one.</summary>
+    private (string Title, DateTimeOffset Until)? _seekHold;
+
+    private MediaSnapshot HoldSeek(MediaSnapshot os)
+    {
+        if (_seekHold is not { } h) return os;
+        var shown = Snapshot;
+        if (DateTimeOffset.Now >= h.Until || !SameTitle(os.Title, h.Title)) { _seekHold = null; return os; }
+        if (Math.Abs((os.PositionNow - shown.PositionNow).TotalSeconds) <= 1.2) { _seekHold = null; return os; } // confirmed
+        return os with { Position = shown.Position, PositionSampledAt = shown.PositionSampledAt };
+    }
+
+    // ---- A song change reported with the previous song's timeline ----------------------------------------------------
+    // Players (Spotify especially) report a new title a moment before its timeline: the first readings still carry the
+    // last song's position (minutes in), which would put the bar and the lyrics near the end of the new song. While the
+    // timeline is that old sample, the song is taken to have started when its title appeared.
+    private string _timelineKey = "";
+    private DateTimeOffset _titleSeenAt, _staleStamp;
+    private bool _staleTimeline;
+
+    private (TimeSpan position, DateTimeOffset sampledAt) GuardTimeline(string key, string title, bool playing, TimeSpan position, DateTimeOffset sampledAt)
+    {
+        var now = DateTimeOffset.Now;
+        if (key != _timelineKey)
+        {
+            bool songChange = _timelineKey.Length > 0 && _timelineKey.Split('|')[0] == key.Split('|')[0]; // same player, new song
+            _timelineKey = key;
+            _titleSeenAt = now;
+            _staleTimeline = songChange && playing && position > TimeSpan.FromSeconds(5) && now - sampledAt > TimeSpan.FromSeconds(1);
+            _staleStamp = sampledAt;
+            if (_staleTimeline) LogState($"timeline for the new song is the previous one's ({position.TotalSeconds:0} s): starting it at 0");
+        }
+        if (_staleTimeline)
+        {
+            if (sampledAt != _staleStamp) _staleTimeline = false; // the player sent this song's own timeline
+            else if (SameTitle(Snapshot.Title, title)) return (Snapshot.Position, Snapshot.PositionSampledAt); // already shown (predicted): keep its clock
+            else return (TimeSpan.Zero, _titleSeenAt);
+        }
+        return (position, sampledAt);
     }
 
     /// <summary>Switch to the next active player (when several are running).</summary>
@@ -357,18 +414,21 @@ public sealed class MediaService : IDisposable
             var controls = playback.Controls;
             Log($"refresh props: '{title}' {playback.PlaybackStatus}");
             var duration = timeline.EndTime - timeline.StartTime;
-            Publish(Reconcile(new MediaSnapshot(
+            bool playing = playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            var (position, sampledAt) = GuardTimeline(key, title, playing, timeline.Position - timeline.StartTime,
+                timeline.LastUpdatedTime.Year > 2000 ? timeline.LastUpdatedTime : DateTimeOffset.Now);
+            Publish(HoldSeek(Reconcile(new MediaSnapshot(
                 title, artist, _art,
-                playback.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
-                timeline.Position - timeline.StartTime,
+                playing,
+                position,
                 duration < TimeSpan.Zero ? TimeSpan.Zero : duration,
-                timeline.LastUpdatedTime.Year > 2000 ? timeline.LastUpdatedTime : DateTimeOffset.Now,
+                sampledAt,
                 playback.PlaybackRate ?? 1.0,
                 controls.IsPreviousEnabled, controls.IsNextEnabled,
                 controls.IsPlayPauseToggleEnabled || controls.IsPlayEnabled || controls.IsPauseEnabled,
                 controls.IsPlaybackPositionEnabled && duration > TimeSpan.Zero,
                 FriendlyAppName(_session.SourceAppUserModelId),
-                count) { Album = props?.AlbumTitle ?? "" }));
+                count) { Album = props?.AlbumTitle ?? "" })));
         }
         catch (Exception ex)
         {
@@ -438,12 +498,23 @@ public sealed class MediaService : IDisposable
     {
         if (!_running && !ReferenceEquals(s, MediaSnapshot.Empty)) return; // a refresh that finished after Stop()
         var before = Snapshot;
-        if (SameState(before, s)) return; // nothing new (e.g. a re-check): don't rebuild the player for it
+        if (SameState(before, s))
+        {
+            // Nothing visible changed (e.g. a re-check): don't rebuild the player for it, but keep the newest timeline
+            // sample (positions extrapolate from it) and pass it to the lyrics clock.
+            if (_running && !ReferenceEquals(s, MediaSnapshot.Empty) && s.PositionSampledAt != before.PositionSampledAt)
+            {
+                Snapshot = s;
+                TimelineSampled?.Invoke(s);
+            }
+            return;
+        }
         if (before.IsPlaying != s.IsPlaying || before.SourceApp != s.SourceApp)
             LogState($"{(before.SourceApp != s.SourceApp ? $"session {(before.SourceApp.Length == 0 ? "-" : before.SourceApp)} -> {(s.SourceApp.Length == 0 ? "-" : s.SourceApp)}, " : "")}'{s.Title}' {(s.IsPlaying ? "playing" : "paused")}{(_ovr != null ? " (held for a command)" : "")}");
         NoteTrack(s);
         Snapshot = s;
         Changed?.Invoke(s);
+        TimelineSampled?.Invoke(s);
         Log($"published '{s.Title}' playing={s.IsPlaying}");
     }
 

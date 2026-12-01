@@ -11,32 +11,41 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using Color = Windows.UI.Color;
 using VirtualKey = Windows.System.VirtualKey;
 
 namespace DynamicNotch.Views;
 
 /// <summary>
-/// The media player's playlist panel (under the player; the notch grows down to show it): a search bar, then the
-/// playlists as Spotify-style tiles in two columns (cover flush left, name beside it), grouped "Pinned" / "Recently
-/// played" when both show. While there's text in the box, song results replace the tiles: cover, title, artist, a
-/// hover highlight, and a "+" that queues the song. A short notice pill rises from the bottom for confirmations and
-/// problems ("Added to queue", "Open Spotify to play"). Clicking the box asks the notch for keyboard focus; Enter plays
-/// the top result, Esc clears the box (a second Esc hands focus back).
+/// The media player's playlist panel (under the player; the notch grows down to show it), on a dark glass backing that
+/// keeps it readable over the album glow: a glass search field, then the playlists as Spotify-style tiles in two
+/// columns (cover flush left, name beside it, a round play button that rises in on hover), grouped "Pinned" /
+/// "Recently played" when both show. While there's text in the box, song results replace the tiles: cover, title,
+/// artist, a hover highlight, and a "+" that queues the song. Loading, "no songs" and problems (with "Try again") show
+/// in the list area, never a blank one. A short notice pill rises from the bottom for confirmations ("Added to queue").
+/// Clicking the box asks the notch for keyboard focus; Enter plays the top result, Esc clears the box (a second Esc
+/// hands focus back).
 /// </summary>
 public sealed class SpotifyPanel : Grid
 {
     private readonly SpotifyLibraryViewModel _vm;
     private readonly TextBox _box = new();
-    private readonly IconButton _clear = new(22, 12);
+    private readonly IconButton _clear = new(20, 10);
+    private readonly ProgressRing _searchRing = new() { Width = 14, Height = 14, IsIndeterminate = true, IsActive = false };
     private readonly Grid _body = new(), _messageBox = new();
     private readonly ScrollViewer _playlistScroll = new(), _resultScroll = new();
     private readonly StackPanel _playlistStack = new(), _resultStack = new();
-    private readonly TextBlock _message = new(), _status = new();
+    private readonly TextBlock _message = new();
+    private readonly PanelState _state = new();
     private readonly PillButton _openSettings = new(Icons.Settings, "Open Settings", quiet: true) { HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly PillButton _retrySections = new(Icons.Retry, "Try again", quiet: true) { HorizontalAlignment = HorizontalAlignment.Center };
     private readonly CompSpring _resultsShow;
+    private CompSpring _fieldFocus = null!, _fieldHover = null!, _clearShow = null!, _ringShow = null!;
     private bool _syncingBox;
 
-    public const double SearchHeight = 32, TileHeight = 46, ResultHeight = 46;
+    public const double SearchHeight = 36, TileHeight = 46, ResultHeight = 46;
+    /// <summary>The play button on a playlist tile (diameter).</summary>
+    private const double TilePlaySize = 30;
 
     public SpotifyPanel(SpotifyLibraryViewModel vm)
     {
@@ -46,42 +55,25 @@ public sealed class SpotifyPanel : Grid
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(SearchHeight) });
         RowDefinitions.Add(new RowDefinition { Height = Theme.GapS2 });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var c = Anim.VisualOf(this).Compositor;
 
-        // ---- Search bar: icon · box · clear ----
-        var bar = new Grid();
-        _box.PlaceholderText = "Search songs";
-        _box.FontSize = Theme.FontBody;
-        _box.Height = SearchHeight;
-        _box.Padding = new Thickness(34, 6, 30, 6);
-        _box.VerticalContentAlignment = VerticalAlignment.Center;
-        _box.IsSpellCheckEnabled = false;
-        _box.IsTextPredictionEnabled = false;
-        InputStyle.Apply(_box);
-        bar.Children.Add(_box);
-        bar.Children.Add(new VectorIcon
+        // ---- Glass backing: the album glow can be bright down here (no scrim), so the panel brings its own ----
+        var glass = new Border
         {
-            Data = Icons.Search, Size = Theme.IconSmall, Foreground = Theme.TertiaryText, IsHitTestVisible = false,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S3, 0, 0, 0),
-        });
-        _clear.Icon = Icons.Close;
-        _clear.Tooltip = "Clear";
-        _clear.HorizontalAlignment = HorizontalAlignment.Right;
-        _clear.VerticalAlignment = VerticalAlignment.Center;
-        _clear.Margin = new Thickness(0, 0, 5, 0);
-        _clear.Visibility = Visibility.Collapsed;
-        _clear.Click += () => { _vm.ClearSearch(); _box.Focus(FocusState.Programmatic); };
-        bar.Children.Add(_clear);
-        Children.Add(bar);
-        _box.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => FocusRequested?.Invoke()), handledEventsToo: true);
-        _box.GotFocus += (_, _) => { if (_box.FocusState is FocusState.Pointer or FocusState.Keyboard) FocusRequested?.Invoke(); };
-        _box.TextChanged += (_, _) => { if (!_syncingBox) _vm.Query = _box.Text; _clear.Visibility = _box.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed; };
-        _box.KeyDown += OnBoxKey;
-        // WinUI's own clear button would sit on top of ours (two x's): hide it whenever the template shows it.
-        _box.Loaded += (_, _) => HideBuiltInClear();
-        _box.GotFocus += (_, _) => HideBuiltInClear();
-        _box.TextChanged += (_, _) => HideBuiltInClear();
+            Background = new SolidColorBrush(Color.FromArgb(0x52, 0x00, 0x00, 0x00)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(Theme.CornerRadius),
+            Margin = new Thickness(-Theme.S2 - 2, -Theme.S1, -Theme.S2 - 2, -Theme.S1),
+            IsHitTestVisible = false,
+        };
+        SetRowSpan(glass, 3);
+        Children.Add(glass);
+        ThemeService.RadiusChanged += () => glass.CornerRadius = new CornerRadius(Theme.CornerRadius);
 
-        // ---- Body: playlist tiles · search results · message ----
+        Children.Add(BuildSearchField(c));
+
+        // ---- Body: playlist tiles · search results · message · state ----
         SetRow(_body, 2);
         _playlistScroll.Content = _playlistStack;
         _resultScroll.Content = _resultStack;
@@ -96,9 +88,7 @@ public sealed class SpotifyPanel : Grid
         _resultStack.Spacing = 2;
         _resultScroll.Visibility = Visibility.Collapsed;
 
-        _message.Style = StyleOf("CaptionText");
-        _message.FontSize = Theme.FontBody;
-        _message.Foreground = Theme.SecondaryText;
+        _message.Style = StyleOf("MediaSecondaryText");
         _message.TextWrapping = TextWrapping.Wrap;
         _message.TextTrimming = TextTrimming.None;
         _message.TextAlignment = TextAlignment.Center;
@@ -107,20 +97,17 @@ public sealed class SpotifyPanel : Grid
         var messageStack = new StackPanel { Spacing = Theme.S3, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         messageStack.Children.Add(_message);
         messageStack.Children.Add(_openSettings);
+        messageStack.Children.Add(_retrySections);
         _openSettings.Click += () => _vm.RequestSettings();
+        _retrySections.Click += () => _vm.RetrySections();
         _messageBox.Children.Add(messageStack);
         _messageBox.Visibility = Visibility.Collapsed;
         _body.Children.Add(_messageBox);
 
-        _status.Style = StyleOf("CaptionText");
-        _status.Foreground = Theme.TertiaryText;
-        _status.HorizontalAlignment = HorizontalAlignment.Center;
-        _status.VerticalAlignment = VerticalAlignment.Center;
-        _status.Visibility = Visibility.Collapsed;
-        _body.Children.Add(_status);
+        _state.RetryClicked += () => { if (_vm.IsSearching) _vm.RetrySearch(); else _vm.RetrySections(); };
+        _body.Children.Add(_state);
         Children.Add(_body);
 
-        var c = Anim.VisualOf(this).Compositor;
         // Results ⇄ playlists cross-fade (a small rise on the incoming side).
         (_resultsShow, var rset) = Motions.Value(c, Motion.FadeIn, 0);
         var rv = Anim.VisualOf(_resultScroll, translation: true);
@@ -131,7 +118,7 @@ public sealed class SpotifyPanel : Grid
         pv.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, p.v * 6, 0)", ("p", rset)));
 
         vm.PropertyChanged += OnVmChanged;
-        vm.Results.CollectionChanged += (_, _) => BuildResults();
+        vm.ResultsReplaced += BuildResults;
         BuildSections();
         Refresh();
     }
@@ -140,6 +127,130 @@ public sealed class SpotifyPanel : Grid
     public event Action? FocusRequested;
     /// <summary>Esc in an empty box: hand keyboard focus back.</summary>
     public event Action? FocusReleaseRequested;
+
+    // ---- The search field ------------------------------------------------------------------------------------------
+    /// <summary>
+    /// A glass pill: a faint white sheen with a hairline edge over the panel's dark glass; hovering lifts the sheen, focus
+    /// brings in a brighter edge and a soft accent glow around it and lights the search icon. While a search runs, a small
+    /// spinner sits at the right; with text, a round clear button pops in. All springs on the compositor.
+    /// </summary>
+    private Grid BuildSearchField(Microsoft.UI.Composition.Compositor c)
+    {
+        var field = new Grid { Height = SearchHeight, Background = Theme.TransparentBrush };
+        var radius = new CornerRadius(SearchHeight / 2);
+        var sheen = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(0, 1) };
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF), Offset = 0 });
+        sheen.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF), Offset = 1 });
+        var glow = new Border
+        {
+            CornerRadius = new CornerRadius(SearchHeight / 2 + 3), Margin = new Thickness(-3), BorderThickness = new Thickness(3),
+            BorderBrush = Theme.AccentGlowBrush, IsHitTestVisible = false,
+        };
+        var fill = new Border
+        {
+            Background = sheen, CornerRadius = radius, BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)), IsHitTestVisible = false,
+        };
+        var hover = new Border { Background = new SolidColorBrush(Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF)), CornerRadius = radius, IsHitTestVisible = false };
+        var ring = new Border
+        {
+            CornerRadius = radius, BorderThickness = new Thickness(1), IsHitTestVisible = false,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF)),
+        };
+        field.Children.Add(glow);
+        field.Children.Add(fill);
+        field.Children.Add(hover);
+        field.Children.Add(ring);
+
+        // The box itself: no chrome of its own (the layers above are its look).
+        _box.PlaceholderText = "Search songs";
+        _box.FontSize = Theme.FontBody;
+        _box.Height = SearchHeight;
+        _box.Padding = new Thickness(38, 8, 58, 0); // the template ignores vertical centring: this centres one line in the pill
+        _box.VerticalContentAlignment = VerticalAlignment.Center;
+        _box.IsSpellCheckEnabled = false;
+        _box.IsTextPredictionEnabled = false;
+        _box.BorderThickness = new Thickness(0);
+        _box.MinWidth = 0;
+        _box.CornerRadius = radius;
+        var r = _box.Resources;
+        foreach (var state in new[] { "", "PointerOver", "Focused", "Disabled" })
+        {
+            r["TextControlBackground" + state] = Theme.TransparentBrush;
+            r["TextControlBorderBrush" + state] = Theme.TransparentBrush;
+            r["TextControlForeground" + state] = Theme.PrimaryText;
+            r["TextControlPlaceholderForeground" + state] = Theme.MediaTertiaryText;
+        }
+        r["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
+        r["TextControlSelectionHighlightColor"] = Theme.AccentBrush;
+        field.Children.Add(_box);
+
+        // Search icon: a dim one and a lit one cross-fade with focus (the lit one grows a touch).
+        var iconHost = new Grid { Width = Theme.IconSmall + 2, Height = Theme.IconSmall + 2, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S3 + 2, 0, 0, 0), IsHitTestVisible = false };
+        var dimIcon = new VectorIcon { Data = Icons.Search, Size = Theme.IconSmall + 1, Foreground = Theme.MediaTertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var litIcon = new VectorIcon { Data = Icons.Search, Size = Theme.IconSmall + 1, Foreground = Theme.PrimaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        iconHost.Children.Add(dimIcon);
+        iconHost.Children.Add(litIcon);
+        field.Children.Add(iconHost);
+
+        _searchRing.Foreground = Theme.MediaSecondaryText;
+        _searchRing.HorizontalAlignment = HorizontalAlignment.Right;
+        _searchRing.VerticalAlignment = VerticalAlignment.Center;
+        _searchRing.Margin = new Thickness(0, 0, 36, 0);
+        _searchRing.IsHitTestVisible = false;
+        field.Children.Add(_searchRing);
+
+        _clear.Icon = Icons.Close;
+        _clear.Tooltip = "Clear";
+        _clear.Backing = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+        _clear.HorizontalAlignment = HorizontalAlignment.Right;
+        _clear.VerticalAlignment = VerticalAlignment.Center;
+        _clear.Margin = new Thickness(0, 0, 8, 0);
+        _clear.IsHitTestVisible = false;
+        _clear.Click += () => { _vm.ClearSearch(); _box.Focus(FocusState.Programmatic); };
+        field.Children.Add(_clear);
+
+        // ---- Motion ----
+        (_fieldFocus, var fset) = Motions.Value(c, Motion.Hover, 0);
+        (_fieldHover, var hset) = Motions.Value(c, Motion.Hover, 0);
+        (_clearShow, var cset) = Motions.Value(c, Motion.Pop, 0);
+        (_ringShow, var sset) = Motions.Value(c, Motion.FadeIn, 0);
+        Anim.VisualOf(hover).StartAnimation("Opacity", Anim.Expr(c, "Clamp(h.v, 0, 1) * (1 - 0.5 * Clamp(f.v, 0, 1))", ("h", hset), ("f", fset)));
+        Anim.VisualOf(ring).StartAnimation("Opacity", Anim.Expr(c, "Clamp(f.v, 0, 1)", ("f", fset)));
+        Anim.VisualOf(glow).StartAnimation("Opacity", Anim.Expr(c, "Clamp(f.v, 0, 1) * 0.42", ("f", fset)));
+        Anim.VisualOf(dimIcon).StartAnimation("Opacity", Anim.Expr(c, "1 - Clamp(f.v, 0, 1)", ("f", fset)));
+        Anim.VisualOf(litIcon).StartAnimation("Opacity", Anim.Expr(c, "Clamp(f.v, 0, 1)", ("f", fset)));
+        Motions.CentreOrigin(iconHost);
+        Anim.VisualOf(iconHost).StartAnimation("Scale", Anim.Expr(c, "Vector3(1 + 0.08 * f.v, 1 + 0.08 * f.v, 1)", ("f", fset)));
+        Motions.CentreOrigin(_clear);
+        var cv = Anim.VisualOf(_clear);
+        cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", cset)));
+        cv.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.55 + 0.45 * p.v, 0.55 + 0.45 * p.v, 1)", ("p", cset)));
+        Anim.VisualOf(_searchRing).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", sset)));
+
+        field.PointerEntered += (_, _) => _fieldHover.SetTarget(1, Motion.Hover);
+        field.PointerExited += (_, _) => _fieldHover.SetTarget(0, Motion.Hover);
+        field.PointerCanceled += (_, _) => _fieldHover.SetTarget(0, Motion.Hover);
+        _box.GotFocus += (_, _) => _fieldFocus.SetTarget(1, Motion.Hover);
+        _box.LostFocus += (_, _) => _fieldFocus.SetTarget(0, Motion.Hover);
+
+        _box.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => FocusRequested?.Invoke()), handledEventsToo: true);
+        _box.GotFocus += (_, _) => { if (_box.FocusState is FocusState.Pointer or FocusState.Keyboard) FocusRequested?.Invoke(); };
+        _box.TextChanged += (_, _) => { if (!_syncingBox) _vm.Query = _box.Text; UpdateClear(); };
+        _box.KeyDown += OnBoxKey;
+        // WinUI's own clear button would sit on top of ours (two x's): hide it whenever the template shows it.
+        _box.Loaded += (_, _) => HideBuiltInClear();
+        _box.GotFocus += (_, _) => HideBuiltInClear();
+        _box.TextChanged += (_, _) => HideBuiltInClear();
+        return field;
+    }
+
+    private void UpdateClear()
+    {
+        bool has = _box.Text.Length > 0;
+        _clear.IsHitTestVisible = has;
+        _clearShow.SetTarget(has ? 1 : 0, has ? Motion.Pop : Motion.FadeOut);
+    }
 
     /// <summary>Puts the caret in the search box (after the notch took focus).</summary>
     public void FocusBox()
@@ -183,7 +294,7 @@ public sealed class SpotifyPanel : Grid
                 Refresh();
                 break;
             case nameof(SpotifyLibraryViewModel.Query):
-                if (_box.Text != _vm.Query) { _syncingBox = true; _box.Text = _vm.Query; _syncingBox = false; }
+                if (_box.Text != _vm.Query) { _syncingBox = true; _box.Text = _vm.Query; _syncingBox = false; UpdateClear(); }
                 break;
             default:
                 Refresh();
@@ -191,7 +302,10 @@ public sealed class SpotifyPanel : Grid
         }
     }
 
-    /// <summary>Which body shows: results while searching, else the playlists, a message or "Loading…".</summary>
+    /// <summary>
+    /// Which body shows: results while searching (else searching / no songs / a problem with "Try again"), otherwise the
+    /// playlists, a message, or loading. Some state always shows, so the area is never just blank.
+    /// </summary>
     private void Refresh()
     {
         bool searching = _vm.IsSearching;
@@ -201,20 +315,26 @@ public sealed class SpotifyPanel : Grid
         _resultsShow.SetTarget(searching ? 1 : 0, searching ? Motion.FadeIn : Motion.FadeOut);
         _box.IsEnabled = _vm.PanelMessage == null || !_vm.PanelNeedsSettings;
 
-        string? status = null;
-        if (searching)
-        {
-            if (_vm.SearchLoading && _vm.Results.Count == 0) status = "Searching…";
-            else if (_vm.SearchMessage is { } m && _vm.Results.Count == 0) status = m;
-        }
-        else if (_vm.IsLoading) status = "Loading your playlists…";
-        _status.Text = status ?? "";
-        _status.Visibility = status != null ? Visibility.Visible : Visibility.Collapsed;
+        // The spinner in the field: a search is on its way (also while results for the previous text still show).
+        bool busy = searching && _vm.SearchLoading;
+        _searchRing.IsActive = busy;
+        _ringShow.SetTarget(busy ? 1 : 0, busy ? Motion.FadeIn : Motion.FadeOut);
 
         bool message = !searching && _vm.PanelMessage != null;
+        if (searching)
+        {
+            if (_vm.Results.Count > 0) _state.Show(PanelState.Kind.None);
+            else if (_vm.SearchLoading) _state.Show(PanelState.Kind.Loading, "Searching…");
+            else if (_vm.SearchError) _state.Show(PanelState.Kind.Error, _vm.SearchMessage ?? "Search didn't work.", retry: true);
+            else _state.Show(PanelState.Kind.Empty, _vm.SearchMessage ?? "No songs found");
+        }
+        else if (!message && _vm.Sections.Count == 0 && _vm.IsLoading) _state.Show(PanelState.Kind.Loading, "Loading your playlists…");
+        else _state.Show(PanelState.Kind.None);
+
         _messageBox.Visibility = message ? Visibility.Visible : Visibility.Collapsed;
         _message.Text = _vm.PanelMessage ?? "";
         _openSettings.Visibility = _vm.PanelNeedsSettings ? Visibility.Visible : Visibility.Collapsed;
+        _retrySections.Visibility = _vm.PanelCanRetry && !_vm.PanelNeedsSettings ? Visibility.Visible : Visibility.Collapsed;
         _playlistScroll.Visibility = message ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -228,8 +348,8 @@ public sealed class SpotifyPanel : Grid
             if (section.Header is { } h)
                 _playlistStack.Children.Add(new TextBlock
                 {
-                    Text = h.ToUpperInvariant(), FontFamily = Theme.FontBold, FontWeight = FontWeights.Bold, FontSize = 10, CharacterSpacing = 80,
-                    Foreground = Theme.TertiaryText, Margin = new Thickness(2, index == 0 ? 0 : Theme.S2, 0, 2),
+                    Text = h.ToUpperInvariant(), FontFamily = Theme.FontBold, FontWeight = FontWeights.Bold, FontSize = 10.5, CharacterSpacing = 80,
+                    Foreground = Theme.MediaTertiaryText, Margin = new Thickness(2, index == 0 ? 0 : Theme.S2, 0, 2),
                 });
             var grid = new Grid { ColumnSpacing = Theme.S2, RowSpacing = Theme.S2 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -250,7 +370,7 @@ public sealed class SpotifyPanel : Grid
 
     private FrameworkElement Tile(SpotifyPlaylist p)
     {
-        var tile = new Grid { Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)), CornerRadius = new CornerRadius(8) };
+        var tile = new Grid { Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)), CornerRadius = new CornerRadius(8) };
         var fill = new Border { Background = Theme.CardHoverBrush };
         tile.Children.Add(fill);
         Motions.HoverFade(tile, fill);
@@ -264,13 +384,61 @@ public sealed class SpotifyPanel : Grid
         {
             Text = p.Name, FontFamily = Theme.FontSemiBold, FontWeight = FontWeights.SemiBold, FontSize = Theme.FontBody - 0.5,
             Foreground = Theme.PrimaryText, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S3, 0, Theme.S2, 0), IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S3, 0, TilePlaySize + Theme.S3, 0), IsHitTestVisible = false,
         };
         SetColumn(name, 1);
         tile.Children.Add(name);
+        var play = TilePlayButton(tile, p);
+        SetColumn(play, 1);
+        tile.Children.Add(play);
         ToolTipService.SetToolTip(tile, p.Owner is { Length: > 0 } o ? $"{p.Name} · {o}" : p.Name);
         tile.Tapped += (_, e) => { e.Handled = true; _vm.OpenPlaylist(p); };
         return tile;
+    }
+
+    /// <summary>
+    /// The tile's play button: a round accent button with a soft shadow at the tile's right, hidden until the pointer is
+    /// over the tile, then it fades and scales up into place (and squashes when pressed). A click plays the playlist from
+    /// the start straight away; the rest of the tile still opens it.
+    /// </summary>
+    private FrameworkElement TilePlayButton(Grid tile, SpotifyPlaylist p)
+    {
+        var host = new Grid
+        {
+            Width = TilePlaySize, Height = TilePlaySize, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, Theme.S2, 0),
+        };
+        var shadowHost = new Border { IsHitTestVisible = false };
+        host.Children.Add(shadowHost);
+        var button = new IconButton(TilePlaySize, 12)
+        {
+            Icon = Icons.Play, Tooltip = $"Play {p.Name}", Backing = Theme.AccentBrush, Foreground = Theme.OnAccentBrush,
+        };
+        button.IconElement.Margin = new Thickness(2, 0, 0, 0); // the triangle's optical centre
+        button.Click += () => _ = _vm.PlayPlaylistAsync(p);
+        host.Children.Add(button);
+
+        var c = Anim.VisualOf(host).Compositor;
+        try
+        {
+            var shadow = SoftShadow.Create(c, TilePlaySize / 2, 8, 0.5, 2);
+            Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(shadowHost, shadow);
+            shadowHost.SizeChanged += (_, e) => SoftShadow.Layout(shadow, new System.Numerics.Vector2((float)e.NewSize.Width, (float)e.NewSize.Height));
+        }
+        catch (Exception ex) { App.LogError(ex); }
+
+        var (show, set) = Motions.Value(c, Motion.Pop, 0);
+        Motions.CentreOrigin(host);
+        var v = Anim.VisualOf(host, translation: true);
+        v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        v.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.6 + 0.4 * p.v, 0.6 + 0.4 * p.v, 1)", ("p", set)));
+        v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - Clamp(p.v, 0, 1)) * 5, 0)", ("p", set)));
+        host.IsHitTestVisible = false;
+        void Show(bool on) { host.IsHitTestVisible = on; show.SetTarget(on ? 1 : 0, on ? Motion.Pop : Motion.FadeOut); }
+        tile.PointerEntered += (_, _) => Show(true);
+        tile.PointerExited += (_, _) => Show(false);
+        tile.PointerCanceled += (_, _) => Show(false);
+        return host;
     }
 
     // ---- Search results ---------------------------------------------------------------------------------------
@@ -281,7 +449,7 @@ public sealed class SpotifyPanel : Grid
         {
             var row = ResultRow(_vm.Results[i], i == 0);
             _resultStack.Children.Add(row);
-            if (Anim.Enabled) Motions.PopIn(row, i * 0.015);
+            if (Anim.Enabled && i < 12) Motions.PopIn(row, i * 0.015);
         }
         _resultScroll.ChangeView(null, 0, null, disableAnimation: true);
         Refresh();
@@ -304,7 +472,7 @@ public sealed class SpotifyPanel : Grid
         var text = TwoLines(t.Name, t.Artists);
         SetColumn(text, 1);
         line.Children.Add(text);
-        var time = new TextBlock { Text = Duration(t.Duration), Style = StyleOf("CaptionText"), Foreground = Theme.TertiaryText, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        var time = new TextBlock { Text = Duration(t.Duration), Style = StyleOf("MediaCaptionText"), Foreground = Theme.MediaTertiaryText, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
         SetColumn(time, 2);
         line.Children.Add(time);
@@ -330,7 +498,7 @@ public sealed class SpotifyPanel : Grid
         });
         text.Children.Add(new TextBlock
         {
-            Text = subtitle, FontSize = Theme.FontCaption + 0.5, Foreground = Theme.SecondaryText, Margin = new Thickness(0, 1, 0, 0),
+            Text = subtitle, FontSize = Theme.FontCaption + 0.5, Foreground = Theme.MediaSecondaryText, Margin = new Thickness(0, 1, 0, 0),
             TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap,
         });
         return text;
@@ -341,7 +509,7 @@ public sealed class SpotifyPanel : Grid
     {
         if (url == SpotifyService.LikedSongsCover) return LikedCover(size, radius);
         var g = new Grid { Width = size, Height = size, Background = Theme.TileBrush, CornerRadius = new CornerRadius(radius), IsHitTestVisible = false };
-        g.Children.Add(new VectorIcon { Data = Icons.Music, Size = Math.Max(10, size * 0.32), Foreground = Theme.TertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+        g.Children.Add(new VectorIcon { Data = Icons.Music, Size = Math.Max(10, size * 0.32), Foreground = Theme.MediaTertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         var brush = new ImageBrush { Stretch = Stretch.UniformToFill, ImageSource = SpotifyArtCache.Peek(url, (int)size) };
         g.Children.Add(new Border { Background = brush });
         if (brush.ImageSource == null && url != null) _ = Fill(brush, url, (int)size);

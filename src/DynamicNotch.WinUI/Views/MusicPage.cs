@@ -61,7 +61,7 @@ public sealed partial class MusicPage : Grid
         // The rounding comes from a compositor clip (BuildArtSurface), so the corner radius can morph with the flight.
         _artCard.Background = Theme.TileBrush;
         _artImage.Background = _artBrush;
-        _artInner.Children.Add(new VectorIcon { Data = Icons.Music, Size = 40, Foreground = Theme.TertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+        _artInner.Children.Add(new VectorIcon { Data = Icons.Music, Size = 40, Foreground = Theme.MediaTertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         _artInner.Children.Add(_artImage);
         _artCard.Child = _artInner;
         _artStagger.Child = _artCard;
@@ -80,9 +80,9 @@ public sealed partial class MusicPage : Grid
             _details.RowDefinitions.Add(new RowDefinition { Height = h });
 
         _title.Style = StyleOf("TitleText");
-        _artist.Style = StyleOf("SecondaryText");
+        _artist.Style = StyleOf("MediaSecondaryText");
         _artist.Margin = Theme.GapTopS1;
-        _source.Style = StyleOf("CaptionText");
+        _source.Style = StyleOf("MediaCaptionText");
         _source.Margin = Theme.GapTopS1;
         foreach (var (wrap, text) in new[] { (_titleWrap, _title), (_artistWrap, _artist), (_sourceWrap, _source) })
         {
@@ -121,6 +121,8 @@ public sealed partial class MusicPage : Grid
         _next.Icon = Icons.Next;
         _play.Icon = Icons.Play;
         _play.Margin = Theme.TransportGap;
+        // The main control reads as one: a soft glass disc behind play / pause (the hover fill brightens it, press squashes it).
+        _play.Backing = new SolidColorBrush(Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
         _prev.Command = _vm.PreviousCommand;
         _play.Command = _vm.PlayPauseCommand;
         _next.Command = _vm.NextCommand;
@@ -162,6 +164,8 @@ public sealed partial class MusicPage : Grid
         _seek.ScrubStarted += _vm.BeginScrub;
         _seek.Scrubbing += _vm.PreviewScrub;
         _seek.ScrubCommitted += _vm.CommitScrub;
+        // The bubble over the handle while scrubbing: the time you'd jump to.
+        _seek.PreviewText = f => _vm.Snapshot.Duration > TimeSpan.Zero ? MusicViewModel.Format(TimeSpan.FromTicks((long)(_vm.Snapshot.Duration.Ticks * f))) : "";
 
         Loaded += (_, _) =>
         {

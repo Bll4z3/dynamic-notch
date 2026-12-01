@@ -14,9 +14,9 @@ public static class StartMenuService
 {
     private const string ShortcutName = "Dynamic Notch.lnk";
 
-    /// <summary>Unpackaged release build: the zip extracted somewhere (not a package, not the repo's bin output).</summary>
+    /// <summary>Release build outside a package: the zip extracted somewhere or the setup install (not MSIX, not the repo's bin output).</summary>
     public static bool IsPortableInstall(string? exe) =>
-        exe != null && !NotificationService.HasPackageIdentity() && !IsDevBuild(exe);
+        exe != null && !NotificationService.IsFullPackage() && !IsDevBuild(exe);
 
     /// <summary>
     /// True when the exe sits under a project's <c>bin\</c> folder (bin\x64\Debug\…, bin\…\publish): a folder named

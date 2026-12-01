@@ -122,6 +122,6 @@ public sealed class MusicViewModel : ObservableObject
         RemainingText = "-" + Format(d > p ? d - p : TimeSpan.Zero);
     }
 
-    private static string Format(TimeSpan t) =>
+    public static string Format(TimeSpan t) =>
         t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
 }

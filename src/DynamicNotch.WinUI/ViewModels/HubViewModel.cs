@@ -63,7 +63,7 @@ public sealed class HubViewModel : ObservableObject
 
     public string EmptyText => _notifications.Access switch
     {
-        NotificationAccess.NoPackageIdentity => "App notifications appear here in the installed (MSIX) build. Device, Wi-Fi and battery alerts still show up.",
+        NotificationAccess.NoPackageIdentity => "App notifications appear here when Dynamic Notch is installed with the Setup. Device, Wi-Fi and battery alerts still show up.",
         NotificationAccess.Denied => "Turn on notification access to see app notifications here.",
         _ => "You're all caught up",
     };

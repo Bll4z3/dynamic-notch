@@ -6,7 +6,8 @@ Built with C# / .NET 8 / WinUI 3 (Windows App SDK 1.8, self-contained). The notc
 ## Download
 
 1. Open the [Releases](../../releases) page and download `DynamicNotch-Setup-vX.Y.Z.exe`, one setup for every PC (x64 and Arm64).
-2. Run it. Windows SmartScreen may warn that the app is unrecognised (it isn't code-signed): click **More info ▸ Run anyway**. It installs just for you (no admin prompt) to `%LocalAppData%\Programs\DynamicNotch`, adds **Dynamic Notch** to the Start menu, and can start it when you sign in. Uninstall it from **Settings ▸ Apps**; your settings are kept.
+2. Run it. Windows SmartScreen may warn that the app is unrecognised (it isn't code-signed): click **More info ▸ Run anyway**. It installs just for you to `%LocalAppData%\Programs\DynamicNotch`, adds **Dynamic Notch** to the Start menu, and can start it when you sign in. Uninstall it from **Settings ▸ Apps**; your settings are kept.
+   - **App notifications** (on by default) lets the notch show your Windows notifications. Windows only shows notifications to apps with a *package identity*, so the setup registers a small signed identity package for the install folder. The first time, Windows asks for administrator permission once, to trust the Dynamic Notch certificate; after that, Windows asks whether Dynamic Notch may read your notifications. Untick it for a fully admin-free install without app notifications. The portable zip can't show app notifications.
 3. For **Ask Claude**, paste your own Claude API key in Settings. It's encrypted and stored only on your PC.
 
 Updates install from **Settings ▸ Updates** either way.
@@ -22,7 +23,8 @@ Updates install from **Settings ▸ Updates** either way.
 | Packaged debug run (with app notifications) | `.\scripts\register-dev.ps1` | Needs **Developer Mode**. Re-registers over the existing package, so settings and the key are kept |
 | Remove the packaged dev build | `.\scripts\register-dev.ps1 -Unregister` | Deletes the package's data; it's backed up to `artifacts\package-data-backup` first |
 | Installable signed .msix | `.\scripts\make-msix.ps1 -TrustCert` | Needs the Windows SDK (see below) |
-| Setup .exe (x64 + Arm64) | `.\scripts\make-installer.ps1` | Needs Inno Setup: `winget install --id JRSoftware.InnoSetup -e --scope user`. `-X64Zip` / `-Arm64Zip` package existing release zips instead of publishing |
+| Setup .exe (x64 + Arm64) | `.\scripts\make-installer.ps1` | Needs Inno Setup: `winget install --id JRSoftware.InnoSetup -e --scope user`. `-X64Zip` / `-Arm64Zip` package existing release zips instead of publishing. Also builds the identity package (next row) |
+| Identity package for the setup | `.\scripts\make-identity-package.ps1` | Signs `Package\Identity` with the `CN=Dynamic Notch` certificate in your certificate store (created on first run). Keep that certificate and back it up; its private key must never be committed |
 
 Or open `DynamicNotch.sln` in Visual Studio / VS Code and run the `DynamicNotch.WinUI` project (platform x64 or ARM64). It builds `DynamicNotch.exe`.
 
@@ -33,7 +35,7 @@ Quit from the tray icon (right-click ▸ Quit). The tray menu also has **Setting
 ## Windows settings you may need
 
 1. **Developer Mode** (for `register-dev.ps1`): Settings ▸ System ▸ For developers ▸ Developer Mode **On**.
-2. **Notification access** (packaged builds only): Windows asks for permission on first launch. If you said no, use Settings ▸ Privacy & security ▸ Notifications ▸ *Let apps access your notifications*, or the "Enable app notifications" item in the tray or the notch.
+2. **Notification access** (setup installs with *App notifications* ticked, and MSIX builds): Windows asks for permission on first launch. If you said no, use Settings ▸ Privacy & security ▸ Notifications ▸ *Let apps access your notifications*, or the "Enable app notifications" item in the tray or the notch.
 3. **Bluetooth** must be on for headphone pills.
 4. **Windows SDK** (for `make-msix.ps1` only): `winget install Microsoft.WindowsSDK.10.0.22621`.
 5. Optional: Settings ▸ Accessibility ▸ Visual effects ▸ *Animation effects*. When it's off, the notch snaps instead of animating (glow pulse included).
@@ -88,8 +90,10 @@ src/DynamicNotch.WinUI/
   AppConfig.cs          hotkey, Claude model / API constants, screenshot limits
   NotchWindow.*.cs      overlay window: state machine (xaml.cs), open notch + flights (Expanded),
                         clipboard preview + drop target (Clipboard), Ask focus / hotkey / Select area (Ask)
-Package/                AppxManifest.xml + logos (MSIX identity, startup task, notification capability)
-scripts/                run-debug, register-dev, make-msix, generate-assets
+Package/                AppxManifest.xml + logos (MSIX identity, startup task, notification capability);
+                        Identity/AppxManifest.xml: the setup's identity package (external location)
+installer/              DynamicNotch.iss (Inno Setup) + identity.ps1 (registers the identity package)
+scripts/                run-debug, register-dev, make-msix, make-installer, make-identity-package, generate-assets
 prototypes/             CompositionNotch (the compositor proof of concept), FrameMeter (frame-rate meter)
 archive/DynamicNotch.Wpf/  the retired WPF app (not built)
 ```

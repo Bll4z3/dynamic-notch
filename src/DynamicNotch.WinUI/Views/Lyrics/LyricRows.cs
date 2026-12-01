@@ -253,8 +253,8 @@ internal sealed class CreditRow : LyricRow
         Children.Add(new TextBlock
         {
             Text = credit,
-            Style = (Style)Application.Current.Resources["CaptionText"],
-            Foreground = Theme.TertiaryText,
+            Style = (Style)Application.Current.Resources["MediaCaptionText"],
+            Foreground = Theme.MediaTertiaryText,
         });
         IsHitTestVisible = false;
         O.Snap(0.9);

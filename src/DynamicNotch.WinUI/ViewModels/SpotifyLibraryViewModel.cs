@@ -40,7 +40,7 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
         _debounce = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _debounce.IsRepeating = false;
         _debounce.Interval = TimeSpan.FromMilliseconds(SearchDebounceMs);
-        _debounce.Tick += async (_, _) => { _debounce.Stop(); await SearchAsync(); };
+        _debounce.Tick += (_, _) => { _debounce.Stop(); _ = SearchAsync(); };
         bool wasSpotify = IsSpotifySource;
         music.PropertyChanged += (_, _) =>
         {
@@ -254,6 +254,18 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
     /// <summary>The message comes with an "Open Settings" button.</summary>
     public bool PanelNeedsSettings { get => _panelNeedsSettings; private set => Set(ref _panelNeedsSettings, value); }
 
+    private bool _panelCanRetry;
+    /// <summary>The message is a problem loading (offline, busy…): the panel offers "Try again".</summary>
+    public bool PanelCanRetry { get => _panelCanRetry; private set => Set(ref _panelCanRetry, value); }
+
+    /// <summary>"Try again" after the playlists failed to load.</summary>
+    public void RetrySections()
+    {
+        PanelMessage = null;
+        PanelCanRetry = false;
+        _ = LoadSectionsAsync(force: true);
+    }
+
     private string _pinnedKey;
     private string Source => _settings.Current.SpotifyPlaylistSource;
     private string PinnedKey() => Source + "|" + string.Join(",", _settings.Current.SpotifyPinnedPlaylists.Select(p => p.Id));
@@ -272,20 +284,30 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
         try { r = await _spotify.RecentPlaylistsAsync(); }
         catch (Exception ex) { App.LogError(ex); r = SpotifyResult<List<SpotifyPlaylist>>.Fail(SpotifyError.Failed); } // never stuck on "Loading…"
         if (v != _sectionsVersion) return;
-        IsLoading = false;
         if (r.Ok)
         {
             _recent = r.Value;
             // Spotify often reports no playlist for recent songs (empty contexts): your own playlists fill the panel up.
-            if (_recent!.Count < FillUpTo && await _spotify.MyPlaylistsAsync() is { Ok: true } mine && v == _sectionsVersion) _mine = mine.Value;
+            if (_recent!.Count < FillUpTo)
+            {
+                try { if (await _spotify.MyPlaylistsAsync() is { Ok: true } mine && v == _sectionsVersion) _mine = mine.Value; }
+                catch (Exception ex) { App.LogError(ex); } // the recent ones still show
+            }
             if (v != _sectionsVersion) return;
+            IsLoading = false;
             _sectionsLoaded = DateTimeOffset.Now;
             BuildSections();
         }
-        else if (_recent == null)
+        else
         {
-            if (_settings.Current.SpotifyPinnedPlaylists.Count > 0 && Source == "both") { BuildSections(); Notice?.Invoke(_spotify.Describe(r.Error), true); }
-            else ShowPanelMessage(_spotify.Describe(r.Error), settings: r.Error is SpotifyError.NotConnected or SpotifyError.MissingScopes or SpotifyError.NotRegistered);
+            IsLoading = false;
+            if (_recent != null) Notice?.Invoke(_spotify.Describe(r.Error), true); // the last list stays on screen
+            else if (_settings.Current.SpotifyPinnedPlaylists.Count > 0 && Source == "both") { BuildSections(); Notice?.Invoke(_spotify.Describe(r.Error), true); }
+            else
+            {
+                bool settings = r.Error is SpotifyError.NotConnected or SpotifyError.MissingScopes or SpotifyError.NotRegistered;
+                ShowPanelMessage(_spotify.Describe(r.Error), settings, retry: !settings);
+            }
         }
     }
 
@@ -320,18 +342,19 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
                 break;
         }
         Sections = sections;
-        if (sections.Count > 0) { PanelMessage = null; PanelNeedsSettings = false; return; }
+        if (sections.Count > 0) { PanelMessage = null; PanelNeedsSettings = false; PanelCanRetry = false; return; }
         if (Source == "selected") ShowPanelMessage("Pick playlists for the notch in Settings ▸ General ▸ Notch playlists.", settings: true);
         else if (_recent != null) ShowPanelMessage(Source == "both" ? "No playlists yet. Pick some in Settings, or play one in Spotify." : "No recently played playlists yet. Play one in Spotify and it shows up here.", settings: Source == "both");
-        else { PanelMessage = null; PanelNeedsSettings = false; } // still loading
+        else { PanelMessage = null; PanelNeedsSettings = false; PanelCanRetry = false; } // still loading
     }
 
-    private void ShowPanelMessage(string text, bool settings)
+    private void ShowPanelMessage(string text, bool settings, bool retry = false)
     {
         Sections = Array.Empty<PlaylistSection>();
         IsLoading = false;
-        PanelMessage = text;
+        PanelCanRetry = retry;
         PanelNeedsSettings = settings;
+        PanelMessage = text;
     }
 
     // =========================================================================================================
@@ -358,7 +381,16 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
     public int TrackTotal { get => _trackTotal; private set => Set(ref _trackTotal, value); }
 
     private int? _nextOffset;
-    private bool _loadingMore;
+    /// <summary>
+    /// The playlist whose page is loading right now (its token), or null. Per playlist rather than a plain flag: a page
+    /// still loading for the playlist you just left must not stop the new one from loading (it used to: the new list
+    /// stayed blank, since nothing asked again).
+    /// </summary>
+    private CancellationTokenSource? _loadingFor;
+
+    private bool _playlistCanRetry;
+    /// <summary>The songs failed to load (offline, busy…): the view offers "Try again".</summary>
+    public bool PlaylistCanRetry { get => _playlistCanRetry; private set => Set(ref _playlistCanRetry, value); }
 
     public void OpenPlaylist(SpotifyPlaylist p)
     {
@@ -369,9 +401,20 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
         Tracks.Clear();
         PlaylistForbidden = false;
         PlaylistMessage = null;
+        PlaylistCanRetry = false;
         TrackTotal = 0;
         _nextOffset = 0;
         View = SpotifyPanelView.Playlist;
+        _ = LoadMoreAsync();
+    }
+
+    /// <summary>"Try again" after the songs failed to load.</summary>
+    public void RetryPlaylist()
+    {
+        if (Playlist is not { } p) return;
+        if (Tracks.Count == 0) { OpenPlaylist(p); return; }
+        PlaylistMessage = null;
+        PlaylistCanRetry = false;
         _ = LoadMoreAsync();
     }
 
@@ -385,8 +428,8 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
     /// <summary>The next page of songs (the list asks as you scroll near its end).</summary>
     public async Task LoadMoreAsync()
     {
-        if (_loadingMore || _nextOffset is not { } offset || Playlist is not { } p || _playlistCts is not { } cts) return;
-        _loadingMore = true;
+        if (_nextOffset is not { } offset || Playlist is not { } p || _playlistCts is not { } cts || ReferenceEquals(_loadingFor, cts)) return;
+        _loadingFor = cts;
         TracksLoading = Tracks.Count == 0;
         try
         {
@@ -404,14 +447,25 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
                 _nextOffset = null;
                 if (Tracks.Count == 0) PlaylistForbidden = true; // someone else's playlist (Development Mode)
             }
-            else
-            {
-                if (Tracks.Count == 0) PlaylistMessage = _spotify.Describe(r.Error);
-                else Notice?.Invoke(_spotify.Describe(r.Error), true);
-            }
+            else if (Tracks.Count == 0) { PlaylistCanRetry = true; PlaylistMessage = _spotify.Describe(r.Error); }
+            else Notice?.Invoke(_spotify.Describe(r.Error), true);
         }
         catch (OperationCanceledException) { }
-        finally { _loadingMore = false; TracksLoading = false; }
+        catch (Exception ex)
+        {
+            // Never a blank list: anything unexpected becomes a message with "Try again".
+            App.LogError(ex);
+            if (!cts.IsCancellationRequested && ReferenceEquals(p, Playlist) && Tracks.Count == 0)
+            {
+                PlaylistCanRetry = true;
+                PlaylistMessage = _spotify.Describe(SpotifyError.Failed);
+            }
+        }
+        finally
+        {
+            // Only the load that's current clears the state (a cancelled one finishing late must not hide the new one's spinner).
+            if (ReferenceEquals(_loadingFor, cts)) { _loadingFor = null; TracksLoading = false; }
+        }
     }
 
     /// <summary>Plays the song inside the playlist (offset = its URI), so the playlist carries on after it.</summary>
@@ -447,10 +501,36 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
             if (IsSearching != wasSearching) OnPropertyChanged(nameof(IsSearching));
             _debounce.Stop();
             _searchCts?.Cancel();
-            if (!IsSearching) { _searchVersion++; Results.Clear(); SearchLoading = false; SearchMessage = null; return; }
+            // Any answer still on its way is for older text now: it must never land over what this text finds.
+            _searchVersion++;
+            if (!IsSearching) { ReplaceResults(Array.Empty<SpotifyTrack>()); SearchLoading = false; SearchError = false; SearchMessage = null; return; }
             SearchLoading = true;
             _debounce.Start();
         }
+    }
+
+    private bool _searchError;
+    /// <summary>The last search failed (offline, busy…): the panel shows the message with "Try again".</summary>
+    public bool SearchError { get => _searchError; private set => Set(ref _searchError, value); }
+
+    /// <summary>Raised once per finished search (or when the box is cleared), after <see cref="Results"/> holds the new list.</summary>
+    public event Action? ResultsReplaced;
+
+    /// <summary>Swaps the whole result list in one go (the panel rebuilds once, not once per song).</summary>
+    private void ReplaceResults(IReadOnlyList<SpotifyTrack> tracks)
+    {
+        if (Results.Count == 0 && tracks.Count == 0) { ResultsReplaced?.Invoke(); return; }
+        Results.Clear();
+        foreach (var t in tracks) Results.Add(t);
+        ResultsReplaced?.Invoke();
+    }
+
+    /// <summary>"Try again" after a failed search.</summary>
+    public void RetrySearch()
+    {
+        if (!IsSearching) return;
+        _debounce.Stop();
+        _ = SearchAsync();
     }
 
     /// <summary>There's text in the box: results replace the playlists.</summary>
@@ -466,26 +546,39 @@ public sealed class SpotifyLibraryViewModel : ObservableObject
 
     public void ClearSearch() => Query = "";
 
+    /// <summary>
+    /// Searches the box's text. Every change of the text bumps <see cref="_searchVersion"/>, so an answer is used only if
+    /// the text hasn't changed since it was asked for (a slow answer for "ab" can't replace the results for "abc", and a
+    /// cancelled request can't clear them). Always ends in results, "no songs", or an error with "Try again": never blank.
+    /// </summary>
     private async Task SearchAsync()
     {
         string q = _query.Trim();
         if (q.Length == 0) return;
         int v = ++_searchVersion;
+        _searchCts?.Cancel();
         var cts = _searchCts = new CancellationTokenSource();
-        try
+        SearchLoading = true;
+        SearchError = false;
+        SpotifyResult<List<SpotifyTrack>> r;
+        try { r = await _spotify.SearchTracksAsync(q, cts.Token); }
+        catch (OperationCanceledException) { return; } // newer text took over (it has its own search)
+        catch (Exception ex) { App.LogError(ex); r = SpotifyResult<List<SpotifyTrack>>.Fail(SpotifyError.Failed); }
+        if (v != _searchVersion || cts.IsCancellationRequested) return;
+        SearchLoading = false;
+        if (r.Ok)
         {
-            var r = await _spotify.SearchTracksAsync(q, cts.Token);
-            if (v != _searchVersion) return;
-            SearchLoading = false;
-            Results.Clear();
-            if (r.Ok)
-            {
-                foreach (var t in r.Value!) Results.Add(t);
-                SearchMessage = Results.Count == 0 ? $"No songs found for “{q}”" : null;
-            }
-            else SearchMessage = _spotify.Describe(r.Error);
+            SearchError = false;
+            SearchMessage = r.Value!.Count == 0 ? $"No songs found for “{q}”" : null;
+            ReplaceResults(r.Value);
         }
-        catch (OperationCanceledException) { }
+        else
+        {
+            // Results for older text would pose as answers to this one: clear them and show the problem instead.
+            SearchError = true;
+            SearchMessage = _spotify.Describe(r.Error);
+            ReplaceResults(Array.Empty<SpotifyTrack>());
+        }
     }
 
     /// <summary>Plays a search result on its own.</summary>

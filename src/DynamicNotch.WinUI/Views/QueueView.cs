@@ -73,8 +73,8 @@ public sealed class QueueView : Grid
         _title.VerticalAlignment = VerticalAlignment.Center;
         SetColumn(_title, 1);
         head.Children.Add(_title);
-        _count.Style = StyleOf("CaptionText");
-        _count.Foreground = Theme.TertiaryText;
+        _count.Style = StyleOf("MediaCaptionText");
+        _count.Foreground = Theme.MediaTertiaryText;
         _count.VerticalAlignment = VerticalAlignment.Center;
         _count.Margin = new Thickness(0, 0, Theme.S2, 0);
         SetColumn(_count, 2);
@@ -99,7 +99,7 @@ public sealed class QueueView : Grid
         _nextUp.FontWeight = FontWeights.Bold;
         _nextUp.FontSize = 10;
         _nextUp.CharacterSpacing = 80;
-        _nextUp.Foreground = Theme.TertiaryText;
+        _nextUp.Foreground = Theme.MediaTertiaryText;
         _nextUp.Margin = new Thickness(2, 0, 0, 0);
         SetRow(_nextUp, 4);
         Children.Add(_nextUp);
@@ -118,12 +118,12 @@ public sealed class QueueView : Grid
         var ms = new StackPanel { Spacing = Theme.S2, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, Theme.S4) };
         _messageIcon.Data = Icons.Queue;
         _messageIcon.Size = 22;
-        _messageIcon.Foreground = Theme.TertiaryText;
+        _messageIcon.Foreground = Theme.MediaTertiaryText;
         _messageIcon.HorizontalAlignment = HorizontalAlignment.Center;
         ms.Children.Add(_messageIcon);
-        _message.Style = StyleOf("CaptionText");
+        _message.Style = StyleOf("MediaCaptionText");
         _message.FontSize = Theme.FontBody;
-        _message.Foreground = Theme.SecondaryText;
+        _message.Foreground = Theme.MediaSecondaryText;
         _message.TextAlignment = TextAlignment.Center;
         _message.TextWrapping = TextWrapping.Wrap;
         _message.TextTrimming = TextTrimming.None;
@@ -401,7 +401,7 @@ public sealed class QueueView : Grid
             var text = SpotifyPanel.TwoLines(t.Name, t.Artists);
             SetColumn(text, 1);
             _content.Children.Add(text);
-            var time = new TextBlock { Text = SpotifyPanel.Duration(t.Duration), Style = StyleOf("CaptionText"), Foreground = Theme.TertiaryText, VerticalAlignment = VerticalAlignment.Center };
+            var time = new TextBlock { Text = SpotifyPanel.Duration(t.Duration), Style = StyleOf("MediaCaptionText"), Foreground = Theme.MediaTertiaryText, VerticalAlignment = VerticalAlignment.Center };
             Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);
             SetColumn(time, 2);
             _content.Children.Add(time);

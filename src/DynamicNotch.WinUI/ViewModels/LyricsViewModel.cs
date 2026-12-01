@@ -35,7 +35,9 @@ public sealed class LyricsViewModel : ObservableObject
     private readonly MediaService _media;
     private readonly LyricsService _service;
     private readonly SettingsService _settings;
-    private readonly DispatcherQueueTimer _lookupTimer;
+    private readonly DispatcherQueueTimer _lookupTimer, _resyncTimer;
+    /// <summary>How often the player's timeline is re-read while lyrics are on screen and playing (s).</summary>
+    private const double ResyncIntervalSeconds = 2.5;
     private CancellationTokenSource? _lookupCts;
     private string _trackKey = "";
     private long _trackSince;
@@ -51,6 +53,19 @@ public sealed class LyricsViewModel : ObservableObject
         _lookupTimer.IsRepeating = false;
         _lookupTimer.Tick += (_, _) => { _lookupTimer.Stop(); _ = LookupAsync(); };
         media.Changed += OnMedia;
+        // Position samples the player view skips (within a second of what it shows) still correct this clock.
+        media.TimelineSampled += s =>
+        {
+            if (ReferenceEquals(s, _snap)) return; // Changed already brought this one
+            var prev = _snap;
+            _snap = s;
+            Resync(prev, s);
+        };
+        // While lines are on screen the player's timeline is read again every few seconds (players that report it
+        // sporadically still get checked, so drift can't build up).
+        _resyncTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _resyncTimer.Interval = TimeSpan.FromSeconds(ResyncIntervalSeconds);
+        _resyncTimer.Tick += (_, _) => _media.Recheck();
         LyricsCache.Cleared += () => Ui.Post(() => { if (Status is LyricsStatus.NotFound or LyricsStatus.Offline) Retry(); });
         ApplySettings(settings.Current.Custom);
     }
@@ -357,9 +372,10 @@ public sealed class LyricsViewModel : ObservableObject
         bool want = (_panelVisible || _collapsedEnabled) && HasSynced && _playing;
         if (want == _ticking) return;
         _ticking = want;
-        if (want) { _onsetSeen = -1; CompositionTarget.Rendering += OnTick; UpdateActive(jump: false); }
+        if (want) { _onsetSeen = -1; CompositionTarget.Rendering += OnTick; UpdateActive(jump: false); _resyncTimer.Start(); }
         else
         {
+            _resyncTimer.Stop();
             CompositionTarget.Rendering -= OnTick;
             Clock?.InsertScalar("V", 0);
             Clock?.InsertScalar("H", 0);

@@ -4,8 +4,8 @@ using Windows.ApplicationModel;
 namespace DynamicNotch.Services;
 
 /// <summary>
-/// "Start with Windows". Packaged builds use the MSIX StartupTask declared in AppxManifest.xml;
-/// a plain debug run falls back to the per-user Run registry key.
+/// "Start with Windows". MSIX installs use the StartupTask declared in AppxManifest.xml; unpackaged and setup-installed copies
+/// use the per-user Run registry key.
 /// </summary>
 public static class StartupService
 {
@@ -15,7 +15,7 @@ public static class StartupService
 
     public static async Task<bool> IsEnabledAsync()
     {
-        if (NotificationService.HasPackageIdentity())
+        if (NotificationService.IsFullPackage())
         {
             try
             {
@@ -49,7 +49,7 @@ public static class StartupService
     /// <summary>Returns the resulting state (the user or policy may refuse).</summary>
     public static async Task<bool> SetEnabledAsync(bool enable)
     {
-        if (NotificationService.HasPackageIdentity())
+        if (NotificationService.IsFullPackage())
         {
             try
             {

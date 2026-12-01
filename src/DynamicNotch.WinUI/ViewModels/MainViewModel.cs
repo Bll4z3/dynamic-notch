@@ -197,13 +197,16 @@ public sealed class MainViewModel : ObservableObject
     }
 
     // ---- Notification permission prompt --------------------------------------------------------
+    /// <summary>
+    /// The footer's "Turn on app notifications" link: only when it can help (a copy with package identity, from the Setup
+    /// or an MSIX, whose notification access is off; the link opens that Windows setting). Builds without identity (the
+    /// zip release, debug runs) can't read notifications at all, and no setting changes that, so they show nothing here;
+    /// Settings ▸ Pills ▸ App notifications says it needs the Setup install.
+    /// </summary>
     public bool ShowNotificationPrompt =>
-        _settings.Current.ShowAppNotifications &&
-        _notifications.Access is NotificationAccess.Denied or NotificationAccess.NoPackageIdentity;
+        _settings.Current.ShowAppNotifications && _notifications.Access == NotificationAccess.Denied;
 
-    public string NotificationPromptText => _notifications.Access == NotificationAccess.NoPackageIdentity
-        ? "Notifications need the MSIX build"
-        : "Turn on app notifications";
+    public string NotificationPromptText => "Turn on app notifications";
 
     // ---- Pills -------------------------------------------------------------------------------
     private PillRequest? _currentPill;
