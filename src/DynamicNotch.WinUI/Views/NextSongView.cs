@@ -64,6 +64,9 @@ public sealed class NextSongView : Grid
         scrim.GradientStops.Add(new GradientStop { Color = Color.FromArgb(0x90, 0, 0, 0), Offset = 1 });
         _scrim.Background = scrim;
         Children.Add(_scrim);
+        // The colour layers reach past the pill's sides into the notch's shoulders (the curves into the screen edge): the
+        // notch clips everything to its one outline, so body and shoulders get the same wash, tint and scrim, no seam.
+        foreach (var layer in new FrameworkElement[] { _wash, _tint, _scrim }) layer.Margin = new Thickness(-ShoulderBleed, 0, -ShoulderBleed, 0);
 
         // ---- Row: cover · text ----
         var row = new Grid { Margin = new Thickness(Theme.S3 - 2, 0, Theme.S4 + 2, 0) };
@@ -223,10 +226,13 @@ public sealed class NextSongView : Grid
     {
         float h = (float)Math.Max(ActualHeight, Theme.ActivityNextSongHeight);
         float size = Math.Max(h * 4.2f, 220);
-        float cx = (float)(Theme.S3 - 2 + Theme.NextSongArtSize / 2);
+        float cx = (float)(ShoulderBleed + Theme.S3 - 2 + Theme.NextSongArtSize / 2); // the wash layer starts ShoulderBleed left of the pill
         _washSprite.Size = new Vector2(size, size);
         _washSprite.Offset = new Vector3(cx - size / 2, h / 2 - size / 2, 0);
     }
+
+    /// <summary>How far the colour layers reach past the pill's sides (the largest shoulder).</summary>
+    private const double ShoulderBleed = Theme.MaxCornerRadius;
 
     private static Color Mix(Color a, Color b, double t) => Color.FromArgb(255,
         (byte)Math.Round(a.R + (b.R - a.R) * t), (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));

@@ -75,7 +75,7 @@ public sealed partial class NotchWindow
     private void UpdateMusicReactiveForLyrics()
     {
         bool open = _state == NotchState.Expanded;
-        UpdateMusicReactive(open && Vm.IsMusicPage && GlowScale > 0, Vm.Music.IsPlaying);
+        UpdateMusicReactive(open && Vm.IsMusicPage && GlowScale > 0, Vm.Music.IsPlaying, captureAllowed: !_openSettling);
     }
 
     /// <summary>Lyrics visible somewhere (the panel, or the closed notch's line).</summary>

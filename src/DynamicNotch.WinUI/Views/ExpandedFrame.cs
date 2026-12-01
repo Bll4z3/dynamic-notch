@@ -199,22 +199,20 @@ public sealed class ExpandedFrame : Grid
             $"1 - Clamp(Max(Max(N.AskOv, N.PalOv), Max({Near("AskIdx")}, {Near("PalIdx")})), 0, 1)", ("N", notch)));
         SetSurfaces(false, false);
 
-        Stagger.Add(_dateWrap, 0);
-        Stagger.Add(_gearWrap, 0);
+        // The open's choreography (see MusicPage.RegisterEntrance for the player's blocks; ~30 ms a step). The clock, battery
+        // and usage rings are shared elements flying from the closed notch (NotchWindow.AddMatched); the date slides out
+        // from behind the clock once it has settled; the header icons drop in from above the screen edge (IconsEntrance).
+        Stagger.Add(_dateWrap, 14, dx: -10, dy: 0); // after the clock is nearly in place (~450 ms)
+        Stagger.Played += IconsEntrance;
         // The media player's blocks layer in after the art (fade, rise and a slight grow) and leave in reverse; the art
         // itself is held while it takes the shared-element flight from the closed notch.
-        foreach (var (el, order) in Music.StaggerBlocks)
-        {
-            bool art = ReferenceEquals(el, Music.ArtStaggerElement);
-            Stagger.Add(el, order, scaleFrom: art || ReferenceEquals(el, Music.LyricsHostElement) ? 1 : Motion.MusicStaggerScale,
-                        hold: art ? () => Music.ArtFlightActive?.Invoke() == true : null, layered: true);
-        }
+        Music.RegisterEntrance(Stagger);
         foreach (var (el, order) in Shelf.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Usage.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in FocusTimer.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Screenshots.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Notifications.StaggerBlocks) Stagger.Add(el, order);
-        Stagger.Add(_footerInner, 5);
+        Stagger.Add(_footerInner, 11); // page dots and devices: last, fading up gently
 
         // ---- Header pop-up (the header-icon features): over the pager and footer, under the header ----
         Popup = new HeaderPopup();
@@ -256,6 +254,8 @@ public sealed class ExpandedFrame : Grid
     public UsageRing HeaderFiveHour { get; }
     public UsageRing HeaderWeekly { get; }
     public CrossfadeText HeaderTime { get; }
+    /// <summary>The header / pages / footer content (its opacity hides it under Ask and the palette; the shared clock follows it).</summary>
+    public FrameworkElement ContentElement => _content;
     public MusicPage Music { get; }
     public ClipboardShelfPage Shelf { get; }
     public UsagePage Usage { get; }
@@ -450,6 +450,34 @@ public sealed class ExpandedFrame : Grid
     }
 
     /// <summary>The header icons in the layout's order; moved ones slide over.</summary>
+    private readonly Dictionary<UIElement, CompSpring> _iconDrop = new();
+
+    /// <summary>
+    /// The header icons' part of the open: each drops in from ~28 px above (above the screen edge, so the notch's clip
+    /// makes it emerge from the top) while fading in, right to left, 30 ms apart, starting a beat after the shell. On
+    /// close they leave together, quickly. Performance mode: no stagger (StaggerScale is 0).
+    /// </summary>
+    private void IconsEntrance(bool show)
+    {
+        var shown = _icons.Children.Cast<UIElement>().Reverse().ToList();
+        double step = Motion.StaggerStepMs / 1000.0 * Motion.StaggerScale;
+        for (int i = 0; i < shown.Count; i++)
+        {
+            var el = shown[i];
+            if (!_iconDrop.TryGetValue(el, out var spring))
+            {
+                var v = Anim.VisualOf(el, translation: true);
+                var c = v.Compositor;
+                (spring, var set) = Motions.Value(c, Motion.StaggerIn, show ? 0 : 1);
+                v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+                v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * -28, 0)", ("p", set)));
+                _iconDrop[el] = spring;
+            }
+            if (show) spring.SetTarget(1, Motion.StaggerIn, 2 * step + i * step);
+            else spring.SetTarget(0, Motion.FadeOut);
+        }
+    }
+
     public void LayoutIcons()
     {
         var visible = _vm.Pages.IconIds.Where(_iconViews.ContainsKey).Select(id => _iconViews[id]).ToList();

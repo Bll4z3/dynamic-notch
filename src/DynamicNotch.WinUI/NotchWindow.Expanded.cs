@@ -41,15 +41,11 @@ public sealed partial class NotchWindow
 
         // The header ring/time only exist on pages 1-2 (the Ask page gets its own header in stage 4).
         AddMatched(NotchRing, _frame.HeaderRing, edge: +1, parentShifted: false, want: 0,
-            page: () => -1, allowed: () => Vm.Overlay == ViewModels.NotchOverlay.None);
-        AddMatched(CollapsedTime, _frame.HeaderTime, edge: 0, parentShifted: false, want: 0,
-            page: () => -1, allowed: () => Vm.Overlay == ViewModels.NotchOverlay.None);
-        // The album art: a shared-element morph on its own spring ("ArtFly"), with its corner radius and shadow
-        // following (MusicPage.BindArtFlight). Its stagger block is held meanwhile, so it's visible from the first frame.
-        var art = AddMatched(MiniArt, _frame.Music.ArtElement, edge: -1, parentShifted: true, want: 1,
-            page: () => Vm.Pages.IndexOf(PageId.Music), allowed: () => ArtFlightAllowed, pageScrolled: true, flight: "ArtFly");
-        _frame.Music.BindArtFlight(art.M);
-        _frame.Music.ArtFlightActive = () => ArtFlightAllowed && Vm.IsMusicPage;
+            page: () => -1, allowed: () => Vm.Overlay == ViewModels.NotchOverlay.None, flight: "RingFly");
+        // The clock is ONE element shared by both states (NotchWindow.Clock.cs), not a pair.
+        BuildSharedClock();
+        // The album art doesn't fly: it sits at its final spot and has its own entrance (MusicPage.RegisterEntrance); the
+        // closed notch's mini art just fades out quickly as the notch opens (BuildSharedClock binds it).
         UpdateMatchedFlags();
     }
 
@@ -76,19 +72,26 @@ public sealed partial class NotchWindow
         // Intermediate values, each a chained expression on the pair's own property set (one long
         // inline expression is more than the compositor accepts).
         string CH = Anim.F(Theme.CollapsedHeight), CPW = Anim.F(Theme.CollapsedPlayingWidth);
-        foreach (var k in new[] { "p", "es", "onPage", "act", "t", "acx", "acy", "bcx", "bcy", "ch", "ccx", "ccy" }) m.InsertScalar(k, 0);
+        foreach (var k in new[] { "p", "es", "onPage", "act", "t", "tx", "ty", "acx", "acf", "acy", "bcx", "bcy", "ch", "ccx", "ccy" }) m.InsertScalar(k, 0);
         Chain(m, "p", $"Clamp((N.H - {CH}) / Max(1, N.Full - {CH}), 0, 1)");
         Chain(m, "es", $"({CPW} - N.W) / 2");
         Chain(m, "onPage", "M.Near >= 0 ? (Abs(N.Page - M.Near) < 0.5 ? 1 : 0) : 0");
         Chain(m, "act", "M.Active * (M.Want * M.onPage + (1 - M.Want) * (1 - M.onPage))");
         Chain(m, "t", flight != null ? $"M.act * Clamp(N.{flight}, 0, 1) + (1 - M.act)" : "M.act * M.p + (1 - M.act)"); // inactive: the expanded element rests in place
         Chain(m, "acx", $"M.ax + M.aw / 2 + {edge} * M.es");
+        // A flight starts where the closed element sits in the closed notch (no dependence on the shell's live width, which
+        // is on another spring): position, scale and the art's corner clip then all follow this pair's one spring.
+        // At rest it's the live spot (the closed notch can resize while closed); once flying, the closed target spot.
+        Chain(m, "acf", flight != null ? $"M.acx + (M.ax + M.aw / 2 + {edge} * ({CPW} - N.CW) / 2 - M.acx) * Clamp(M.t * 50, 0, 1)" : "M.acx");
+        // The path: a flight curves (sideways first, then down: tx leads ty); the height-driven pairs move straight.
+        Chain(m, "tx", flight != null ? "1 - (1 - M.t) * (1 - M.t)" : "M.t");
+        Chain(m, "ty", flight != null ? "M.t * M.t" : "M.t");
         Chain(m, "acy", "M.ay + M.ah / 2");
         Chain(m, "bcx", pageScrolled ? "M.bx + M.bw / 2 - N.Page * N.Slot" : "M.bx + M.bw / 2");
         Chain(m, "bcy", "M.by + M.bh / 2");
         Chain(m, "ch", "M.ah + (M.bh - M.ah) * M.t");
-        Chain(m, "ccx", "M.acx + (M.bcx - M.acx) * M.t");
-        Chain(m, "ccy", "M.acy + (M.bcy - M.acy) * M.t");
+        Chain(m, "ccx", "M.acf + (M.bcx - M.acf) * M.tx");
+        Chain(m, "ccy", "M.acy + (M.bcy - M.acy) * M.ty");
         string parent = parentShifted ? " + M.es" : ""; // undo the right group's own shift (-es)
 
         // Collapsed element: follows the edge and flies toward the expanded slot, fading early.
@@ -97,7 +100,7 @@ public sealed partial class NotchWindow
         Bind(collapsed, "Scale", $"Vector3({cs}, {cs}, 1)", m, translation: false);
         Bind(collapsed, "Translation", $"Vector3(M.act * M.ccx + (1 - M.act) * M.acx - (M.ax + M.aw / 2){parent}, M.act * (M.ccy - M.acy), 0)", m, translation: true);
         Bind(collapsed, "Opacity", flight != null
-            ? $"M.act * (1 - {Anim.SmoothStep(0.04, 0.16, "M.t")}) + (1 - M.act)"
+            ? $"M.act * (1 - {Anim.SmoothStep(0.025, 0.05, "M.t")}) + (1 - M.act)"
             : $"M.act * (1 - {Anim.SmoothStep(0, 0.45, "M.p")}) + (1 - M.act)", m, translation: false);
 
         // Expanded element: starts at the collapsed element's spot and size, settles in place.
@@ -106,7 +109,7 @@ public sealed partial class NotchWindow
         Bind(expanded, "Scale", $"Vector3({bs}, {bs}, 1)", m, translation: false);
         Bind(expanded, "Translation", "Vector3(M.act * (M.ccx - M.bcx), M.act * (M.ccy - M.bcy), 0)", m, translation: true);
         Bind(expanded, "Opacity", flight != null
-            ? $"M.act * {Anim.SmoothStep(0, 0.07, "M.t")} + (1 - M.act) * {Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "M.p")}"
+            ? $"M.act * {Anim.SmoothStep(0, 0.03, "M.t")} + (1 - M.act) * {Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "M.p")}"
             : Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "M.p"), m, translation: false);
 
         // Re-measure whenever either side's layout changes (e.g. the clock text width).
@@ -117,8 +120,6 @@ public sealed partial class NotchWindow
         return pair;
     }
 
-    /// <summary>The album art flies between the closed notch's mini art and the media player (music playing, mini art shown).</summary>
-    private bool ArtFlightAllowed => Vm.Music.IsPlaying && !Vm.MinimalNotch && !CompactTimerShown && !_lyricOnClosed;
 
     private void Chain(CompositionPropertySet m, string name, string expression)
     {
@@ -157,6 +158,7 @@ public sealed partial class NotchWindow
     /// <summary>Shared elements only travel between collapsed and expanded (never to a pill), on the right pages.</summary>
     private void UpdateMatchedFlags()
     {
+        UpdateClockActive();
         foreach (var pair in _matched)
         {
             pair.M.InsertScalar("Active", _state is not (NotchState.Pill or NotchState.Activity) && pair.Allowed() ? 1 : 0);
@@ -188,8 +190,55 @@ public sealed partial class NotchWindow
     }
 
     /// <summary>Brighter while playing, dimmed while paused; the breathing pulse only while open and playing (never in Low power).</summary>
+    // ---- Heavy work waits for the open to settle ------------------------------------------------------------
+    private bool _wasOpen, _openSettling;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _openSettleTimer;
+
+    /// <summary>The notch is open and its open animation has finished (immediately true for an instant open).</summary>
+    private bool OpenAndSettled => _state == NotchState.Expanded && !_openSettling;
+
+    /// <summary>
+    /// While the notch opens, nothing heavy starts: the player's clock and lyrics panel, the Spotify checks, the usage
+    /// fetch, the album glow and its audio analysis all wait until the shell's spring has landed (its remaining time is
+    /// known from the spring model, so one timer replaces a completion callback), then the glow fades in. Closing or
+    /// reopening mid-way re-plans it from where the spring is.
+    /// </summary>
+    private void TrackOpenSettle(bool immediate)
+    {
+        bool open = _state == NotchState.Expanded;
+        bool entering = open && !_wasOpen;
+        _wasOpen = open;
+        if (!open) { _openSettling = false; _openSettleTimer?.Stop(); return; }
+        _frame.Glow.SetArtBump(false);
+        if (!entering) return;
+        double remaining = Math.Max(_height.Model.RemainingDuration, _width.Model.RemainingDuration);
+        if (immediate || !Anim.Enabled || remaining < 0.05) { _openSettling = false; _frame.Glow.SetArtBump(true); return; }
+        _openSettling = true;
+        if (_openSettleTimer == null)
+        {
+            _openSettleTimer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _openSettleTimer.IsRepeating = false;
+            _openSettleTimer.Tick += (_, _) =>
+            {
+                _openSettleTimer.Stop();
+                if (!_openSettling) return;
+                _frame.Glow.SetArtBump(true);
+                _openSettling = false;
+                Vm.Music.IsVisible = OpenAndSettled && Vm.IsMusicPage;
+                Vm.Usage.IsVisible = OpenAndSettled && Vm.CurrentPage == PageId.Usage;
+                UpdateGlowLevel();
+            };
+        }
+        _openSettleTimer.Stop();
+        // The shell is mostly there well before the spring's last fraction of a pixel: start a little before the end.
+        _openSettleTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(remaining * 0.8, 0.05, 1.2));
+        _openSettleTimer.Start();
+    }
+
     private void UpdateGlowLevel()
     {
+        // The glow visual ramps in with the shell (its level springs up in parallel); only the audio analysis behind the
+        // music-reactive motion waits for the open to settle (it's the heavy part: audio capture and FFT).
         bool open = _state == NotchState.Expanded;
         bool playing = Vm.Music.IsPlaying;
         double level = !open || Vm.Pages.IndexOf(PageId.Music) < 0 ? 0 : playing ? Theme.GlowMaxOpacity : Theme.GlowPausedOpacity;
@@ -200,7 +249,7 @@ public sealed partial class NotchWindow
             _frame.Glow.Configure(s.GlowStyle, s.GlowKick, s.GlowBass, s.GlowSnare, s.GlowVocal, s.GlowSparkles, s.GlowDrops, s.GlowDebug);
             if (_reactor != null) _reactor.Sensitivity = (float)s.BeatSensitivity;
         }
-        UpdateMusicReactive(open && Vm.IsMusicPage && GlowScale > 0, playing);
+        UpdateMusicReactive(open && Vm.IsMusicPage && GlowScale > 0, playing, captureAllowed: !_openSettling);
     }
 
     // ---- Music-reactive glow ---------------------------------------------------------------------------------
@@ -214,10 +263,11 @@ public sealed partial class NotchWindow
     /// Capture stops a moment after that ends (a quick page flick doesn't restart the device), and the scene fades back
     /// to the static glow when it's no longer wanted.
     /// </summary>
-    private void UpdateMusicReactive(bool visible, bool playing)
+    private void UpdateMusicReactive(bool visible, bool playing, bool captureAllowed = true)
     {
         bool scene = visible && MusicReactiveGlow && !Motion.LowPower && Anim.Enabled;
-        bool want = scene && playing;
+        // The scene (the glow you see) shows with the open; audio capture waits until the open has settled.
+        bool want = scene && playing && captureAllowed;
         // Lyrics on screen also listen (sung syllables refine estimated word timings, held notes pulse), with the same
         // switch as the music glow's capture.
         bool lyrics = _collapsedLyric != null && LyricsOnScreen && playing && MusicReactiveGlow && !Motion.LowPower;

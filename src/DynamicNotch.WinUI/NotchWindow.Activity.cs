@@ -110,6 +110,8 @@ public sealed partial class NotchWindow
         bool show = _state == NotchState.Expanded && Vm.Activity.HasActivity && !IsNextSongActivity; // the open player shows the song itself
         if (show && _compactShow.Target < 1) _activityCompact.Enter();
         _compactShow.SetTarget(show ? 1 : 0, show ? Motion.Pop : Motion.FadeOut);
+        // Hiding stops hit testing, so its PointerExited never comes: drop a hold it made (unless the collapsed pill holds it).
+        if (!show && _activityCompact.IsHitTestVisible && !_hoverActivity && !_activityCompact.Track.IsDragging) Vm.Activity.Hold(false);
         _activityCompact.IsHitTestVisible = show;
     }
 
@@ -124,8 +126,10 @@ public sealed partial class NotchWindow
 
     private void OnActivityPointerLeft()
     {
-        if (!_hoverActivity) return;
+        // Always release when the pointer leaves the notch: the hold may have come from the slim pill in the open notch,
+        // which can collapse (and stop hit-testing) under the pointer without ever raising its own "exited", and a hold
+        // left on kept every later pill (Caps Lock, Next song) up until it was clicked.
         _hoverActivity = false;
-        if (!_activityView.Track.IsDragging) Vm.Activity.Hold(false);
+        if (!_activityView.Track.IsDragging && !_activityCompact.Track.IsDragging) Vm.Activity.Hold(false);
     }
 }

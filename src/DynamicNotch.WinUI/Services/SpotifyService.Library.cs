@@ -179,6 +179,36 @@ public sealed partial class SpotifyService
         catch (Exception ex) when (IsParseError(ex)) { return null; }
     }
 
+    /// <summary>One reading of Spotify's own playback clock (see <see cref="PlaybackProgressAsync"/>).</summary>
+    public readonly record struct PlaybackProgress(string Track, bool IsPlaying, double PositionSeconds, long AtTicks);
+
+    /// <summary>
+    /// Where Spotify itself says playback is (GET /me/player/currently-playing: progress_ms), stamped with the moment it
+    /// applied (a <see cref="System.Diagnostics.Stopwatch"/> timestamp halfway through the request, so network time
+    /// mostly cancels out). Far more exact than the position Spotify reports to Windows, which arrives seconds late.
+    /// Null when it can't tell (not connected, rate limited, nothing playing, a slow answer).
+    /// </summary>
+    public async Task<PlaybackProgress?> PlaybackProgressAsync(CancellationToken ct = default)
+    {
+        if (Ready() != SpotifyError.None) return null;
+        long sent = System.Diagnostics.Stopwatch.GetTimestamp();
+        var r = await CallAsync(HttpMethod.Get, $"{Api}/me/player/currently-playing", null, ct);
+        long got = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!r.Ok || r.Status != HttpStatusCode.OK || r.Body.Length == 0) return null;
+        double rtt = (got - sent) / (double)System.Diagnostics.Stopwatch.Frequency;
+        if (rtt > 1.5) return null; // too slow to say when the reading applied
+        try
+        {
+            using var doc = JsonDocument.Parse(r.Body);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("progress_ms", out var prog) || prog.ValueKind != JsonValueKind.Number) return null;
+            if (!root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object || Str(item, "name") is not { } name) return null;
+            bool playing = root.TryGetProperty("is_playing", out var p) && p.ValueKind == JsonValueKind.True;
+            return new PlaybackProgress(name, playing, prog.GetDouble() / 1000.0, sent + (got - sent) / 2);
+        }
+        catch (Exception ex) when (IsParseError(ex)) { return null; }
+    }
+
     // ---- Playing a queued song ---------------------------------------------------------------------------------
     /// <summary>
     /// Plays a song from the queue. The Web API has no "play this queued song" call, so: the first one is just Next;

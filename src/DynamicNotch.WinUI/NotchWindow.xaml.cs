@@ -48,7 +48,7 @@ public sealed partial class NotchWindow : Window
     private NotchShape _shape = null!;
     private CompSpring _width = null!, _height = null!, _pillContent = null!, _collapsedContent = null!;
     private CompSpring _page = null!; // the pager: fractional page index ("Page")
-    private CompSpring _artFly = null!; // the album art's shared-element flight, 0 closed .. 1 open ("ArtFly")
+    private CompSpring _ringFly = null!, _clockFly = null!, _usageFly = null!; // the header's shared elements ("RingFly", "ClockFly", "UsageFly")
     private bool _lyricsResize; // the next retarget is the media player switching to / from its lyrics layout
 
     private NotchState _state = NotchState.Collapsed;
@@ -292,7 +292,10 @@ public sealed partial class NotchWindow : Window
         _pillContent = new CompSpring(n, "Pill", Motion.Pop, 0);
         _collapsedContent = new CompSpring(n, "Collapsed", Motion.FadeIn, 0);
         _page = new CompSpring(n, "Page", Motion.Page, Vm.PageIndex, precision: 0.5);
-        _artFly = new CompSpring(n, "ArtFly", Motion.ArtFlyOpen, 0);
+        n.InsertScalar("CW", (float)Theme.CollapsedPlayingWidth); // the closed notch's target width (flights start from it)
+        _ringFly = new CompSpring(n, "RingFly", Motion.RingFlyOpen, 0);
+        _clockFly = new CompSpring(n, "ClockFly", Motion.ClockFlyOpen, 0);
+        _usageFly = new CompSpring(n, "UsageFly", Motion.UsageFlyOpen, 0);
         n.InsertScalar("Full", (float)_morphFullHeight);
 
         // All content is clipped to the live body shape, so nothing ever overflows the morph.
@@ -442,22 +445,29 @@ public sealed partial class NotchWindow : Window
                 else w += 2 * ClosedUsageExtra; // Claude usage rings after the battery ring: widen both sides (the clock stays centred)
                 // Click to open: hovering swells the closed notch a touch, so it reads as clickable.
                 if (ClickToOpen && _mouseOver) { w += Theme.ClickHoverGrowWidth; h += Theme.ClickHoverGrowHeight; }
+                _shape.Props.InsertScalar("CW", (float)w); // where flights start: fixed while the notch opens
                 break;
         }
 
-        // The album art's flight starts with the shape (opening and closing), on its own critically damped spring.
+        // The header's shared elements (battery ring, usage rings) fly on their own springs with the shape.
         double fly = _state == NotchState.Expanded ? 1 : 0;
-        if (immediate) _artFly.Snap(fly);
-        else if (fly != _artFly.Target) _artFly.SetTarget(fly, fly > 0 ? Motion.ArtFlyOpen : Motion.ArtFlyClose);
+        foreach (var (spring, open) in new[] { (_ringFly, Motion.RingFlyOpen), (_clockFly, Motion.ClockFlyOpen), (_usageFly, Motion.UsageFlyOpen) })
+        {
+            if (immediate) spring.Snap(fly);
+            else if (fly != spring.Target) spring.SetTarget(fly, fly > 0 ? (Motion.LowPower ? Motion.NotchOpenPlain : open) : Motion.HeaderFlyClose);
+        }
 
         if (immediate) { _width.Snap(w); _height.Snap(h); }
         else if (preset == Motion.Notch && (h != _height.Target || w != _width.Target))
         {
-            // Fluid morph: opening, the width leads and the height follows (the island spreads, then drops);
-            // closing, the height leads (it lifts, then draws in). Same springs, a few dozen ms apart in feel.
+            // One continuous expansion: both axes on the same spring, so width, height and position move as one shape
+            // (a lead / follow pair here read as two separate jumps). Closing is the same, a little quicker. Performance
+            // mode: critically damped, no overshoot.
             bool opening = h > _height.Target + 0.5;
-            _width.SetTarget(w, opening ? Motion.NotchLead : Motion.Notch);
-            _height.SetTarget(h, opening ? Motion.Notch : Motion.NotchLead);
+            var morph = opening ? (Motion.LowPower ? Motion.NotchOpenPlain : Motion.NotchOpen)
+                                : (Motion.LowPower ? Motion.NotchClosePlain : Motion.NotchClose);
+            _width.SetTarget(w, morph);
+            _height.SetTarget(h, morph);
         }
         else { _width.SetTarget(w, preset); _height.SetTarget(h, preset, heightDelay); }
 
@@ -483,8 +493,9 @@ public sealed partial class NotchWindow : Window
 
         Bars.IsPlaying = _state == NotchState.Collapsed && playing && !minimal && !timer && lyricWidth == null;
         _theme?.SetAlbumColor(_albumColor, _state == NotchState.Expanded && Vm.IsMusicPage, Vm.Music.IsPlaying);
-        Vm.Music.IsVisible = _state == NotchState.Expanded && Vm.IsMusicPage;
-        Vm.Usage.IsVisible = _state == NotchState.Expanded && Vm.CurrentPage == PageId.Usage;
+        TrackOpenSettle(immediate);
+        Vm.Music.IsVisible = OpenAndSettled && Vm.IsMusicPage;
+        Vm.Usage.IsVisible = OpenAndSettled && Vm.CurrentPage == PageId.Usage;
         UpdateCompactTimer();
         _frame.HeaderRing.ShowNumber = _state == NotchState.Expanded; // the % shows while the notch is open
         _frame.Shelf.SetDropActive(_dragIn);
@@ -516,7 +527,7 @@ public sealed partial class NotchWindow : Window
         switch (_state)
         {
             case NotchState.Expanded when !_expandedRevealed:
-                ready = h => MorphProgress(h) >= Motion.ContentRevealThreshold;
+                ready = h => MorphProgress(h) >= Motion.ExpandedRevealThreshold;
                 reveal = () => { _expandedRevealed = true; _frame.Stagger.Show(); LogMusicCentres(); };
                 break;
             case NotchState.Pill when _pillContent.Target < 1:
@@ -615,7 +626,7 @@ public sealed partial class NotchWindow : Window
                 if (!Vm.IsAskPage) _frame.Preview.SetShown(false);
                 if (!Vm.IsMusicPage) Vm.SpotifyLibrary.Close();
                 if (!Vm.IsAskPage && !Vm.IsPaletteOpen && _hasFocus) ReleaseFocus(restore: true); // no text boxes on the other pages
-                Vm.Music.IsVisible = _state == NotchState.Expanded && Vm.IsMusicPage;
+                Vm.Music.IsVisible = OpenAndSettled && Vm.IsMusicPage;
                 _frame.Popup.CloseAll(); // the pop-up belongs to the header of the page you were on
                 if (Vm.Overlay != NotchOverlay.None) SetOverlay(NotchOverlay.None);
                 if (_state == NotchState.Expanded) _frame.OnPageShown(Vm.CurrentPage);

@@ -282,26 +282,137 @@ public sealed class LyricsViewModel : ObservableObject
     public double Now => PositionAt(Stopwatch.GetTimestamp()) - OffsetSeconds;
 
     /// <summary>
-    /// The player reported a snapshot: re-anchor when playing / paused / rate changed, or when its position disagrees
-    /// with the local clock by more than a frame or so (a seek, or drift). Small disagreements are left alone so the
-    /// wipes never twitch.
+    /// The player reported a snapshot (the Windows media session). For most players it's the clock: re-anchor when
+    /// playing / paused / rate changed, or when the position disagrees by more than a frame or so (a seek, or drift).
+    /// <para>
+    /// Spotify reports to Windows seconds late, by a different amount each time (which is why a fixed offset kept drifting
+    /// off), so while a reading of Spotify's own clock is recent (<see cref="SyncWithSpotifyAsync"/>) its reports only
+    /// say that something happened: a new song, play / pause, or a seek far from where the clock is. Each of those asks
+    /// Spotify again a moment later, and that reading puts the clock exactly right.
+    /// </para>
     /// </summary>
     private void Resync(MediaSnapshot prev, MediaSnapshot s)
     {
         long now = Stopwatch.GetTimestamp();
         double reported = s.HasMedia ? s.PositionNow.TotalSeconds : 0;
         double local = PositionAt(now);
-        bool stateChanged = s.IsPlaying != _playing || Math.Abs(s.PlaybackRate - _rate) > 0.001 || !ReferenceEquals(prev, s) && prev.Title != s.Title;
+        bool newSong = !ReferenceEquals(prev, s) && prev.Title != s.Title;
+        bool playChanged = s.IsPlaying != _playing;
+        bool stateChanged = playChanged || Math.Abs(s.PlaybackRate - _rate) > 0.001 || newSong;
         double error = reported - local;
+        bool spotify = IsSpotify(s);
+        if (newSong) _webAt = 0; // a reading of the last song says nothing about this one
+
+        if (spotify && !newSong && WebFresh(s, now))
+        {
+            if (playChanged)
+            {
+                // Freeze / resume where our clock is (the report is late), then let Spotify say exactly where it stopped.
+                _anchorPos = local;
+                _anchorTicks = now;
+                _playing = s.IsPlaying;
+                PushClock();
+                UpdateActive(jump: false);
+                ScheduleSpotifySync(0.6);
+            }
+            else if (Math.Abs(error) > SeekThreshold)
+            {
+                Anchor(reported, now, s, error);
+                ScheduleSpotifySync(0.8); // a seek made in Spotify: confirm it
+            }
+            return;
+        }
+
         if (!stateChanged && Math.Abs(error) < ResyncThreshold) return;
+        Anchor(reported, now, s, error);
+        if (spotify && (newSong || playChanged || Math.Abs(error) > 0.6)) ScheduleSpotifySync(newSong ? NewSongSyncDelay : 0.6);
+    }
+
+    private void Anchor(double position, long ticks, MediaSnapshot s, double error)
+    {
         bool jump = Math.Abs(error) > 0.6;
-        _anchorPos = reported;
-        _anchorTicks = now;
+        _anchorPos = position;
+        _anchorTicks = ticks;
         _playing = s.IsPlaying;
         _rate = s.PlaybackRate > 0 ? s.PlaybackRate : 1;
         PushClock();
         UpdateActive(jump);
         if (jump) ClockJumped?.Invoke();
+    }
+
+    // ---- Spotify's own clock --------------------------------------------------------------------------------------
+    /// <summary>Asks for Spotify's playback position (set by the app; returns null when it can't).</summary>
+    public Func<Task<SpotifyService.PlaybackProgress?>>? SpotifyClock { get; set; }
+
+    /// <summary>A reported position this far from a Spotify-anchored clock is a real seek (smaller ones are report lag) (s).</summary>
+    private const double SeekThreshold = 3.0;
+    /// <summary>A reading of Spotify's clock is trusted over its Windows reports for this long (s).</summary>
+    private const double WebTrustSeconds = 30;
+    /// <summary>While lyrics show, Spotify's clock is read again this often (s); and this long after a new song (s).</summary>
+    private const double WebSyncInterval = 20, NewSongSyncDelay = 1.2;
+
+    private long _webAt;          // Stopwatch time of the last reading of Spotify's clock (0: none for this song)
+    private string _webTitle = "";
+    private bool _webBusy;
+    private DispatcherQueueTimer? _webTimer;
+
+    private static bool IsSpotify(MediaSnapshot s) => s.SourceApp.Contains("Spotify", StringComparison.OrdinalIgnoreCase);
+
+    private bool WebFresh(MediaSnapshot s, long now) =>
+        _webAt != 0 && string.Equals(_webTitle.Trim(), s.Title.Trim(), StringComparison.OrdinalIgnoreCase)
+        && (now - _webAt) / (double)Stopwatch.Frequency < WebTrustSeconds;
+
+    /// <summary>Reads Spotify's clock after <paramref name="seconds"/> (sooner requests win; only while lyrics matter).</summary>
+    private void ScheduleSpotifySync(double seconds)
+    {
+        if (SpotifyClock == null || !IsSpotify(_snap) || !HasSynced) return;
+        if (_webTimer == null)
+        {
+            _webTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _webTimer.IsRepeating = false;
+            _webTimer.Tick += (_, _) => { _webTimer.Stop(); _ = SyncWithSpotifyAsync(); };
+        }
+        var interval = TimeSpan.FromSeconds(Math.Max(0.05, seconds));
+        if (_webTimer.IsRunning && _webTimer.Interval <= interval) return;
+        _webTimer.Stop();
+        _webTimer.Interval = interval;
+        _webTimer.Start();
+    }
+
+    /// <summary>
+    /// Puts the clock where Spotify says playback is (its progress, at the moment the request was halfway: network time
+    /// mostly cancels out). Small differences re-anchor too, since this reading is the trustworthy one. While lyrics are
+    /// on screen and playing, it repeats every <see cref="WebSyncInterval"/> s.
+    /// </summary>
+    private async Task SyncWithSpotifyAsync()
+    {
+        if (_webBusy || SpotifyClock is not { } read || !IsSpotify(_snap) || !HasSynced) return;
+        _webBusy = true;
+        try
+        {
+            string title = _snap.Title;
+            var p = await read();
+            if (p is not { } reading || !string.Equals(reading.Track.Trim(), _snap.Title.Trim(), StringComparison.OrdinalIgnoreCase) || _snap.Title != title) return;
+            double error = reading.PositionSeconds - PositionAt(reading.AtTicks);
+            bool playChanged = reading.IsPlaying != _playing;
+            _webAt = Stopwatch.GetTimestamp();
+            _webTitle = reading.Track;
+            if (!playChanged && Math.Abs(error) < 0.03) return; // already right: don't restart the wipes for nothing
+            bool jump = Math.Abs(error) > 0.6;
+            _anchorPos = reading.PositionSeconds;
+            _anchorTicks = reading.AtTicks;
+            _playing = reading.IsPlaying;
+            PushClock();
+            UpdateActive(jump);
+            if (jump) ClockJumped?.Invoke();
+            UpdateTicking();
+        }
+        catch (Exception ex) { App.LogError(ex); }
+        finally
+        {
+            _webBusy = false;
+            if (_ticking) ScheduleSpotifySync(WebSyncInterval);
+        }
     }
 
     /// <summary>Restarts the compositor clock from the local one (frozen while paused).</summary>
@@ -372,10 +483,19 @@ public sealed class LyricsViewModel : ObservableObject
         bool want = (_panelVisible || _collapsedEnabled) && HasSynced && _playing;
         if (want == _ticking) return;
         _ticking = want;
-        if (want) { _onsetSeen = -1; CompositionTarget.Rendering += OnTick; UpdateActive(jump: false); _resyncTimer.Start(); }
+        if (want)
+        {
+            _onsetSeen = -1;
+            CompositionTarget.Rendering += OnTick;
+            UpdateActive(jump: false);
+            _resyncTimer.Start();
+            // Lyrics just came on screen: read Spotify's clock now unless a recent reading already set it.
+            ScheduleSpotifySync(WebFresh(_snap, Stopwatch.GetTimestamp()) ? WebSyncInterval : 0.25);
+        }
         else
         {
             _resyncTimer.Stop();
+            _webTimer?.Stop();
             CompositionTarget.Rendering -= OnTick;
             Clock?.InsertScalar("V", 0);
             Clock?.InsertScalar("H", 0);
@@ -424,10 +544,11 @@ public sealed class LyricsViewModel : ObservableObject
             int idx = doc.ItemAt(t);
             if (idx >= 0 && WordByWord && doc.Lines[idx] is { IsInterlude: false } line && line.Words.Count > 0 && line.Words[0].Estimated)
             {
-                bool changed = false;
-                foreach (var (onTicks, strength) in _onsetBuffer)
-                    changed |= _refine.OnOnset(line, PositionAt(onTicks) - OffsetSeconds, strength, t);
-                changed |= _refine.OnFrame(line, t, _hold, dt);
+                // Syllable onsets from the audio only feed the held-note check now: pulling words earlier on every onset was
+                // noisy (a drum hit or backing vocal made words jump ahead, so the highlight started mid-line). The words follow
+                // the clock, which is anchored to the player's own position.
+                foreach (var (onTicks, _) in _onsetBuffer) _refine.NoteOnset(PositionAt(onTicks) - OffsetSeconds);
+                bool changed = _refine.OnFrame(line, t, _hold, dt);
                 if (changed) WriteTimes(line);
             }
         }
@@ -555,6 +676,9 @@ internal sealed class WordTimingRefiner
 
     public void Reset() { _line = null; _confirmed.Clear(); _held = 0; }
 
+    /// <summary>A syllable onset was heard (lyrics time): a held note can't be held through a new syllable.</summary>
+    public void NoteOnset(double at) => _lastOnset = at;
+
     public void Begin(LyricLine line)
     {
         if (ReferenceEquals(line, _line)) return;
@@ -611,7 +735,7 @@ internal sealed class WordTimingRefiner
         int j = k + 1;
         if (k < 0 || j >= words.Count || _confirmed.Contains(j)) return false;
         bool aboutToSwitch = now >= words[j].Start - 0.03;
-        bool singerHolding = hold > 0.55f && now - _lastOnset > 0.15;
+        bool singerHolding = hold > 0.7f && now - _lastOnset > 0.2;
         if (!aboutToSwitch || !singerHolding || _held >= MaxHoldExtra) return false;
         double remaining = line.End - now;
         if (remaining < (words.Count - j) * MinWord * 1.5) return false;

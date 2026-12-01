@@ -66,6 +66,10 @@ public partial class App : Application
     {
         Ui.Initialize();
         Theme.Initialize();
+        // Dev: `--anim-slow 0.25` (or 0.1) slows every animation down to check it frame by frame.
+        int slowAt = Array.FindIndex(_args, a => a.Equals("--anim-slow", StringComparison.OrdinalIgnoreCase));
+        if (slowAt >= 0 && slowAt + 1 < _args.Length && double.TryParse(_args[slowAt + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var slow))
+            Design.Motion.DevSlowdown = Math.Clamp(slow, 0.02, 1);
         var settings = new SettingsService();
         settings.Load();
         // The chosen UI font goes into Theme before any style or view is built.
@@ -114,6 +118,8 @@ public partial class App : Application
         _upNext = new SpotifyUpNext(media, musicVm, spotify); // Next shows the queued song at once (Spotify reports skips late)
         spotifyLibrary.ExpectTrack = _upNext.ExpectAsync; // so does playing a song from the queue view
         var lyrics = new LyricsViewModel(media, new Services.Lyrics.LyricsService(), settings);
+        // Spotify's own playback clock keeps the lyrics in time (its Windows media position arrives seconds late).
+        lyrics.SpotifyClock = () => spotify.HasLibraryScopes && spotify.LimitedUntil == null ? spotify.PlaybackProgressAsync() : Task.FromResult<SpotifyService.PlaybackProgress?>(null);
         var settingsVm = new SettingsViewModel(secrets, claude, pages, settings, focus, updates, fonts, theme);
         settingsVm.General.Spotify = spotify;
         spotifyLike.ConnectRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);

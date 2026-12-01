@@ -88,7 +88,10 @@ public sealed partial class MusicPage : Grid
         {
             wrap.Child = text;
             wrap.HorizontalAlignment = HorizontalAlignment.Left;
-            _titleBlock.Children.Add(wrap);
+            // Each line sits in an entrance wrapper (its own slide-in), outside the wrap the lyrics morph moves.
+            var enter = new Border { Child = wrap, HorizontalAlignment = HorizontalAlignment.Stretch };
+            _lineIn.Add(enter);
+            _titleBlock.Children.Add(enter);
         }
         // The title line also carries the queue icon right after the last character (TitleLine keeps it in view).
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -120,10 +123,7 @@ public sealed partial class MusicPage : Grid
         _prev.Icon = Icons.Prev;
         _next.Icon = Icons.Next;
         _play.Icon = Icons.Play;
-        _play.Margin = Theme.TransportGap;
-        // The main control reads as one: a soft glass disc behind play / pause (the hover fill brightens it, press squashes it).
-        _play.Backing = new SolidColorBrush(Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
-        _prev.Command = _vm.PreviousCommand;
+        _play.Margin = Theme.TransportGap;        _prev.Command = _vm.PreviousCommand;
         _play.Command = _vm.PlayPauseCommand;
         _next.Command = _vm.NextCommand;
         // Spotify's Like heart, left of the controls (only while Spotify is the player).
@@ -131,14 +131,14 @@ public sealed partial class MusicPage : Grid
         _heart.VerticalAlignment = VerticalAlignment.Center;
         ToolTipService.SetToolTip(_heart, "Like on Spotify");
         _heart.Tapped += async (_, e) => { e.Handled = true; await _like.ToggleAsync(); };
-        _transport.Children.Add(_heart);
-        _transport.Children.Add(_prev);
-        _transport.Children.Add(_play);
-        _transport.Children.Add(_next);
+        _transport.Children.Add(EnterWrap(_heart));
+        _transport.Children.Add(EnterWrap(_prev));
+        _transport.Children.Add(EnterWrap(_play));
+        _transport.Children.Add(EnterWrap(_next));
         _lyricsButton.Icon = Icons.Lyrics;
         _lyricsButton.Margin = new Thickness(Theme.S1, 0, 0, 0);
         _lyricsButton.Click += () => _lyricsVm.TogglePanel();
-        _transport.Children.Add(_lyricsButton);
+        _transport.Children.Add(EnterWrap(_lyricsButton));
         _prev.Click += () => { _trackDir = -1; Nudge(_prevNudge, -1); };
         _next.Click += () => { _trackDir = +1; Nudge(_nextNudge, +1); };
         _transportFlip.Child = _transport;
@@ -188,7 +188,7 @@ public sealed partial class MusicPage : Grid
         Refresh("");
     }
 
-    /// <summary>The element that carries the shared-element (mini art ⇄ album art) flight.</summary>
+    /// <summary>The album art's outer element (its entrance; the glow places itself behind it).</summary>
     public FrameworkElement ArtElement => _artHost;
 
     /// <summary>The text, progress and controls column (the music glow keeps a dark scrim behind it).</summary>
@@ -208,42 +208,62 @@ public sealed partial class MusicPage : Grid
         v.StartAnimation("Scale", e);
     }
 
+    // ---- The open notch's entrance ---------------------------------------------------------------------------------
+    private readonly List<Border> _lineIn = new();
+    private readonly Dictionary<FrameworkElement, Border> _buttonIn = new();
+
+    /// <summary>A plain wrapper for a transport button: its entrance (fade, grow) lives here, so it never touches the
+    /// button's own press squash or the lyrics morph's moves.</summary>
+    private Border EnterWrap(FrameworkElement button)
+    {
+        var w = new Border { Child = button, VerticalAlignment = VerticalAlignment.Center };
+        _buttonIn[button] = w;
+        return w;
+    }
+
     /// <summary>
-    /// Blocks for the staggered entrance, with their order: the art first (it flies in from the closed notch), then the
-    /// title, the progress bar and the controls, each a beat apart.
+    /// Registers the media player's blocks with the open notch's entrance (<see cref="StaggerGroup"/>, ~26 ms a step),
+    /// stretched to the shell's ~630 ms so everything lands with it. The entrance starts ~90 ms into the open:
+    /// art: at its final spot the whole time, it fades in, grows 0.92 → 1 about its centre and drifts up 7 px on the shell's
+    /// soft ease-out (its shadow is inside it, so it fades in with it) · title, artist, source: slide in ~14 px from the
+    /// art's side · seek bar and times as one · controls growing 0.85 → 1 from the centre outward, the heart last with a
+    /// tiny pop · the chevron. Leaving: everything fades out quickly (the art shrinking slightly) before the shell closes.
     /// </summary>
-    public IEnumerable<(FrameworkElement element, double order)> StaggerBlocks =>
-        new (FrameworkElement, double)[] { (_artStagger, 1), (_titleBlock, 2), (_progress, 3.5), (_transport, 5), (_lyricsHost, 3.5), (_arrowWrap, 5.5) };
+    public void RegisterEntrance(StaggerGroup g)
+    {
+        g.Add(_artHost, 1, scaleFrom: 0.92, layered: true, dy: 7, preset: Motion.ArtEnter);
+        for (int i = 0; i < _lineIn.Count; i++) g.Add(_lineIn[i], 3 + i, layered: true, dx: -14, dy: 0);
+        g.Add(_lyricsHost, 3, layered: true);
+        // Seek bar and times: laid out at their final size; they fade and slide in as one (the times show their whole
+        // string from the first visible frame).
+        g.Add(_progress, 5, layered: true, dx: -10, dy: 0);
+        // Controls from the centre outward; the heart last, with a little pop.
+        g.Add(_buttonIn[_play], 6.5, scaleFrom: 0.85, layered: true, dy: 0);
+        g.Add(_buttonIn[_prev], 7.5, scaleFrom: 0.85, layered: true, dy: 0);
+        g.Add(_buttonIn[_next], 7.5, scaleFrom: 0.85, layered: true, dy: 0);
+        g.Add(_buttonIn[_lyricsButton], 8, scaleFrom: 0.85, layered: true, dy: 0);
+        g.Add(_buttonIn[_heart], 9, scaleFrom: 0.6, layered: true, dy: 0, preset: Motion.HeartPop);
+        g.Add(_arrowWrap, 10, layered: true);
+    }
 
     /// <summary>The lyrics panel's host (its stagger block fades without scaling).</summary>
     public FrameworkElement LyricsHostElement => _lyricsHost;
 
-    /// <summary>The art's stagger block (it's held while the art flies in from the closed notch instead of fading).</summary>
-    public FrameworkElement ArtStaggerElement => _artStagger;
-
-    /// <summary>True while the art takes the shared-element flight (the window decides: music playing, page shown…).</summary>
-    public Func<bool>? ArtFlightActive { get; set; }
-
-    // ---- Album art surface: morphing corner radius and the soft shadow ---------------------------------------------
-    private Microsoft.UI.Composition.CompositionPropertySet _flightP = null!, _artK = null!;
+    // ---- Album art surface: corner radius and the soft shadow -----------------------------------------------------
+    private Microsoft.UI.Composition.CompositionPropertySet _artK = null!;
     private Microsoft.UI.Composition.SpriteVisual? _artShadow;
 
     /// <summary>
-    /// The art card is rounded by a compositor clip rather than its own corner radius, so the on-screen radius can be
-    /// controlled through every scale the art goes through: during the flight it morphs from the closed notch's mini art
-    /// (a circle) to the media player's radius, and during the lyrics morph it stays constant while the art shrinks.
-    /// The soft shadow under it fades in with the flight. Everything is a compositor expression: nothing per frame.
+    /// The art card is rounded by a compositor clip rather than its own corner radius, so the on-screen radius stays the
+    /// same through the lyrics morph while the art shrinks. The soft shadow sits under it (inside the art's entrance
+    /// wrapper, so it fades in with the art). Everything is a compositor expression: nothing per frame.
     /// </summary>
     private void BuildArtSurface(Microsoft.UI.Composition.Compositor c)
     {
         _artK = c.CreatePropertySet();
-        _artK.InsertScalar("Rm", (float)Math.Min(Theme.CornerRadius, Theme.MiniArtSize / 2));
         _artK.InsertScalar("Rb", (float)Theme.CornerRadius);
         _artK.InsertScalar("h", (float)Theme.AlbumArtSize / 2);
         _artK.InsertScalar("s", 1);
-        _artK.InsertScalar("rs", (float)Theme.CornerRadius);
-        _flightP = c.CreatePropertySet(); // until the window binds the real flight: no flight, at rest
-        _flightP.InsertScalar("act", 0); _flightP.InsertScalar("ch", 1); _flightP.InsertScalar("bh", 1); _flightP.InsertScalar("t", 1);
 
         var geo = c.CreateRoundedRectangleGeometry();
         Anim.VisualOf(_artCard).Clip = c.CreateGeometricClip(geo);
@@ -254,7 +274,6 @@ public sealed partial class MusicPage : Grid
             _artK.InsertScalar("h", Math.Max(0, Math.Min(w, h) / 2));
         }
         _artCard.SizeChanged += (_, _) => Size();
-        _artRadius = geo;
 
         try
         {
@@ -263,43 +282,19 @@ public sealed partial class MusicPage : Grid
             _artShadowHost.SizeChanged += (_, e) => SoftShadow.Layout(_artShadow, new System.Numerics.Vector2((float)e.NewSize.Width, (float)e.NewSize.Height));
         }
         catch (Exception ex) { App.LogError(ex); }
-        StartArtSurface();
-        ThemeService.RadiusChanged += () =>
-        {
-            _artK.InsertScalar("Rm", (float)Math.Min(Theme.CornerRadius, Theme.MiniArtSize / 2));
-            _artK.InsertScalar("Rb", (float)Theme.CornerRadius);
-        };
-    }
 
-    private Microsoft.UI.Composition.CompositionRoundedRectangleGeometry? _artRadius;
-
-    private void StartArtSurface()
-    {
-        if (_artRadius == null) return;
-        var c = _artK.Compositor;
-        var f = _flip[_artFlip];
         Microsoft.UI.Composition.ExpressionAnimation E(string text)
         {
             var e = c.CreateExpressionAnimation(text);
-            e.SetReferenceParameter("P", _flightP);
-            e.SetReferenceParameter("F", f);
+            e.SetReferenceParameter("F", _flip[_artFlip]);
             e.SetReferenceParameter("Q", _morph!);
             e.SetReferenceParameter("K", _artK);
             return e;
         }
-        // s: every scale the card is drawn at (flight × lyrics morph); rs: the radius it should show on screen.
-        _artK.StartAnimation("s", E("(P.act * P.ch / Max(P.bh, 1) + (1 - P.act)) * (1 + (F.sx - 1) * Q.ps)"));
-        _artK.StartAnimation("rs", E("P.act * (K.Rm + (K.Rb - K.Rm) * Clamp(P.t, 0, 1)) + (1 - P.act) * K.Rb"));
-        _artRadius.StartAnimation("CornerRadius", E("Vector2(Min(K.rs / Max(K.s, 0.01), K.h), Min(K.rs / Max(K.s, 0.01), K.h))"));
-        // The shadow grows in with the flight (it would look like a smudge on the tiny closed-notch art).
-        Anim.VisualOf(_artShadowHost).StartAnimation("Opacity", E($"P.act * {Anim.SmoothStep(0.3, 1, "P.t")} + (1 - P.act)"));
-    }
-
-    /// <summary>The window's shared-element flight for the art (its property set: act, ch, bh, t): the radius and shadow follow it.</summary>
-    public void BindArtFlight(Microsoft.UI.Composition.CompositionPropertySet flight)
-    {
-        _flightP = flight;
-        StartArtSurface();
+        // s: the scale the card is drawn at (the lyrics morph); the clip's radius divides it out so the corners stay put.
+        _artK.StartAnimation("s", E("1 + (F.sx - 1) * Q.ps"));
+        geo.StartAnimation("CornerRadius", E("Vector2(Min(K.Rb / Max(K.s, 0.01), K.h), Min(K.Rb / Max(K.s, 0.01), K.h))"));
+        ThemeService.RadiusChanged += () => _artK.InsertScalar("Rb", (float)Theme.CornerRadius);
     }
 
     // =================================================================================================================

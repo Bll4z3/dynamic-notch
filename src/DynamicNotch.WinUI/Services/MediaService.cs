@@ -130,6 +130,7 @@ public sealed class MediaService : IDisposable
 
     private MediaPrediction? _previousTrack; // the song before this one (Previous at the start of a song goes back to it)
     private Override? _ovr;
+    private string _ovrSource = "";
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _ovrTimer;
     private static readonly TimeSpan OverrideFor = TimeSpan.FromSeconds(4);
 
@@ -215,6 +216,7 @@ public sealed class MediaService : IDisposable
     private void StartOverride(Override o)
     {
         _ovr = o;
+        _ovrSource = Snapshot.SourceApp; // a promise about this player only
         // When it runs out, ask the player once more (its late report may have come and gone meanwhile).
         _ovrTimer ??= Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()?.CreateTimer();
         if (_ovrTimer == null) return;
@@ -240,6 +242,9 @@ public sealed class MediaService : IDisposable
     private MediaSnapshot Reconcile(MediaSnapshot os)
     {
         if (_ovr is not { } o) return os;
+        // A command for another player (the session switched meanwhile, e.g. a browser tab started playing) says nothing
+        // about this one: applying it showed Spotify paused while it played, and the next click then did the opposite.
+        if (os.SourceApp != _ovrSource) { _ovr = null; return os; }
         if (DateTimeOffset.Now >= o.Until) { _ovr = null; return os; }
         var shown = Snapshot;
         if (o.Track is { } t)
@@ -335,6 +340,14 @@ public sealed class MediaService : IDisposable
             _titleSeenAt = now;
             _staleTimeline = songChange && playing && position > TimeSpan.FromSeconds(5) && now - sampledAt > TimeSpan.FromSeconds(1);
             _staleStamp = sampledAt;
+            // Players report the new title late (Spotify: 2-3 s). The new song really began when the old one's clock ran out:
+            // that moment (when it's recent) is a far better start than "now", which would put everything seconds behind.
+            var prev = Snapshot;
+            if (_staleTimeline && prev.Duration > TimeSpan.Zero && position <= prev.Duration + TimeSpan.FromSeconds(1))
+            {
+                var ended = sampledAt + TimeSpan.FromTicks((long)((prev.Duration - position).Ticks / Math.Max(0.1, prev.PlaybackRate)));
+                if (ended <= now && now - ended < TimeSpan.FromSeconds(12)) _titleSeenAt = ended;
+            }
             if (_staleTimeline) LogState($"timeline for the new song is the previous one's ({position.TotalSeconds:0} s): starting it at 0");
         }
         if (_staleTimeline)
@@ -456,6 +469,9 @@ public sealed class MediaService : IDisposable
             if (pick != null && !ReferenceEquals(pick, _session)) { Detach(); Attach(pick); }
             return;
         }
+        // Another player: promises made to the old one (play state, song, seek) don't carry over.
+        _ovr = null;
+        _seekHold = null;
         Detach();
         if (pick != null) Attach(pick);
     }

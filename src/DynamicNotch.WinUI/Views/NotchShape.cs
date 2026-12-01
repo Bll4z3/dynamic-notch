@@ -19,7 +19,7 @@ namespace DynamicNotch.Views;
 /// </summary>
 public sealed class NotchShape
 {
-    /// <summary>Shoulders are built at the largest radius and scaled down to the live one.</summary>
+    /// <summary>The largest corner radius (the shadow and the top above the screen edge are sized for it).</summary>
     private const float RB = (float)Theme.MaxCornerRadius;
     private readonly CompSpring _radius;
     private ShapeVisual _dropGlowVisual = null!;
@@ -67,8 +67,6 @@ public sealed class NotchShape
         var bodyGroup = c.CreateContainerVisual();
         bodyGroup.Size = size;
         bodyGroup.Children.InsertAtTop(fill);
-        bodyGroup.Children.InsertAtTop(Shoulder(left: true));
-        bodyGroup.Children.InsertAtTop(Shoulder(left: false));
 
         // The shadow is not part of this tree: the notch window is clipped to its body by a window region (so
         // only the notch takes clicks), and that region cut the shadow off along the bottom edge. It's handed out
@@ -124,30 +122,10 @@ public sealed class NotchShape
             return a;
         }
 
-        // A concave fillet of radius s = min(R, H/2) outside each top corner: the part of an s×s box
-        // outside a circle centred on the box's outer-bottom corner. Drawn as a thick ring stroke clipped
-        // to the box, built at s = R and scaled. It overlaps the body by 2px so no seam shows.
-        ShapeVisual Shoulder(bool left)
-        {
-            var v = c.CreateShapeVisual();
-            v.Size = new Vector2(RB + 2, RB);
-            v.Clip = c.CreateInsetClip();
-            var ring = c.CreateEllipseGeometry();
-            ring.Center = new Vector2(left ? 0 : RB + 2, RB);
-            ring.Radius = new Vector2(RB * 1.25f);
-            var s = c.CreateSpriteShape(ring);
-            s.StrokeBrush = c.CreateColorBrush(Theme.NotchColor);
-            s.StrokeThickness = RB * 0.5f; // covers radii R..1.5R, past the box's far corner (√2·R)
-            v.Shapes.Add(s);
-            v.StartAnimation("Scale", Expr("Vector3(Min(N.R, N.H / 2) / RB, Min(N.R, N.H / 2) / RB, 1)"));
-            v.StartAnimation("Offset", Expr(left
-                ? "Vector3((HW - N.W) / 2 - Min(N.R, N.H / 2), 0, 0)"
-                : "Vector3((HW + N.W) / 2 - 2 * Min(N.R, N.H / 2) / RB, 0, 0)"));
-            return v;
-        }
     }
 
     public Compositor Compositor { get; }
+
 
     /// <summary>The soft shadow (host coordinates, same size as the host), for <see cref="NotchShadowWindow"/>.</summary>
     public ContainerVisual Shadow { get; }
@@ -285,12 +263,20 @@ public sealed class NotchShape
         double d = l * 0.22;
         Vector2 P(double x, double y) => new((float)x, (float)y);
         using var b = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice());
-        b.BeginFigure(P(x0, top));
-        b.AddLine(P(x0, h - l));
+        // The shoulders are part of the same figure: a concave quarter circle (radius s = min(R, H / 2)) from the screen
+        // edge into each side, so the body, the shoulders and everything clipped to this path (fill, glow, washes) are
+        // one shape: no separate shoulder shapes, brushes or seams.
+        double s = Math.Min(Math.Max(0, radius), h / 2), k = s * 0.5523;
+        b.BeginFigure(P(x0 - s, top));
+        b.AddLine(P(x0 - s, 0));
+        b.AddCubicBezier(P(x0 - s + k, 0), P(x0, s - k), P(x0, s));
+        b.AddLine(P(x0, Math.Max(s, h - l)));
         b.AddCubicBezier(P(x0, h - d), P(x0 + d, h), P(x0 + l, h));
         b.AddLine(P(x1 - l, h));
-        b.AddCubicBezier(P(x1 - d, h), P(x1, h - d), P(x1, h - l));
-        b.AddLine(P(x1, top));
+        b.AddCubicBezier(P(x1 - d, h), P(x1, h - d), P(x1, Math.Max(s, h - l)));
+        b.AddLine(P(x1, s));
+        b.AddCubicBezier(P(x1, s - k), P(x1 + s - k, 0), P(x1 + s, 0));
+        b.AddLine(P(x1 + s, top));
         b.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Closed);
         return new CompositionPath(Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(b));
     }
