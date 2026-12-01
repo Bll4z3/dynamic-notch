@@ -96,6 +96,13 @@ public static class Theme
     public static readonly Color PrimaryTextColor = Rgb(0xF5, 0xF5, 0xF7);
     public static readonly Color SecondaryTextColor = Rgb(0xA1, 0xA1, 0xA6);
     public static readonly Color TertiaryTextColor = Rgb(0x6E, 0x6E, 0x73);
+    /// <summary>
+    /// Secondary / tertiary text on the media player (artist, source, times, section headers, playlist and search rows).
+    /// It sits over the album glow, where the opaque greys above read poorly: translucent white keeps the hierarchy (titles
+    /// stay brighter) while staying legible over the blurred colour (the player's scrim and the panel's glass backing keep
+    /// the contrast up behind it).
+    /// </summary>
+    public static readonly Color MediaSecondaryTextColor = Argb(0xD6, 0xFF, 0xFF, 0xFF), MediaTertiaryTextColor = Argb(0xAD, 0xFF, 0xFF, 0xFF);
     public static readonly Color CardColor = Rgb(0x10, 0x10, 0x12);
     public static readonly Color CardBorderColor = Argb(0x12, 0xFF, 0xFF, 0xFF);
     public static readonly Color TileColor = Rgb(0x1A, 0x1A, 0x1D);
@@ -396,6 +403,8 @@ public static class Theme
     public static SolidColorBrush PrimaryText { get; private set; } = null!;
     public static SolidColorBrush SecondaryText { get; private set; } = null!;
     public static SolidColorBrush TertiaryText { get; private set; } = null!;
+    public static SolidColorBrush MediaSecondaryText { get; private set; } = null!;
+    public static SolidColorBrush MediaTertiaryText { get; private set; } = null!;
     public static SolidColorBrush TileBrush { get; private set; } = null!;
     public static SolidColorBrush TileBorderBrush { get; private set; } = null!;
     public static SolidColorBrush CardHoverBrush { get; private set; } = null!;
@@ -548,6 +557,8 @@ public static class Theme
         PrimaryText = new SolidColorBrush(PrimaryTextColor);
         SecondaryText = new SolidColorBrush(SecondaryTextColor);
         TertiaryText = new SolidColorBrush(TertiaryTextColor);
+        MediaSecondaryText = new SolidColorBrush(MediaSecondaryTextColor);
+        MediaTertiaryText = new SolidColorBrush(MediaTertiaryTextColor);
         TileBrush = new SolidColorBrush(TileColor);
         TileBorderBrush = new SolidColorBrush(TileBorderColor);
         CardHoverBrush = new SolidColorBrush(CardHoverColor);

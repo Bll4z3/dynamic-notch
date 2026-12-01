@@ -11,8 +11,8 @@ using Microsoft.UI.Xaml.Media;
 namespace DynamicNotch.Views;
 
 /// <summary>
-/// The pop-up behind the open notch's header icons. One card, right-aligned under the icons over a dimmed
-/// backdrop, that holds whichever features are header icons (Settings ▸ Layout): narrow ones (Notifications,
+/// The pop-up behind the open notch's header icons. One card, right-aligned under the icons (the area beside it is a
+/// transparent click-catcher that closes it, nothing drawn), that holds whichever features are header icons (Settings ▸ Layout): narrow ones (Notifications,
 /// Quick actions) take a side card, page-sized ones (Media Player, Clipboard, Focus…) take the full width.
 /// It slides in from the right with a fade; clicking another icon cross-fades the panels inside the same card
 /// (the incoming one slides in from the right) instead of closing and reopening. Closes on the backdrop, the
@@ -40,8 +40,9 @@ public sealed class HeaderPopup : Grid
     public HeaderPopup()
     {
         IsHitTestVisible = false;
-        _dim.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 0, 0));
-        _dim.CornerRadius = Theme.RadiusSmall;
+        // The area beside the card only catches the click that closes it: transparent, so nothing shades the page next
+        // to the panel (it used to be a black backdrop at HeaderPopupDimOpacity, a grey box over the media player).
+        _dim.Background = Theme.TransparentBrush;
         _dim.Tapped += (_, e) => { e.Handled = true; Close(); };
         Children.Add(_dim);
         _shadowHost.HorizontalAlignment = HorizontalAlignment.Right;
@@ -67,7 +68,6 @@ public sealed class HeaderPopup : Grid
         var cv = Anim.VisualOf(_card, translation: true);
         cv.StartAnimation("Translation", Anim.Expr(_c, $"Vector3((1 - Clamp(p.o, 0, 1)) * {Anim.F(Motion.HeaderPopupSlide)}, 0, 0)", ("p", _set)));
         cv.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.o * 1.4, 0, 1)", ("p", _set)));
-        Anim.VisualOf(_dim).StartAnimation("Opacity", Anim.Expr(_c, $"Clamp(p.o, 0, 1) * {Anim.F(Theme.HeaderPopupDimOpacity)}", ("p", _set)));
         _card.SizeChanged += (_, e) =>
         {
             _shadowHost.Width = e.NewSize.Width;

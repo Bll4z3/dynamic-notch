@@ -178,9 +178,19 @@ internal sealed class LyricWordView : Grid
         catch (Exception ex) { App.LogError(ex); Deactivate(); }
     }
 
+    private LyricColours? _pendingColours;
+
     private void ActivateCore(LyricColours colours)
     {
-        if (_active || _clock == null || _texts[0].ActualWidth <= 0) return;
+        if (_active || _clock == null) return;
+        if (_texts.Any(t => t.ActualWidth <= 0))
+        {
+            // Not laid out yet (the line was just built, re-flowed or resized): the lit copy and glow need the text's
+            // size and alpha mask, so build them as soon as it has one, instead of leaving this word without a glow.
+            if (_pendingColours == null) SizeChanged += RetryActivate;
+            _pendingColours = colours;
+            return;
+        }
         _active = true;
         var c = _clock.Compositor;
         var root = c.CreateContainerVisual();
@@ -294,9 +304,25 @@ internal sealed class LyricWordView : Grid
 
     private readonly List<DropShadow> _glows = new();
 
+    private void RetryActivate(object sender, SizeChangedEventArgs e)
+    {
+        if (_pendingColours is not { } c || _texts.Any(t => t.ActualWidth <= 0)) return;
+        SizeChanged -= RetryActivate;
+        _pendingColours = null;
+        Activate(c);
+    }
+
+    private void CancelPending()
+    {
+        if (_pendingColours == null) return;
+        SizeChanged -= RetryActivate;
+        _pendingColours = null;
+    }
+
     /// <summary>New album colours for an active word.</summary>
     public void Recolour(LyricColours colours)
     {
+        if (_pendingColours != null) _pendingColours = colours;
         foreach (var s in _stops)
         {
             if (s.Length < 3) continue;
@@ -351,6 +377,7 @@ internal sealed class LyricWordView : Grid
     /// <summary>Releases the lit copy, glow and blurred copy (the line scrolled far away, or the lyrics changed).</summary>
     public void Deactivate()
     {
+        CancelPending();
         if (!_active && !_softBuilt) return;
         _active = _softBuilt = false;
         ElementCompositionPreview.SetElementChildVisual(_litHost, null);

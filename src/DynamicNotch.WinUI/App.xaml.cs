@@ -223,11 +223,15 @@ public partial class App : Application
         _window.ShowNotch();
         // Hide the notch while another app is fullscreen (Settings ▸ General).
         var fullscreen = Track(new FullscreenService(() => _window?.Handle ?? IntPtr.Zero));
-        fullscreen.Changed += full => _window?.SetFullscreenHidden(full);
+        fullscreen.Changed += hide => _window?.SetFullscreenHidden(hide);
+        // Setting off: detection keeps running, but only to put the notch back above a fullscreen window (which often
+        // makes itself topmost after it's in front). It never hides the notch then.
+        fullscreen.StayOnTopNeeded += () => _window?.StayAboveFullscreen();
         // Dev: `--keep-visible` never hides for fullscreen apps (for testing while another app is fullscreen).
         bool keepVisible = _args.Contains("--keep-visible", StringComparer.OrdinalIgnoreCase);
-        fullscreen.Enabled = settings.Current.HideWhenFullscreen && !keepVisible;
-        settings.Changed += () => fullscreen.Enabled = settings.Current.HideWhenFullscreen && !keepVisible;
+        fullscreen.HideNotch = settings.Current.HideWhenFullscreen && !keepVisible;
+        fullscreen.Enabled = true;
+        settings.Changed += () => fullscreen.HideNotch = settings.Current.HideWhenFullscreen && !keepVisible; // at once, no restart
         // Pages switched off in Settings stop their listeners; switching them back on restarts them.
         clipboard.SetListening(pages.IsEnabled(PageId.Clipboard));
         pages.Changed += () =>

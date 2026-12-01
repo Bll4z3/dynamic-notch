@@ -51,9 +51,35 @@ public sealed class FullscreenService : IDisposable
         };
     }
 
-    /// <summary>True while a fullscreen app covers the notch's monitor (raised on the UI thread on change).</summary>
+    /// <summary>True while a fullscreen app covers the notch's monitor.</summary>
     public bool IsFullscreen { get; private set; }
+
+    /// <summary>
+    /// The notch should hide right now: a fullscreen app covers its monitor AND <see cref="HideNotch"/> is on (the Settings
+    /// toggle). Raised through <see cref="Changed"/> (UI thread) whenever it flips, including when the toggle flips.
+    /// </summary>
+    public bool ShouldHide { get; private set; }
     public event Action<bool>? Changed;
+
+    /// <summary>
+    /// A fullscreen app is in front but the notch stays (the toggle is off): raised on every check while that lasts, so
+    /// the window can put itself back above it (fullscreen players and games often make their window topmost after
+    /// they're already in front, which would otherwise cover the notch).
+    /// </summary>
+    public event Action? StayOnTopNeeded;
+
+    private bool _hideNotch = true;
+    /// <summary>Settings ▸ General ▸ Hide notch when an app is fullscreen. Takes effect at once (the notch comes back if hidden).</summary>
+    public bool HideNotch
+    {
+        get => _hideNotch;
+        set
+        {
+            if (_hideNotch == value) return;
+            _hideNotch = value;
+            Update(IsFullscreen);
+        }
+    }
 
     /// <summary>Turns detection on/off (the Settings toggle). Off reports "not fullscreen" right away.</summary>
     public bool Enabled
@@ -80,7 +106,7 @@ public sealed class FullscreenService : IDisposable
                 _settle.Stop();
                 if (_hook != IntPtr.Zero) { UnhookWinEvent(_hook); _hook = IntPtr.Zero; }
                 if (_locHook != IntPtr.Zero) { UnhookWinEvent(_locHook); _locHook = IntPtr.Zero; }
-                Report(false);
+                Update(false);
             }
         }
     }
@@ -90,14 +116,17 @@ public sealed class FullscreenService : IDisposable
         bool full;
         try { full = _enabled && Detect(); }
         catch { full = false; } // never get stuck hidden because of an API hiccup
-        Report(full);
+        Update(full);
     }
 
-    private void Report(bool full)
+    private void Update(bool full)
     {
-        if (full == IsFullscreen) return;
         IsFullscreen = full;
-        Changed?.Invoke(full);
+        bool hide = full && _hideNotch;
+        if (full && !_hideNotch) StayOnTopNeeded?.Invoke();
+        if (hide == ShouldHide) return;
+        ShouldHide = hide;
+        Changed?.Invoke(hide);
     }
 
     private bool Detect()

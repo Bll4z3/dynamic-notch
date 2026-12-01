@@ -23,7 +23,13 @@ public sealed class ExpandedFrame : Grid
     private readonly CompositionPropertySet _n;
     private readonly Grid _content = new(), _header = new(), _footer = new(), _footerInner = new();
     private readonly Canvas _viewport = new(); // a Canvas: pages beyond the first must not be layout-clipped
-    private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal };
+    private readonly StackPanel _strip = new() { Orientation = Orientation.Horizontal, Spacing = 2 * PageBleed };
+    /// <summary>
+    /// How far a page may draw outside its own bounds (the album art's shadow sits at the page's left edge). The viewport
+    /// clip reaches this far past each side (into the notch's padding), and pages are spaced twice this apart, so a
+    /// neighbouring page never shows in that margin at rest.
+    /// </summary>
+    private const double PageBleed = Theme.S5;
     private readonly RectangleGeometry _viewportClip = new();
     private readonly Border _dateWrap = new(), _gearWrap = new(), _glowHost = new();
     private readonly Grid _askLayer = new();
@@ -118,11 +124,12 @@ public sealed class ExpandedFrame : Grid
         _viewport.SizeChanged += (_, e) =>
         {
             // Room below for the media player's lyrics layout and Spotify panel (the notch grows by that much; the body clip still applies).
-            _viewportClip.Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height + Math.Max(Theme.LyricsExtraHeight, Theme.SpotifyPanelHeight));
-            _n.InsertScalar("Slot", (float)e.NewSize.Width);
+            // PageBleed either side: the album art's shadow (and other soft edges) may spill into the notch's padding.
+            _viewportClip.Rect = new Windows.Foundation.Rect(-PageBleed, 0, e.NewSize.Width + 2 * PageBleed, e.NewSize.Height + Math.Max(Theme.LyricsExtraHeight, Theme.SpotifyPanelHeight));
+            _n.InsertScalar("Slot", (float)(e.NewSize.Width + 2 * PageBleed)); // one page step: its width plus the gap
             LayoutPages();
         };
-        _n.InsertScalar("Slot", (float)(Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right));
+        _n.InsertScalar("Slot", (float)(Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right + 2 * PageBleed));
         Anim.VisualOf(_strip, translation: true).StartAnimation("Translation", Anim.Expr(notch.Compositor, "Vector3(-N.Page * N.Slot, 0, 0)", ("N", notch)));
 
         // ---- Footer: notification-permission hint · page navigator · connected devices ----

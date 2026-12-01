@@ -48,7 +48,12 @@ public static class Styles
         r["SectionText"] = section;
         var time = Text(baseText, Theme.FontCaption, FontWeights.Bold, Theme.SecondaryText, trim: false, tabular: true);
         r["TimeText"] = time;
-        r["MusicTimeText"] = Text(time, Theme.FontMusicTime, FontWeights.Bold, Theme.SecondaryText, trim: false, tabular: true);
+        r["MusicTimeText"] = Text(time, Theme.FontMusicTime, FontWeights.Bold, Theme.MediaSecondaryText, trim: false, tabular: true);
+        // The media player (artist, source, section headers, row subtitles and times): readable over the album glow.
+        r["MediaSecondaryText"] = Text(baseText, Theme.FontBody, FontWeights.Normal, Theme.MediaSecondaryText, trim: true);
+        r["MediaCaptionText"] = Text(baseText, Theme.FontCaption, FontWeights.Normal, Theme.MediaTertiaryText, trim: true);
+        r["MediaSecondaryTextBrush"] = Theme.MediaSecondaryText;
+        r["MediaTertiaryTextBrush"] = Theme.MediaTertiaryText;
         var clock = Text(time, Theme.FontClock, FontWeights.Bold, Theme.PrimaryText, trim: false, tabular: true);
         clock.Setters.Add(new Setter(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center));
         r["ClockTimeText"] = clock;

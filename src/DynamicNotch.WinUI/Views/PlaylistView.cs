@@ -23,7 +23,8 @@ public sealed class PlaylistView : Grid
 {
     private readonly SpotifyLibraryViewModel _vm;
     private readonly IconButton _back = new(26, Theme.IconSmall);
-    private readonly TextBlock _name = new(), _count = new(), _status = new();
+    private readonly TextBlock _name = new(), _count = new();
+    private readonly PanelState _state = new();
     private readonly ScrollViewer _scroll = new();
     private readonly ItemsRepeater _list = new();
     private readonly Grid _forbidden = new();
@@ -61,8 +62,8 @@ public sealed class PlaylistView : Grid
         _name.VerticalAlignment = VerticalAlignment.Center;
         SetColumn(_name, 1);
         head.Children.Add(_name);
-        _count.Style = StyleOf("CaptionText");
-        _count.Foreground = Theme.TertiaryText;
+        _count.Style = StyleOf("MediaCaptionText");
+        _count.Foreground = Theme.MediaTertiaryText;
         _count.VerticalAlignment = VerticalAlignment.Center;
         _count.Margin = new Thickness(0, 0, Theme.S2, 0);
         SetColumn(_count, 2);
@@ -82,26 +83,19 @@ public sealed class PlaylistView : Grid
         _scroll.SizeChanged += (_, _) => MaybeLoadMore();
         Children.Add(_scroll);
 
-        _status.Style = StyleOf("CaptionText");
-        _status.FontSize = Theme.FontBody;
-        _status.Foreground = Theme.SecondaryText;
-        _status.TextWrapping = TextWrapping.Wrap;
-        _status.TextTrimming = TextTrimming.None;
-        _status.TextAlignment = TextAlignment.Center;
-        _status.HorizontalAlignment = HorizontalAlignment.Center;
-        _status.VerticalAlignment = VerticalAlignment.Center;
-        _status.MaxWidth = 360;
-        SetRow(_status, 2);
-        Children.Add(_status);
+        // Loading / a problem with "Try again" / empty: the list area is never just blank.
+        _state.RetryClicked += () => _vm.RetryPlaylist();
+        SetRow(_state, 2);
+        Children.Add(_state);
 
         // ---- Not your playlist: cover, a line, Play playlist ----
         SetRow(_forbidden, 2);
         var fs = new StackPanel { Spacing = Theme.S3, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         _forbiddenCover.HorizontalAlignment = HorizontalAlignment.Center;
         fs.Children.Add(_forbiddenCover);
-        _forbiddenName.Style = StyleOf("CaptionText");
+        _forbiddenName.Style = StyleOf("MediaCaptionText");
         _forbiddenName.FontSize = Theme.FontBody;
-        _forbiddenName.Foreground = Theme.SecondaryText;
+        _forbiddenName.Foreground = Theme.MediaSecondaryText;
         _forbiddenName.TextWrapping = TextWrapping.Wrap;
         _forbiddenName.TextTrimming = TextTrimming.None;
         _forbiddenName.TextAlignment = TextAlignment.Center;
@@ -145,11 +139,16 @@ public sealed class PlaylistView : Grid
         bool forbidden = _vm.PlaylistForbidden;
         _forbidden.Visibility = forbidden ? Visibility.Visible : Visibility.Collapsed;
         _scroll.Visibility = forbidden ? Visibility.Collapsed : Visibility.Visible;
-        string? status = forbidden ? null
-            : _vm.TracksLoading && _vm.Tracks.Count == 0 ? "Loading songs…"
-            : _vm.Tracks.Count == 0 ? _vm.PlaylistMessage : null;
-        _status.Text = status ?? "";
-        _status.Visibility = status != null ? Visibility.Visible : Visibility.Collapsed;
+        if (forbidden || _vm.Tracks.Count > 0) _state.Show(PanelState.Kind.None);
+        else if (_vm.TracksLoading) _state.Show(PanelState.Kind.Loading, "Loading songs…");
+        else if (_vm.PlaylistMessage is { } m) _state.Show(_vm.PlaylistCanRetry ? PanelState.Kind.Error : PanelState.Kind.Empty, m, retry: _vm.PlaylistCanRetry, icon: _vm.PlaylistCanRetry ? null : Icons.Music);
+        else if (_vm.Playlist != null && _vm.View == SpotifyPanelView.Playlist)
+        {
+            // Open with nothing loaded and nothing on its way: ask (a no-op while a page is already loading).
+            _state.Show(PanelState.Kind.Loading, "Loading songs…");
+            _ = _vm.LoadMoreAsync();
+        }
+        else _state.Show(PanelState.Kind.None);
     }
 
     private void UpdateCount()
@@ -212,7 +211,7 @@ public sealed class PlaylistView : Grid
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var cover = new Grid { Width = CoverSize, Height = CoverSize, Background = Theme.TileBrush, CornerRadius = new CornerRadius(5), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-            cover.Children.Add(new VectorIcon { Data = Icons.Music, Size = 11, Foreground = Theme.TertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+            cover.Children.Add(new VectorIcon { Data = Icons.Music, Size = 11, Foreground = Theme.MediaTertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             cover.Children.Add(new Border { Background = _brush });
             line.Children.Add(cover);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
@@ -221,13 +220,13 @@ public sealed class PlaylistView : Grid
             _title.FontSize = Theme.FontBody;
             _title.Foreground = Theme.PrimaryText;
             _artist.FontSize = Theme.FontCaption + 0.5;
-            _artist.Foreground = Theme.SecondaryText;
+            _artist.Foreground = Theme.MediaSecondaryText;
             _artist.Margin = new Thickness(0, 1, 0, 0);
             foreach (var t in new[] { _title, _artist }) { t.TextTrimming = TextTrimming.CharacterEllipsis; t.TextWrapping = TextWrapping.NoWrap; text.Children.Add(t); }
             SetColumn(text, 1);
             line.Children.Add(text);
-            _time.Style = StyleOf("CaptionText");
-            _time.Foreground = Theme.TertiaryText;
+            _time.Style = StyleOf("MediaCaptionText");
+            _time.Foreground = Theme.MediaTertiaryText;
             _time.VerticalAlignment = VerticalAlignment.Center;
             _time.IsHitTestVisible = false;
             Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
