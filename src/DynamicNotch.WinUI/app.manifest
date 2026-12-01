@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="DynamicNotch.WinUI.app"/>
+  <!-- Package identity for installed copies: when the setup has registered the identity package
+       (Package\Identity\AppxManifest.xml) against this exe's folder, Windows runs the exe with that identity, which
+       unlocks app notifications. Without that registration (zip build, dev runs) this element does nothing.
+       Must match the package's Name, Publisher and Application Id. -->
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=Dynamic Notch"
+        packageName="DynamicNotch.Desktop"
+        applicationId="DynamicNotch" />
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- Windows 10 / 11 -->

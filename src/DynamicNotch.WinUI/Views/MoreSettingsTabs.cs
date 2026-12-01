@@ -31,7 +31,7 @@ internal sealed class PillsTabView : Grid
             ("Next song", "The cover, title and artist when the song changes", () => vm.NextSong, v => vm.NextSong = v, nameof(vm.NextSong))));
         stack.Children.Add(Section("Alerts"));
         stack.Children.Add(Card(vm,
-            ("App notifications", "Mirrors Windows notifications (MSIX build)", () => vm.AppNotifications, v => vm.AppNotifications = v, nameof(vm.AppNotifications)),
+            ("App notifications", "Mirrors Windows notifications (Setup install)", () => vm.AppNotifications, v => vm.AppNotifications = v, nameof(vm.AppNotifications)),
             ("Devices", "Headphones and other Bluetooth devices", () => vm.Devices, v => vm.Devices = v, nameof(vm.Devices)),
             ("Wi-Fi and VPN", "Connected, disconnected, changed", () => vm.Network, v => vm.Network = v, nameof(vm.Network))));
         var scroll = new ScrollViewer { Content = stack, Margin = Theme.GapTopS2, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

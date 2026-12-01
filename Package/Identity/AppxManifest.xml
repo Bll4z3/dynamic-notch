@@ -1,0 +1,61 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Identity package ("packaging with external location", Windows 10 2004+). The setup exe registers this small signed
+     package against the folder it installed the app to, so the unpackaged app gets package identity, and with it
+     UserNotificationListener (app notifications), without becoming an MSIX app: files stay in that folder and the in-app
+     updater keeps replacing them in place.
+
+     Built by scripts\make-identity-package.ps1, which fills in __VERSION__. Name, Publisher and Application Id must match
+     the <msix> element in src\DynamicNotch.WinUI\app.manifest, and Publisher must match the signing certificate's subject.
+     Capabilities mirror Package\AppxManifest.xml: with identity, Windows checks them for the Wi-Fi, Bluetooth and
+     location APIs too. No startup task: installed copies keep the HKCU Run value. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap10 rescap">
+
+  <Identity Name="DynamicNotch.Desktop"
+            Publisher="CN=Dynamic Notch"
+            Version="__VERSION__"
+            ProcessorArchitecture="neutral" />
+
+  <Properties>
+    <DisplayName>Dynamic Notch</DisplayName>
+    <PublisherDisplayName>Dynamic Notch</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="DynamicNotch" Executable="DynamicNotch.exe"
+                 uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <!-- AppListEntry none: the setup's own Start menu shortcut is the only entry. -->
+      <uap:VisualElements DisplayName="Dynamic Notch"
+                          Description="Notch overlay"
+                          BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png"
+                          AppListEntry="none" />
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <uap3:Capability Name="userNotificationListener" />
+    <DeviceCapability Name="bluetooth" />
+    <DeviceCapability Name="wiFiControl" />
+    <DeviceCapability Name="location" />
+    <DeviceCapability Name="radios" />
+  </Capabilities>
+</Package>

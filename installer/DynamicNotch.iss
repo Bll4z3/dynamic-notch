@@ -1,10 +1,16 @@
 ; Dynamic Notch setup (Inno Setup 6.3+). Build it with scripts\make-installer.ps1, which passes:
 ;   /DAppVersion=2.11.0  /DX64Dir=<win-x64 publish folder>  /DArm64Dir=<win-arm64 publish folder>  /DOutputDir=<folder>
+;   /DIdentityDir=<folder with DynamicNotch-Identity.msix and .cer, from scripts\make-identity-package.ps1>
 ;
-; One per-user setup for both architectures: no admin prompt, installs to %LocalAppData%\Programs\DynamicNotch
-; (the folder the in-app updater then updates in place), adds a Start menu entry and an uninstall entry, and can
-; turn on Start with Windows (the same HKCU Run value the app's own toggle uses). Settings live in
-; %LocalAppData%\DynamicNotch and are kept on uninstall.
+; One per-user setup for both architectures: installs to %LocalAppData%\Programs\DynamicNotch (the folder the in-app
+; updater then updates in place), adds a Start menu entry and an uninstall entry, and can turn on Start with Windows
+; (the same HKCU Run value the app's own toggle uses). Settings live in %LocalAppData%\DynamicNotch and are kept on
+; uninstall.
+;
+; App notifications: Windows only lets apps with package identity read notifications. The "notifications" task registers
+; a small signed identity package against the install folder (installer\identity.ps1), so the exe gets that identity
+; while staying an ordinary per-user install. The first time, Windows has to trust the package's certificate
+; machine-wide, which asks for administrator permission once (UAC); everything else needs no admin rights.
 
 #ifndef AppVersion
   #error Pass /DAppVersion=x.y.z (scripts\make-installer.ps1 does this)
@@ -14,6 +20,9 @@
 #endif
 #ifndef Arm64Dir
   #error Pass /DArm64Dir=<win-arm64 publish folder>
+#endif
+#ifndef IdentityDir
+  #error Pass /DIdentityDir=<folder with DynamicNotch-Identity.msix and .cer>
 #endif
 #ifndef OutputDir
   #define OutputDir "..\artifacts\installer"
@@ -60,12 +69,17 @@ RestartApplications=no
 [Tasks]
 Name: "startup"; Description: "Start {#AppName} when I sign in to Windows"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "notifications"; Description: "Show app notifications in the notch (Windows asks for administrator permission once)"
 
 [Files]
 ; Arm64 PCs get the native Arm64 build; every other PC gets x64. solidbreak keeps the two in separate compressed
 ; blocks, so an x64 PC never has to unpack the Arm64 files (and vice versa).
 Source: "{#X64Dir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: not IsArm64
 Source: "{#Arm64Dir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: IsArm64
+; Identity package for app notifications: registered in [Code] (notifications task), unregistered by [UninstallRun].
+Source: "{#IdentityDir}\DynamicNotch-Identity.msix"; DestDir: "{app}\identity"; Flags: ignoreversion solidbreak
+Source: "{#IdentityDir}\DynamicNotch-Identity.cer"; DestDir: "{app}\identity"; Flags: ignoreversion
+Source: "identity.ps1"; DestDir: "{app}\identity"; Flags: ignoreversion
 
 [Icons]
 ; Same name as the shortcut the portable build creates for itself (StartMenuService), so there is never a duplicate.
@@ -78,6 +92,11 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+
+[UninstallRun]
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
+    Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\identity\identity.ps1"" -Unregister"; \
+    Flags: runhidden waituntilterminated; RunOnceId: "UnregisterIdentity"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
@@ -99,6 +118,30 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   StopApp();
   Result := '';
+end;
+
+{ Runs identity.ps1 as the signed-in user (the package is registered per user); it asks for UAC itself only when the
+  certificate isn't trusted yet. A failure never fails the setup: the app just runs without app notifications. }
+procedure RegisterIdentity();
+var
+  Dir, Params: String;
+  Code: Integer;
+begin
+  Dir := ExpandConstant('{app}\identity');
+  Params := '-NoProfile -ExecutionPolicy Bypass -File "' + Dir + '\identity.ps1" -Register' +
+    ' -AppDir "' + ExpandConstant('{app}') + '"' +
+    ' -Msix "' + Dir + '\DynamicNotch-Identity.msix"' +
+    ' -Cer "' + Dir + '\DynamicNotch-Identity.cer"';
+  WizardForm.StatusLabel.Caption := 'Turning on app notifications...';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code)
+    or (Code <> 0) then
+    Log('App notification setup failed (exit code ' + IntToStr(Code) + '), see %TEMP%\DynamicNotch-identity.log');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('notifications') then
+    RegisterIdentity();
 end;
 
 function InitializeUninstall(): Boolean;

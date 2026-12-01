@@ -10,6 +10,11 @@
 #
 # The setup lands in artifacts\installer. Release it next to the zips: the in-app updater still downloads the
 # "win-<arch>" zip, and installed copies update in place like any other.
+#
+# It also builds and signs the identity package for app notifications (scripts\make-identity-package.ps1, signed with
+# the "CN=Dynamic Notch" certificate in this PC's certificate store). Its identity only takes effect for exes built from
+# a commit whose app.manifest has the <msix> element (releases after 2.11.0), so -X64Zip/-Arm64Zip of older releases install
+# fine but still can't read app notifications.
 param([string]$X64Dir, [string]$Arm64Dir, [string]$X64Zip, [string]$Arm64Zip, [string]$Version)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -62,8 +67,11 @@ if (-not $Version) {
 $armVersion = ((Get-Item (Join-Path $Arm64Dir 'DynamicNotch.exe')).VersionInfo.ProductVersion -split '[+-]')[0]
 if ($armVersion -ne $Version) { throw "Version mismatch: x64 is $Version, Arm64 is $armVersion" }
 
+& (Join-Path $PSScriptRoot 'make-identity-package.ps1') -Version $Version
+$identityDir = Join-Path $root 'artifacts\identity'
+
 $iscc = Find-Iscc
-& $iscc /Q "/DAppVersion=$Version" "/DX64Dir=$X64Dir" "/DArm64Dir=$Arm64Dir" "/DOutputDir=$out" (Join-Path $root 'installer\DynamicNotch.iss')
+& $iscc /Q "/DAppVersion=$Version" "/DX64Dir=$X64Dir" "/DArm64Dir=$Arm64Dir" "/DIdentityDir=$identityDir" "/DOutputDir=$out" (Join-Path $root 'installer\DynamicNotch.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
 
 $setup = Get-Item (Join-Path $out "DynamicNotch-Setup-v$Version.exe")

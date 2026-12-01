@@ -51,8 +51,8 @@ public sealed class UpdateService : IDisposable
     /// <summary>The app should quit now so the installer script can replace its files.</summary>
     public event Action? QuitRequested;
 
-    /// <summary>In-place install works for the unpackaged zip build in a folder this user can write to.</summary>
-    public static bool CanInstallInPlace => !NotificationService.HasPackageIdentity() && IsWritable(AppContext.BaseDirectory);
+    /// <summary>In-place install works for the zip build and setup-installed copies, in a folder this user can write to.</summary>
+    public static bool CanInstallInPlace => !NotificationService.IsFullPackage() && IsWritable(AppContext.BaseDirectory);
 
     // ---- Scheduling --------------------------------------------------------------------------------
     public void Start()

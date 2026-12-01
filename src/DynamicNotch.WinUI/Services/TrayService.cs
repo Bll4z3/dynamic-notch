@@ -104,7 +104,7 @@ public sealed class TrayService : IDisposable
         {
             bool needsPackage = _access == NotificationAccess.NoPackageIdentity;
             AppendMenu(menu, MF_STRING | (needsPackage ? MF_GRAYED : 0), CmdNotifications,
-                needsPackage ? "App notifications need the packaged build" : "Enable app notifications…");
+                needsPackage ? "App notifications need the installer (Setup) build" : "Enable app notifications…");
         }
         AppendMenu(menu, MF_SEPARATOR, 0, null);
         AppendMenu(menu, MF_STRING, CmdQuit, "Quit");
