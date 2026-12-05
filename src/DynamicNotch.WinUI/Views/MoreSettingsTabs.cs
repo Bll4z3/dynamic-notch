@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Shapes;
 
 namespace DynamicNotch.Views;
 
-/// <summary>"Pills" tab: one switch per kind of pill, in two cards (activity pills, alerts). The list scrolls.</summary>
+/// <summary>"Pills" tab: one switch per kind of pill, in two cards (activity pills, alerts), then Sign-in codes. The list scrolls.</summary>
 internal sealed class PillsTabView : Grid
 {
     public PillsTabView(PillsTabViewModel vm)
@@ -34,6 +34,7 @@ internal sealed class PillsTabView : Grid
             ("App notifications", "Mirrors Windows notifications (Setup install)", () => vm.AppNotifications, v => vm.AppNotifications = v, nameof(vm.AppNotifications)),
             ("Devices", "Headphones and other Bluetooth devices", () => vm.Devices, v => vm.Devices = v, nameof(vm.Devices)),
             ("Wi-Fi and VPN", "Connected, disconnected, changed", () => vm.Network, v => vm.Network = v, nameof(vm.Network))));
+        if (vm.Codes != null) SignInCodesSettingsView.AddTo(stack, vm.Codes, Section);
         var scroll = new ScrollViewer { Content = stack, Margin = Theme.GapTopS2, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         SetRow(scroll, 2);
         Children.Add(scroll);

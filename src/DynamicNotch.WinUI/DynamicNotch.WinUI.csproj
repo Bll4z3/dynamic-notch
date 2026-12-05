@@ -33,6 +33,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="MailKit" Version="5.0.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <!-- Win2D: builds the path geometry for the squircle corners (the compositor animates it;
          nothing is drawn by Win2D itself). -->
@@ -53,5 +54,15 @@
     <Content Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Assets\Fonts\*-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- With package identity (the setup's identity package, or an MSIX) WinUI reads the app's XAML resources from
+       resources.pri; without it, from DynamicNotch.pri. Ship both, so a copy that gains identity doesn't hang or crash at
+       start-up, and so release zips (the in-app updater) keep resources.pri in step with the exe. -->
+  <Target Name="CopyResourcesPri" AfterTargets="Build" Condition="Exists('$(OutDir)$(AssemblyName).pri')">
+    <Copy SourceFiles="$(OutDir)$(AssemblyName).pri" DestinationFiles="$(OutDir)resources.pri" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishResourcesPri" AfterTargets="Publish" Condition="Exists('$(PublishDir)$(AssemblyName).pri')">
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName).pri" DestinationFiles="$(PublishDir)resources.pri" SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

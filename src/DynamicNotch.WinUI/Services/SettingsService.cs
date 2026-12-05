@@ -40,6 +40,20 @@ public sealed class AppSettings
     public bool ShowNextSongPill { get; set; } = true;
     // (Charging and low battery use ShowBatteryPills.)
 
+    // ---- Sign-in codes (Settings ▸ Pills ▸ Sign-in codes) ----
+    /// <summary>Spot one-time sign-in codes in new Windows notifications and show them in the notch.</summary>
+    public bool SignInCodesFromNotifications { get; set; } = true;
+    /// <summary>Also watch the Gmail inbox (IMAP, with an app password kept in gmail.key) for codes.</summary>
+    public bool SignInCodesGmailEnabled { get; set; }
+    /// <summary>The Gmail address to watch (not secret; the app password is DPAPI-encrypted on its own).</summary>
+    public string GmailAddress { get; set; } = "";
+    /// <summary>Clear the clipboard 2 minutes after copying a code (only if it still holds that code).</summary>
+    public bool SignInCodeClearClipboard { get; set; }
+    /// <summary>Blur the code in the pill until the pointer is over it.</summary>
+    public bool SignInCodeBlurUntilHover { get; set; }
+    /// <summary>Hold codes back while an app is full screen (presentations, screen sharing); shown after if still fresh.</summary>
+    public bool SignInCodeHideInFullscreen { get; set; } = true;
+
     // ---- Notifications + Quick actions page ----
     /// <summary>The notch's own Do Not Disturb: app notification pills are held back (they still go to the history).</summary>
     public bool DoNotDisturb { get; set; }
