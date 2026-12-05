@@ -11,6 +11,11 @@
 ; a small signed identity package against the install folder (installer\identity.ps1), so the exe gets that identity
 ; while staying an ordinary per-user install. The first time, Windows has to trust the package's certificate
 ; machine-wide, which asks for administrator permission once (UAC); everything else needs no admin rights.
+;
+; Notch Link: the "notchlink" task adds a Windows Firewall rule (inbound TCP 52525 for the installed exe, Private and
+; Domain networks only) so the phone app can connect. Adding or removing a firewall rule needs administrator
+; permission, so this asks once (UAC); say no and the app can still add it later from Settings > Notch Link. The rule
+; name must match FirewallRule.RuleName in the app (srcDynamicNotch.WinUIServicesNotchLinkFirewallRule.cs).
 
 #ifndef AppVersion
   #error Pass /DAppVersion=x.y.z (scripts\make-installer.ps1 does this)
@@ -70,6 +75,7 @@ RestartApplications=no
 Name: "startup"; Description: "Start {#AppName} when I sign in to Windows"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "notifications"; Description: "Show app notifications in the notch (Windows asks for administrator permission once)"
+Name: "notchlink"; Description: "Let your phone connect for Notch Link through Windows Firewall (Windows asks for administrator permission)"
 
 [Files]
 ; Arm64 PCs get the native Arm64 build; every other PC gets x64. solidbreak keeps the two in separate compressed
@@ -104,6 +110,8 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  { Must match FirewallRule.RuleName in the app. }
+  FirewallRuleName = 'Dynamic Notch (Notch Link)';
 
 { One notch per session: stop any running copy so its files can be replaced and the new one can start. }
 procedure StopApp();
@@ -138,10 +146,45 @@ begin
     Log('App notification setup failed (exit code ' + IntToStr(Code) + '), see %TEMP%\DynamicNotch-identity.log');
 end;
 
+{ Notch Link firewall rule: replaces any inbound rules for the installed exe (including block rules left by a cancelled
+  Windows "allow access?" prompt, which would beat an allow rule) with one allow rule for TCP 52525 on Private and
+  Domain networks. Runs elevated (one UAC prompt). A failure or a "No" never fails the setup. }
+procedure AddFirewallRule();
+var
+  Exe, Params: String;
+  Code: Integer;
+begin
+  Exe := ExpandConstant('{app}\{#AppExe}');
+  Params := '/c netsh advfirewall firewall delete rule name=all dir=in program="' + Exe + '" >nul 2>&1 & ' +
+    'netsh advfirewall firewall delete rule name="' + FirewallRuleName + '" program="' + Exe + '" >nul 2>&1 & ' +
+    'netsh advfirewall firewall add rule name="' + FirewallRuleName + '" dir=in action=allow protocol=TCP localport=52525' +
+    ' program="' + Exe + '" profile=private,domain enable=yes description="Lets your paired phone connect to Dynamic Notch (Notch Link)."';
+  WizardForm.StatusLabel.Caption := 'Allowing Notch Link through Windows Firewall...';
+  if not ShellExec('runas', ExpandConstant('{cmd}'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    Log('Notch Link firewall rule not added (code ' + IntToStr(Code) + '); the app can add it from Settings > Notch Link');
+end;
+
+{ Removes the rule for this install, if there is one (asks for UAC only then). }
+procedure RemoveFirewallRule();
+var
+  Exe: String;
+  Code: Integer;
+begin
+  Exe := ExpandConstant('{app}\{#AppExe}');
+  { "show rule" works without admin rights and exits with 0 only when a rule with that name exists. }
+  if Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall show rule name="' + FirewallRuleName + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+    ShellExec('runas', ExpandConstant('{sys}\netsh.exe'),
+      'advfirewall firewall delete rule name="' + FirewallRuleName + '" program="' + Exe + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('notifications') then
     RegisterIdentity();
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('notchlink') then
+    AddFirewallRule();
 end;
 
 function InitializeUninstall(): Boolean;
@@ -155,6 +198,8 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Value: String;
 begin
+  if CurUninstallStep = usUninstall then
+    RemoveFirewallRule();
   if CurUninstallStep = usPostUninstall then
     if RegQueryStringValue(HKCU, RunKey, 'DynamicNotch', Value) then
       if Pos(Lowercase(ExpandConstant('{app}\')), Lowercase(Value)) > 0 then

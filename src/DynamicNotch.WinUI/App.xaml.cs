@@ -92,6 +92,7 @@ public partial class App : Application
         var notifications = Track(new NotificationService());
         // Sign-in codes from new notifications and (optionally) Gmail; shown as their own activity pill below.
         var signInCodes = Track(new SignInCodeService(settings, SecretStore.Gmail()));
+        var notchLink = Track(new NotchLink.NotchLinkService(settings)); // PC ↔ phone link server (Settings ▸ Notch Link)
         notifications.Codes = signInCodes;
         notifications.Settings = settings;
         var battery = Track(new BatteryService());
@@ -127,6 +128,7 @@ public partial class App : Application
         var settingsVm = new SettingsViewModel(secrets, claude, pages, settings, focus, updates, fonts, theme);
         settingsVm.General.Spotify = spotify;
         settingsVm.Pills.Codes = new SignInCodesViewModel(settings, signInCodes);
+        settingsVm.AddNotchLink(new NotchLinkTabViewModel(settings, notchLink));
         spotifyLike.ConnectRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
         spotifyLibrary.SettingsRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
 
@@ -368,6 +370,7 @@ public partial class App : Application
         brightnessKeys.FallbackKeyTick = () => keys.LastKeyTick; // PCs whose brightness keys aren't HID buttons
         updates.Start();
         signInCodes.Start(); // Gmail, if it's connected
+        notchLink.Start(); // only listens if Notch Link is turned on
         _ = quick.StartAsync();
         // Portable zip: add itself to the Start menu and keep the Run value on this exe (off the UI thread; never throws).
         _ = Task.Run(StartMenuService.EnsureRegistered);
@@ -516,9 +519,14 @@ public partial class App : Application
         if (settingsArg >= 0)
         {
             string tab = settingsArg + 1 < _args.Length ? _args[settingsArg + 1].ToLowerInvariant() : "";
-            int tabIndex = tab switch { "custom" => 1, "layout" => 2, "pages" => 2, "palette" => 3, "pills" => 4, "focus" => 5, "updates" => 6, _ => 0 };
+            object content = tab switch
+            {
+                "custom" => settingsVm.Customisation, "layout" or "pages" => settingsVm.Layout, "palette" => settingsVm.PaletteTab,
+                "pills" => settingsVm.Pills, "focus" => settingsVm.Focus, "updates" => settingsVm.Updates,
+                "notchlink" => (object?)settingsVm.NotchLink ?? settingsVm.General, _ => settingsVm.General,
+            };
             if (tab == "key") settingsVm.SelectApiKey(); // the key lives in General now
-            else settingsVm.SelectedTab = settingsVm.Tabs[tabIndex];
+            else settingsVm.SelectedTab = settingsVm.Tabs.First(t => ReferenceEquals(t.Content, content));
             Views.SettingsWindow.ShowSingle(settingsVm);
         }
         // Dev: `--ask-demo [error|thinking] [focus|select]` opens Ask (pinned; with `focus`, as the hotkey does) and plays a local, canned

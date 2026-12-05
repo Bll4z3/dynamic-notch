@@ -25,7 +25,7 @@ dynamic-notch/
 |---|---|---|
 | Language / UI | C# / WinUI 3 (existing) | Kotlin + Jetpack Compose (Material 3) |
 | Connection | Embedded Kestrel (ASP.NET Core) WebSocket + HTTP server | OkHttp WebSocket + HTTP |
-| Discovery | mDNS advertise (e.g. Makaretu.Dns.Multicast) | Android `NsdManager` |
+| Discovery | mDNS advertise with Windows' built-in DNS-SD responder (`DnsServiceRegister`, Windows 10+) | Android `NsdManager` |
 | Pairing | QR code (e.g. QRCoder) | Google code scanner (no camera permission) |
 | Security | TLS with self-signed cert, phone pins its fingerprint + per-device token | Same, token stored with Android Keystore |
 | History | SQLite (Microsoft.Data.Sqlite) | Room |
@@ -97,11 +97,11 @@ Keep it clear and concise, with tables where helpful. Don't write any app code y
 **Goal:** The notch runs a server, advertises itself, and logs anything it receives.
 
 **Done when:**
-- [ ] Kestrel server starts with the notch on port 52525 (plain ws for now)
-- [ ] mDNS advertising `_notchlink._tcp` works
-- [ ] Incoming messages are parsed and logged, and `hello` gets a `hello_ok` reply
-- [ ] Windows Firewall rule added for the port (and the installer adds it too)
-- [ ] A "Notch Link" on/off toggle in Settings
+- [x] Kestrel server starts with the notch on port 52525 (plain ws for now)
+- [x] mDNS advertising `_notchlink._tcp` works
+- [x] Incoming messages are parsed and logged, and `hello` gets a `hello_ok` reply
+- [x] Windows Firewall rule added for the port (and the installer adds it too)
+- [x] A "Notch Link" on/off toggle in Settings
 
 **Prompt:**
 ```

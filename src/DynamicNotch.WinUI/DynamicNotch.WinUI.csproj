@@ -33,6 +33,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Notch Link: the embedded Kestrel WebSocket/HTTP server for the phone app (Services/NotchLink). Every build
+         is published self-contained, so the ASP.NET Core runtime ships inside the app (installer, zip and MSIX). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="MailKit" Version="5.0.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <!-- Win2D: builds the path geometry for the squircle corners (the compositor animates it;
