@@ -21,4 +21,11 @@
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.
 - Work on one phase at a time, only the one asked for. Don't break or restyle existing notch features.
 - Protocol changes go into `docs/protocol.md` first, then into both apps.
-- Test the connection on a real phone: the Android emulator can't see the PC over mDNS.
+- Test the connection on a real phone: the Android emulator can't see the PC over mDNS. The emulator can still reach
+  this PC by hand at `10.0.2.2` (handy with `DynamicNotch.exe --notchlink-server --loopback --greet "hi"`, which needs no
+  firewall rule).
+- Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery, LinkRepository:
+  the connection, kept free of UI for the Phase 6 foreground service), `ui/` (screens). Command-line builds need
+  Android Studio's JDK (`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`); the repo sits in OneDrive,
+  which can lock `phone-app\app\build`, so CLI builds may need the build directory moved outside OneDrive with a
+  Gradle init script.

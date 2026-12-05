@@ -112,6 +112,19 @@ internal sealed class NotchLinkServer : IAsyncDisposable
         SessionsChanged?.Invoke();
     }
 
+    /// <summary>Sends a text message to every connected phone. Returns how many it went to.</summary>
+    public async Task<int> SendTextAsync(string text)
+    {
+        List<NotchLinkSession> targets;
+        lock (_gate) targets = _sessions.Where(s => s.IsAuthenticated).ToList();
+        foreach (var s in targets)
+        {
+            var e = Envelope.Create(MessageTypes.Message, new ChatMessagePayload { Kind = MessageKinds.Text, Text = text });
+            await s.SendAsync(e);
+        }
+        return targets.Count;
+    }
+
     /// <summary>True if this message id from this phone was already seen (de-duplication, protocol.md Â§9).</summary>
     public bool IsDuplicate(string deviceId, string id)
     {

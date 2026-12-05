@@ -124,10 +124,10 @@ Don't touch other features. Tell me how to test the server from my PC (for examp
 **Goal:** Type "hello" on your phone and see it arrive in the notch log.
 
 **Done when:**
-- [ ] The phone finds the PC through mDNS (plus a manual IP entry fallback)
-- [ ] It connects, sends `hello`, and gets `hello_ok`
-- [ ] A text box + send button sends a `message` (text) that the notch logs
-- [ ] The phone shows messages the PC sends back
+- [x] The phone finds the PC through mDNS (plus a manual IP entry fallback)
+- [x] It connects, sends `hello`, and gets `hello_ok`
+- [x] A text box + send button sends a `message` (text) that the notch logs
+- [x] The phone shows messages the PC sends back
 
 **Prompt:**
 ```

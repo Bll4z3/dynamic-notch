@@ -53,6 +53,19 @@ public sealed class NotchLinkService : IDisposable
         if (want != (_server != null)) _ = Task.Run(ReconcileAsync);
     }
 
+    /// <summary>
+    /// Temporary (until the Phone page in Phase 5): sends a text message to the connected phone(s) from
+    /// Settings ▸ Notch Link. Returns how many phones it went to.
+    /// </summary>
+    public async Task<int> SendTestMessageAsync(string text)
+    {
+        var server = _server;
+        if (server == null || string.IsNullOrWhiteSpace(text)) return 0;
+        int n = await Task.Run(() => server.SendTextAsync(text.Trim()));
+        NotchLinkLog.Info($"Test message sent to {n} phone(s)");
+        return n;
+    }
+
     /// <summary>Try again after a failure (for example once the port is free).</summary>
     public void Retry()
     {

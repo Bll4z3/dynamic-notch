@@ -2,7 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Notch Link talks to the PC over the local network (docs/protocol.md). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 17+ (targetSdk 37) blocks LAN access, mDNS included, until the user grants this runtime permission
+         (Nearby devices group). Older Android versions don't have it and allow LAN access with INTERNET. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- Wi-Fi / network state, to explain "not on Wi-Fi" instead of a bare timeout. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <application
+        android:name=".NotchLinkApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
