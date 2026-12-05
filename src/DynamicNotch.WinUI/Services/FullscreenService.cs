@@ -61,6 +61,9 @@ public sealed class FullscreenService : IDisposable
     public bool ShouldHide { get; private set; }
     public event Action<bool>? Changed;
 
+    /// <summary><see cref="IsFullscreen"/> flipped (whatever <see cref="HideNotch"/> says); UI thread. Sign-in codes use it.</summary>
+    public event Action<bool>? FullscreenChanged;
+
     /// <summary>
     /// A fullscreen app is in front but the notch stays (the toggle is off): raised on every check while that lasts, so
     /// the window can put itself back above it (fullscreen players and games often make their window topmost after
@@ -121,7 +124,9 @@ public sealed class FullscreenService : IDisposable
 
     private void Update(bool full)
     {
+        bool was = IsFullscreen;
         IsFullscreen = full;
+        if (was != full) FullscreenChanged?.Invoke(full);
         bool hide = full && _hideNotch;
         if (full && !_hideNotch) StayOnTopNeeded?.Invoke();
         if (hide == ShouldHide) return;

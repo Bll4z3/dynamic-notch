@@ -90,6 +90,10 @@ public partial class App : Application
         var bluetooth = Track(new BluetoothService());
         var power = Track(new PowerService(() => settings.Current.LowBatteryPercent));
         var notifications = Track(new NotificationService());
+        // Sign-in codes from new notifications and (optionally) Gmail; shown as their own activity pill below.
+        var signInCodes = Track(new SignInCodeService(settings, SecretStore.Gmail()));
+        notifications.Codes = signInCodes;
+        notifications.Settings = settings;
         var battery = Track(new BatteryService());
         var clock = Track(new ClockService());
         var pages = new PageRegistry(settings);
@@ -122,6 +126,7 @@ public partial class App : Application
         lyrics.SpotifyClock = () => spotify.HasLibraryScopes && spotify.LimitedUntil == null ? spotify.PlaybackProgressAsync() : Task.FromResult<SpotifyService.PlaybackProgress?>(null);
         var settingsVm = new SettingsViewModel(secrets, claude, pages, settings, focus, updates, fonts, theme);
         settingsVm.General.Spotify = spotify;
+        settingsVm.Pills.Codes = new SignInCodesViewModel(settings, signInCodes);
         spotifyLike.ConnectRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
         spotifyLibrary.SettingsRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
 
@@ -238,6 +243,31 @@ public partial class App : Application
         fullscreen.HideNotch = settings.Current.HideWhenFullscreen && !keepVisible;
         fullscreen.Enabled = true;
         settings.Changed += () => fullscreen.HideNotch = settings.Current.HideWhenFullscreen && !keepVisible; // at once, no restart
+
+        // Sign-in codes: a 60 s pill with the sender, the code and Copy. Codes never go to the notification history.
+        // "Hide codes in full screen" (presentations, screen sharing): a code that arrives during full screen, or is up
+        // when it starts, is held back and shown when full screen ends, if it's still fresh.
+        (string sender, string code, DateTime at)? heldCode = null;
+        void ShowCode(string sender, string code) => activity.Show(new Activity(ActivityKind.SignInCode, sender, Value: code, Key: code,
+            On: settings.Current.SignInCodeBlurUntilHover, OnClick: () => signInCodes.CopyCode(code)));
+        signInCodes.CodeFound += (sender, code, _) =>
+        {
+            if (settings.Current.SignInCodeHideInFullscreen && fullscreen.IsFullscreen) { heldCode = (sender, code, DateTime.UtcNow); return; }
+            ShowCode(sender, code);
+        };
+        fullscreen.FullscreenChanged += full =>
+        {
+            if (full && settings.Current.SignInCodeHideInFullscreen && activity.Current is { Kind: ActivityKind.SignInCode } up)
+            {
+                heldCode = (up.Title, up.Value, DateTime.UtcNow);
+                activity.Dismiss();
+            }
+            else if (!full && heldCode is { } h)
+            {
+                heldCode = null;
+                if (DateTime.UtcNow - h.at < AppConfig.SignInCodeFullscreenGrace) ShowCode(h.sender, h.code);
+            }
+        };
         // Pages switched off in Settings stop their listeners; switching them back on restarts them.
         clipboard.SetListening(pages.IsEnabled(PageId.Clipboard));
         pages.Changed += () =>
@@ -337,6 +367,7 @@ public partial class App : Application
         brightnessKeys.Start();
         brightnessKeys.FallbackKeyTick = () => keys.LastKeyTick; // PCs whose brightness keys aren't HID buttons
         updates.Start();
+        signInCodes.Start(); // Gmail, if it's connected
         _ = quick.StartAsync();
         // Portable zip: add itself to the Start menu and keep the Run value on this exe (off the UI thread; never throws).
         _ = Task.Run(StartMenuService.EnsureRegistered);
@@ -592,6 +623,8 @@ public partial class App : Application
                 ("update", () => activity.Show(new Activity(ActivityKind.Update, "Update available", Subtitle: "Version 2.2.0", Value: "Update"))),
                 ("lowbattery", () => activity.Show(new Activity(ActivityKind.LowBattery, "Low battery", 0.12, Subtitle: "25 min left"))),
                 ("nextsong", () => _window?.DevNextSong("Midnight Drive", "The Night Shift")),
+                // A made-up code through the real path (duplicate check, full-screen hold); repeats within 2 min are dropped.
+                ("signincode", () => signInCodes.Report("Example", "482913", CodeSource.Notification)),
             };
             if (only.Length > 0 && !only.StartsWith("-")) steps = steps.Where(s => s.kind == only).ToList();
             vm.Hub.Record(new PillRequest(PillSource.Device, "WH-1000XM5", "Connected · 80%", Icons.Headphone));

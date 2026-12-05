@@ -5,17 +5,31 @@ using System.Text;
 namespace DynamicNotch.Services;
 
 /// <summary>
-/// The Claude API key, stored only on this PC and encrypted for the current Windows user with DPAPI
-/// (CryptProtectData, current-user scope: the same protection as ProtectedData with
-/// DataProtectionScope.CurrentUser). Other Windows users, and copies of the file on another PC,
-/// can't decrypt it. The key is never written in plain text, never logged and never put in settings.
-/// The rest of the app only goes through Get / Set / Remove / HasKey.
+/// One secret (the Claude API key by default; see <see cref="Gmail"/> for the Gmail app password), stored only on this
+/// PC and encrypted for the current Windows user with DPAPI (CryptProtectData, current-user scope: the same protection
+/// as ProtectedData with DataProtectionScope.CurrentUser). Other Windows users, and copies of the file on another PC,
+/// can't decrypt it. Each secret has its own file and its own entropy. A secret is never written in plain text, never
+/// logged and never put in settings. The rest of the app only goes through Get / Set / Remove / HasKey.
 /// </summary>
 public sealed class SecretStore
 {
-    private static readonly string KeyPath = Path.Combine(SettingsService.DataFolder, "claude.key");
-    // Extra entropy so the blob is only useful to this app, not to any DPAPI caller for this user.
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("DynamicNotch.ClaudeKey.v1");
+    private readonly string KeyPath;
+    // Extra entropy so the blob is only useful to this app (and this secret), not to any DPAPI caller for this user.
+    private readonly byte[] Entropy;
+    private readonly string Description;
+
+    /// <summary>The Claude API key (claude.key).</summary>
+    public SecretStore() : this("claude.key", "DynamicNotch.ClaudeKey.v1", "Dynamic Notch Claude key") { }
+
+    private SecretStore(string fileName, string entropy, string description)
+    {
+        KeyPath = Path.Combine(SettingsService.DataFolder, fileName);
+        Entropy = Encoding.UTF8.GetBytes(entropy);
+        Description = description;
+    }
+
+    /// <summary>The Gmail app password for sign-in codes (gmail.key, its own entropy).</summary>
+    public static SecretStore Gmail() => new("gmail.key", "DynamicNotch.GmailAppPassword.v1", "Dynamic Notch Gmail app password");
 
     /// <summary>Raised on the UI thread whenever the key is saved or removed.</summary>
     public event Action? Changed;
@@ -82,10 +96,10 @@ public sealed class SecretStore
 
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr h);
 
-    private static byte[]? Protect(byte[] data) => Run(data, protect: true);
-    private static byte[]? Unprotect(byte[] data) => Run(data, protect: false);
+    private byte[]? Protect(byte[] data) => Run(data, protect: true);
+    private byte[]? Unprotect(byte[] data) => Run(data, protect: false);
 
-    private static byte[]? Run(byte[] data, bool protect)
+    private byte[]? Run(byte[] data, bool protect)
     {
         var inHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
         var entHandle = GCHandle.Alloc(Entropy, GCHandleType.Pinned);
@@ -94,7 +108,7 @@ public sealed class SecretStore
             var input = new DATA_BLOB { cbData = data.Length, pbData = inHandle.AddrOfPinnedObject() };
             var entropy = new DATA_BLOB { cbData = Entropy.Length, pbData = entHandle.AddrOfPinnedObject() };
             bool ok = protect
-                ? CryptProtectData(ref input, "Dynamic Notch Claude key", ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var output)
+                ? CryptProtectData(ref input, Description, ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var output)
                 : CryptUnprotectData(ref input, IntPtr.Zero, ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out output);
             if (!ok) return null;
             try

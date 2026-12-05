@@ -10,6 +10,8 @@ public static class Program
     {
         // Dev: headless lyrics lookup / parsing check (runs alongside a running notch; see LyricsSelfTest).
         if (args.Contains("--lyrics-selftest", StringComparer.OrdinalIgnoreCase)) { Services.Lyrics.LyricsSelfTest.Run(args); return; }
+        // Dev: headless sign-in code parser check (see OtpSelfTest).
+        if (args.Contains("--otp-selftest", StringComparer.OrdinalIgnoreCase)) { Services.OtpSelfTest.Run(args); return; }
 
         // One notch per user session (the same lock the WPF app used, so the two never run together).
         // Checked before XAML starts so a second launch costs nothing.

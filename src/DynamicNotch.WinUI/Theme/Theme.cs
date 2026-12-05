@@ -352,6 +352,8 @@ public static class Theme
     public const double ActivityValueWidth = 44;
     /// <summary>"Next song": a taller pill (the cover sits on the left), its width, and the cover's size and radius.</summary>
     public const double ActivityNextSongHeight = 64, ActivityWidthNextSong = 340, NextSongArtSize = 44, NextSongArtRadius = 10;
+    /// <summary>Sign-in code pill: height, width, the key tile on the left and the code's type size.</summary>
+    public const double ActivitySignInCodeHeight = 68, ActivityWidthSignInCode = 360, SignInCodeTileSize = 40, FontSignInCode = 24;
     public const double FontActivityTitle = 13, FontActivityValue = 14, FontActivityGlyph = 20;
     public static readonly Color VolumeColor = Rgb(0xF5, 0xF5, 0xF7);
     public static readonly Color VolumeMutedColor = Argb(0x59, 0xF5, 0xF5, 0xF7);

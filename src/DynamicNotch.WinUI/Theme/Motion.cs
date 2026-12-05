@@ -242,7 +242,9 @@ public static class Motion
     /// <summary>How long each kind stays up before it dismisses itself (ms).</summary>
     public const int ActivitySliderMs = 1800, ActivityCapsMs = 1800, ActivityBatteryMs = 3000,
                      ActivityDownloadDoneMs = 3000, ActivityUpdateMs = 3000, ActivityDownloadIdleMs = 6000,
-                     ActivityNextSongMs = 4000;
+                     ActivityNextSongMs = 4000, ActivitySignInCodeMs = 60000;
+    /// <summary>After Copy, the sign-in code pill shows "Copied" this long before it dismisses itself.</summary>
+    public const int SignInCodeCopiedMs = 1200;
     /// <summary>A waiting lower-priority activity is dropped once it's this old.</summary>
     public const int ActivityStaleMs = 2000;
     /// <summary>Activity content blocks fade / rise in this far apart, and rise by this much.</summary>

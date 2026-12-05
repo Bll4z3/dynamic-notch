@@ -537,7 +537,13 @@ public sealed partial class NotchWindow : Window
             case NotchState.Activity when _activityContent.Target < 1:
                 double ah = ActivityHeight();
                 ready = h => Progress(h, Theme.CollapsedHeight, ah) >= Motion.ContentRevealThreshold;
-                reveal = () => { _activityContent.SetTarget(1, Motion.Pop); if (IsNextSongActivity) _nextSongView.Enter(); else _activityView.Enter(); };
+                reveal = () =>
+                {
+                    _activityContent.SetTarget(1, Motion.Pop);
+                    if (IsNextSongActivity) _nextSongView.Enter();
+                    else if (IsSignInCodeActivity) _signInCodeView.Enter();
+                    else _activityView.Enter();
+                };
                 break;
             case NotchState.Collapsed when !Vm.MinimalNotch && _collapsedContent.Target < 1:
                 ready = h => MorphProgress(h) < 0.3 && h > Theme.CollapsedHeight * 0.6;
