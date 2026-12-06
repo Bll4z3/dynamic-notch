@@ -73,15 +73,33 @@ public sealed class PhoneViewModel : ObservableObject
     /// <summary>The paired phones (id, name), for the header's switcher when there's more than one.</summary>
     public IReadOnlyList<PairedDevice> PairedDevices { get; private set; } = Array.Empty<PairedDevice>();
 
+    private string _deviceModel = "";
+    /// <summary>The phone's model as it reported it (e.g. SM-S921B), or empty.</summary>
+    public string DeviceModel { get => _deviceModel; private set => Set(ref _deviceModel, value); }
+
     private PhoneLinkStatus _status;
     public PhoneLinkStatus Status { get => _status; private set { if (Set(ref _status, value)) OnPropertyChanged(nameof(StatusText)); } }
 
+    /// <summary>The status chip: a word or two.</summary>
     public string StatusText => Status switch
     {
         PhoneLinkStatus.Connected => "Connected",
-        PhoneLinkStatus.Reconnecting => "Not connected · messages wait",
-        _ => _link.State == NotchLinkState.Failed ? "Notch Link couldn't start" : "Notch Link is off",
+        PhoneLinkStatus.Reconnecting => "Not connected",
+        _ => _link.State == NotchLinkState.Failed ? "Couldn't start" : "Notch Link off",
     };
+
+    private string _detailText = "";
+    /// <summary>Under the chip: when the phone was last seen (messages wait for it), or since when it's paired.</summary>
+    public string DetailText { get => _detailText; private set => Set(ref _detailText, value); }
+
+    private static string When(DateTimeOffset t)
+    {
+        var local = t.ToLocalTime();
+        var today = DateTimeOffset.Now.Date;
+        if (local.Date == today) return local.ToString("t");
+        if (local.Date == today.AddDays(-1)) return "yesterday";
+        return local.Year == today.Year ? local.ToString("d MMM") : local.ToString("d MMM yyyy");
+    }
 
     private int _unread;
     /// <summary>Messages from the shown phone not seen yet (the navigator badge).</summary>
@@ -125,6 +143,12 @@ public sealed class PhoneViewModel : ObservableObject
         SetDevice(pick);
         Status = DeviceId == null || _link.State != NotchLinkState.Running ? PhoneLinkStatus.Off
             : _link.IsConnected(DeviceId) ? PhoneLinkStatus.Connected : PhoneLinkStatus.Reconnecting;
+        var device = PairedDevices.FirstOrDefault(d => d.DeviceId == DeviceId);
+        DeviceModel = device?.Model?.Trim() ?? "";
+        DetailText = device == null ? ""
+            : Status == PhoneLinkStatus.Connected ? $"Paired {When(device.PairedAt)}"
+            : device.LastSeen is { } seen ? $"Last seen {When(seen)}"
+            : $"Paired {When(device.PairedAt)}";
     }
 
     /// <summary>Shows another paired phone's thread (the header switcher).</summary>

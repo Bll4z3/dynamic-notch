@@ -29,15 +29,19 @@ namespace DynamicNotch.Views;
 /// </summary>
 public sealed class PhonePage : UserControl
 {
-    private const double InfoWidth = 168, TileSize = 40, BubbleMaxShare = 0.78;
+    private const double InfoWidth = 168, BubbleMaxShare = 0.78;
+    private const double PhoneArtWidth = 36, PhoneArtHeight = 62, HaloSize = 120;
     private readonly PhoneViewModel _vm;
     private readonly Grid _root = new();
     private readonly Border _infoCard = new(), _chatCard = new(), _dropHint = new();
-    private readonly StackPanel _thread = new(), _info = new(), _noDevice = new();
+    private readonly StackPanel _thread = new();
+    private readonly Border _chip = new(), _screen = new(), _bar1 = new(), _bar2 = new();
+    private readonly Ellipse _halo = new();
+    private PillButton _pair = null!;
     private readonly ScrollViewer _scroll = new();
     private readonly TextBox _input;
     private readonly PillButton _send;
-    private readonly TextBlock _name = new(), _status = new(), _empty = new();
+    private readonly TextBlock _name = new(), _model = new(), _status = new(), _detail = new(), _empty = new();
     private readonly Ellipse _dot = new();
     private readonly TextButton _switch = new();
     private readonly Dictionary<ChatItem, ChatBubbleView> _views = new();
@@ -55,52 +59,66 @@ public sealed class PhonePage : UserControl
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = Theme.GapS3 });
         _root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        // ---- Left: the phone ----
+        // ---- Left: the phone, centred in its card ----
+        // A small phone illustration (accent halo and lit screen while connected), the name and model, a status chip
+        // and when it was last seen. Without a paired phone: the same phone, dimmed, and "Pair a phone".
         Card(_infoCard);
-        var tile = new Grid { Width = TileSize, Height = TileSize, HorizontalAlignment = HorizontalAlignment.Left };
-        tile.Children.Add(new Border { Background = Theme.TileBrush, CornerRadius = new CornerRadius(TileSize * 0.3) });
-        tile.Children.Add(new VectorIcon { Data = Icons.Phone, Size = Theme.IconLarge, Foreground = Theme.AccentBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-        _info.Children.Add(tile);
-        _name.Style = StyleOf("BaseText");
+        var info = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(BuildPhoneArt());
+
         _name.FontFamily = Theme.FontSemiBold;
         _name.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        _name.FontSize = Theme.FontBody + 1;
         _name.Foreground = Theme.PrimaryText;
         _name.TextTrimming = TextTrimming.CharacterEllipsis;
+        _name.TextAlignment = TextAlignment.Center;
+        _name.HorizontalAlignment = HorizontalAlignment.Center;
         _name.Margin = Theme.GapTopS3;
-        _info.Children.Add(_name);
-        var statusRow = new Grid { Margin = Theme.GapTopS1 };
-        statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _dot.Width = _dot.Height = 7;
+        info.Children.Add(_name);
+        _model.Style = StyleOf("CaptionText");
+        _model.Foreground = Theme.TertiaryText;
+        _model.TextTrimming = TextTrimming.CharacterEllipsis;
+        _model.HorizontalAlignment = HorizontalAlignment.Center;
+        info.Children.Add(_model);
+
+        // Status chip: dot + word, in a capsule.
+        var chipRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        _dot.Width = _dot.Height = 6;
         _dot.VerticalAlignment = VerticalAlignment.Center;
-        statusRow.Children.Add(_dot);
+        chipRow.Children.Add(_dot);
         _status.Style = StyleOf("CaptionText");
-        _status.TextWrapping = TextWrapping.Wrap;
-        _status.TextTrimming = TextTrimming.None;
-        _status.Margin = Theme.GapLeftS2;
+        _status.Margin = new Thickness(6, 0, 0, 0);
         _status.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(_status, 1);
-        statusRow.Children.Add(_status);
-        _info.Children.Add(statusRow);
+        chipRow.Children.Add(_status);
+        _chip.Child = chipRow;
+        _chip.Height = 22;
+        _chip.CornerRadius = new CornerRadius(11);
+        _chip.Padding = new Thickness(Theme.S2 + 1, 0, Theme.S3 - 1, 0);
+        _chip.Background = Theme.TileBrush;
+        _chip.BorderBrush = Theme.TileBorderBrush;
+        _chip.BorderThickness = new Thickness(1);
+        _chip.HorizontalAlignment = HorizontalAlignment.Center;
+        _chip.Margin = Theme.GapTopS3;
+        info.Children.Add(_chip);
+        _detail.Style = StyleOf("CaptionText");
+        _detail.FontSize = Theme.FontCaption - 1;
+        _detail.Foreground = Theme.TertiaryText;
+        _detail.TextAlignment = TextAlignment.Center;
+        _detail.TextWrapping = TextWrapping.Wrap;
+        _detail.TextTrimming = TextTrimming.None;
+        _detail.HorizontalAlignment = HorizontalAlignment.Center;
+        _detail.Margin = new Thickness(0, Theme.S2 - 2, 0, 0);
+        info.Children.Add(_detail);
+
         _switch.SetContent(Icons.Phone, "Switch phone");
-        _switch.HorizontalAlignment = HorizontalAlignment.Left;
-        _switch.Margin = new Thickness(-10, Theme.S2, 0, 0); // the capsule's padding sits outside the text column
+        _switch.HorizontalAlignment = HorizontalAlignment.Center;
+        _switch.Margin = Theme.GapTopS2;
         _switch.Click += SwitchPhone;
-        _info.Children.Add(_switch);
-        // No phone paired yet.
-        _noDevice.Children.Add(new TextBlock { Text = "No phone paired", Style = StyleOf("BaseText"), Foreground = Theme.PrimaryText, Margin = Theme.GapTopS3 });
-        _noDevice.Children.Add(new TextBlock
-        {
-            Text = "Pair Notch Link on your phone to chat with it here.", Style = StyleOf("CaptionText"),
-            TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None, Margin = Theme.GapTopS1,
-        });
-        var pair = new PillButton(Icons.Phone, "Pair a phone") { UseAccent = true, Compact = true, HorizontalAlignment = HorizontalAlignment.Left, Margin = Theme.GapTopS3 };
-        pair.Click += _vm.OpenSettings;
-        _noDevice.Children.Add(pair);
-        var infoBody = new Grid();
-        infoBody.Children.Add(_info);
-        infoBody.Children.Add(_noDevice);
-        _infoCard.Child = infoBody;
+        info.Children.Add(_switch);
+        _pair = new PillButton(Icons.Phone, "Pair a phone") { UseAccent = true, Compact = true, HorizontalAlignment = HorizontalAlignment.Center, Margin = Theme.GapTopS3 };
+        _pair.Click += _vm.OpenSettings;
+        info.Children.Add(_pair);
+        _infoCard.Child = info;
         _root.Children.Add(_infoCard);
 
         // ---- Right: the thread over the message box ----
@@ -221,27 +239,42 @@ public sealed class PhonePage : UserControl
     {
         string? n = e.PropertyName;
         bool all = string.IsNullOrEmpty(n);
-        if (all || n is nameof(PhoneViewModel.HasDevice) or nameof(PhoneViewModel.DeviceName) or nameof(PhoneViewModel.PairedDevices))
+        if (all || n is nameof(PhoneViewModel.HasDevice) or nameof(PhoneViewModel.DeviceName) or nameof(PhoneViewModel.PairedDevices)
+            or nameof(PhoneViewModel.DeviceModel) or nameof(PhoneViewModel.DetailText))
         {
-            _info.Visibility = _vm.HasDevice ? Visibility.Visible : Visibility.Collapsed;
-            _noDevice.Visibility = _vm.HasDevice ? Visibility.Collapsed : Visibility.Visible;
-            _name.Text = _vm.DeviceName;
+            bool has = _vm.HasDevice;
+            _name.Text = has ? _vm.DeviceName : "No phone paired";
+            _model.Text = _vm.DeviceModel;
+            _model.Visibility = has && _vm.DeviceModel.Length > 0 && _vm.DeviceModel != _vm.DeviceName ? Visibility.Visible : Visibility.Collapsed;
+            _chip.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+            _detail.Text = has ? _vm.DetailText : "Pair Notch Link on your phone to chat with it here";
+            _detail.Visibility = _detail.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _pair.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             _switch.Visibility = _vm.PairedDevices.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            _input.IsEnabled = _vm.HasDevice && !_vm.HistoryUnavailable;
-            _input.PlaceholderText = _vm.HasDevice ? $"Message {_vm.DeviceName}" : "Pair a phone to send messages";
+            _input.IsEnabled = has && !_vm.HistoryUnavailable;
+            _input.PlaceholderText = has ? $"Message {_vm.DeviceName}" : "Pair a phone to send messages";
             UpdateEmpty();
             UpdateSend();
         }
-        if (all || n is nameof(PhoneViewModel.Status) or nameof(PhoneViewModel.StatusText))
+        if (all || n is nameof(PhoneViewModel.Status) or nameof(PhoneViewModel.StatusText) or nameof(PhoneViewModel.HasDevice))
         {
+            var status = _vm.Status;
+            bool on = status == PhoneLinkStatus.Connected;
             _status.Text = _vm.StatusText;
-            _dot.Fill = _vm.Status switch
+            _status.Foreground = on ? Theme.PrimaryText : Theme.SecondaryText;
+            _dot.Fill = status switch
             {
                 PhoneLinkStatus.Connected => Theme.AccentBrush,
                 PhoneLinkStatus.Reconnecting => Theme.SecondaryText,
                 _ => Theme.TertiaryText,
             };
-            SetPulse(_vm.Status == PhoneLinkStatus.Reconnecting);
+            SetPulse(status == PhoneLinkStatus.Reconnecting);
+            // The illustration: lit (accent screen and halo) while connected, dim otherwise.
+            _screen.Background = on ? Theme.AccentSubtleBrush : Theme.CardBrush;
+            _bar1.Background = on ? Theme.AccentBrush : Theme.TileBorderBrush;
+            _bar2.Background = on ? Theme.PrimaryText : Theme.TileBorderBrush;
+            _bar2.Opacity = on ? 0.55 : 1;
+            FadeTo(_halo, on ? 1 : status == PhoneLinkStatus.Reconnecting && _vm.HasDevice ? 0.25 : 0, animate: !all);
         }
     }
 
@@ -385,6 +418,58 @@ public sealed class PhonePage : UserControl
         card.BorderThickness = new Thickness(1);
         card.CornerRadius = Theme.Radius;
         card.Padding = Theme.CardPadding;
+    }
+
+    /// <summary>
+    /// The phone illustration: a soft accent halo behind (shown while connected), the body with a hairline edge, its
+    /// screen with the camera pill and two little message bars (one in the accent: a chat).
+    /// </summary>
+    private FrameworkElement BuildPhoneArt()
+    {
+        var art = new Grid { Width = PhoneArtWidth, Height = PhoneArtHeight, HorizontalAlignment = HorizontalAlignment.Center };
+        _halo.Width = _halo.Height = HaloSize;
+        _halo.Fill = Theme.AccentHaloBrush;
+        _halo.Opacity = 0;
+        _halo.IsHitTestVisible = false;
+        _halo.HorizontalAlignment = HorizontalAlignment.Center;
+        _halo.VerticalAlignment = VerticalAlignment.Center;
+        _halo.Margin = new Thickness(-(HaloSize - PhoneArtWidth) / 2, -(HaloSize - PhoneArtHeight) / 2, -(HaloSize - PhoneArtWidth) / 2, -(HaloSize - PhoneArtHeight) / 2);
+        art.Children.Add(_halo);
+
+        var body = new Border
+        {
+            CornerRadius = new CornerRadius(9), Background = Theme.TileBrush, BorderBrush = Theme.TileBorderBrush,
+            BorderThickness = new Thickness(1.5), Padding = new Thickness(3),
+        };
+        var screen = new Grid();
+        _screen.CornerRadius = new CornerRadius(6);
+        screen.Children.Add(_screen);
+        screen.Children.Add(new Border
+        {
+            Width = 9, Height = 3, CornerRadius = new CornerRadius(1.5), Background = Theme.TertiaryText,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 0),
+        });
+        var bars = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 0, 4, 6), Spacing = 3 };
+        _bar2.Width = 16; _bar2.Height = 4; _bar2.CornerRadius = new CornerRadius(2); _bar2.HorizontalAlignment = HorizontalAlignment.Left;
+        _bar1.Width = 13; _bar1.Height = 4; _bar1.CornerRadius = new CornerRadius(2); _bar1.HorizontalAlignment = HorizontalAlignment.Right;
+        bars.Children.Add(_bar2);
+        bars.Children.Add(_bar1);
+        screen.Children.Add(bars);
+        body.Child = screen;
+        art.Children.Add(body);
+        return art;
+    }
+
+    /// <summary>Opacity to a value: a short compositor fade, or at once (first layout, performance mode).</summary>
+    private static void FadeTo(UIElement el, double to, bool animate)
+    {
+        var v = Anim.VisualOf(el);
+        if (!animate || Motion.LowPower || !Anim.Enabled) { v.StopAnimation("Opacity"); v.Opacity = (float)to; el.Opacity = 1; return; }
+        el.Opacity = 1;
+        var a = v.Compositor.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(1, (float)to);
+        a.Duration = TimeSpan.FromMilliseconds(280);
+        v.StartAnimation("Opacity", a);
     }
 
     /// <summary>The message box: the Ask input look (capsule, hairline border that brightens on focus). Enter sends.</summary>
