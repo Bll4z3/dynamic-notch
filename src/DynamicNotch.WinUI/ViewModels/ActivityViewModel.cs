@@ -5,7 +5,7 @@ using Microsoft.UI.Dispatching;
 namespace DynamicNotch.ViewModels;
 
 /// <summary>The kinds of activity pill (see <see cref="ActivityViewModel.Priority"/> for which interrupts which).</summary>
-public enum ActivityKind { Update, Download, Volume, Brightness, CapsLock, Charging, LowBattery, NextSong, SignInCode, ConnectRequest }
+public enum ActivityKind { Update, Download, Volume, Brightness, CapsLock, Charging, LowBattery, NextSong, SignInCode, ConnectRequest, PhoneMessage }
 
 /// <summary>
 /// One activity pill's content. The view picks its layout from <see cref="Kind"/>:
@@ -13,7 +13,8 @@ public enum ActivityKind { Update, Download, Volume, Brightness, CapsLock, Charg
 /// "plugged in" for charging and "finished" for downloads. NextSong carries the cover in <see cref="Artwork"/>
 /// (title = song, subtitle = artist). SignInCode: title = sender, value = the code (digits), key = the code, On = blur
 /// until hover, OnClick = copy. ConnectRequest (Notch Link pairing): title = phone name, subtitle = model, key = request
-/// key, OnDecide = the answer (true = Allow).
+/// key, OnDecide = the answer (true = Allow). PhoneMessage (Notch Link chat): title = phone name, subtitle = preview, level =
+/// how many arrived since the pill came up, key = device id, OnClick = open the Phone page.
 /// </summary>
 public sealed record Activity(
     ActivityKind Kind,
@@ -60,14 +61,14 @@ public sealed class ActivityViewModel : ObservableObject
     public event Action<Activity, bool>? Updated;
 
     /// <summary>
-    /// Pairing prompt &gt; sign-in code &gt; low battery &gt; charging &gt; Caps Lock &gt; volume = brightness &gt; download &gt; update available. A code is
+    /// Pairing prompt &gt; sign-in code &gt; low battery = phone message &gt; charging &gt; Caps Lock &gt; volume = brightness &gt; download &gt; update available. A code is
     /// time-critical and goes away on Copy, so nothing interrupts it (the others wait or go stale).
     /// </summary>
     public static int Priority(ActivityKind k) => k switch
     {
         ActivityKind.ConnectRequest => 8,
         ActivityKind.SignInCode => 7,
-        ActivityKind.LowBattery => 6,
+        ActivityKind.LowBattery or ActivityKind.PhoneMessage => 6,
         ActivityKind.Charging => 5,
         ActivityKind.CapsLock => 4,
         ActivityKind.Volume or ActivityKind.Brightness => 3,
@@ -86,6 +87,7 @@ public sealed class ActivityViewModel : ObservableObject
             ActivityKind.Charging or ActivityKind.LowBattery => s.ShowBatteryPills,
             ActivityKind.Download => s.ShowDownloadPill,
             ActivityKind.NextSong => s.ShowNextSongPill,
+            ActivityKind.PhoneMessage => !s.DoNotDisturb, // like app notifications: held back (the badge still shows)
             _ => true,
         };
     }
@@ -173,6 +175,7 @@ public sealed class ActivityViewModel : ObservableObject
         ActivityKind.Download => a.On ? Motion.ActivityDownloadDoneMs : Motion.ActivityDownloadIdleMs,
         ActivityKind.Update => Motion.ActivityUpdateMs,
         ActivityKind.NextSong => Motion.ActivityNextSongMs,
+        ActivityKind.PhoneMessage => Motion.ActivityPhoneMessageMs,
         ActivityKind.SignInCode or ActivityKind.ConnectRequest => Motion.ActivitySignInCodeMs,
         _ => Motion.ActivityBatteryMs,
     };

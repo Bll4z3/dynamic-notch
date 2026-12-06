@@ -37,6 +37,8 @@
          is published self-contained, so the ASP.NET Core runtime ships inside the app (installer, zip and MSIX). -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="MailKit" Version="5.0.0" />
+    <!-- Notch Link chat history (Services/NotchLink/ChatStore.cs). 8.0.x: later versions need .NET 10. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <!-- Win2D: builds the path geometry for the squircle corners (the compositor animates it;
          nothing is drawn by Win2D itself). -->

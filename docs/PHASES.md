@@ -183,12 +183,12 @@ Remove plain ws:// from release builds. Explain how the security works in a shor
 **Goal:** A proper messages-style page in the notch with real data.
 
 **Done when:**
-- [ ] New "Phone" page in the notch, in the page navigator and reorderable like the others
-- [ ] Chat bubbles, timestamps, delivered/read ticks, clickable links
-- [ ] Input box (Enter to send), drag files onto the page to send (wired up fully in Phase 7)
-- [ ] Connection status (connected / reconnecting / off) with the phone name
-- [ ] Closed notch: activity pill for incoming messages, and an unread badge on the page icon
-- [ ] History saved in SQLite
+- [x] New "Phone" page in the notch, in the page navigator and reorderable like the others
+- [x] Chat bubbles, timestamps, delivered/read ticks, clickable links
+- [x] Input box (Enter to send), drag files onto the page to send (wired up fully in Phase 7)
+- [x] Connection status (connected / reconnecting / off) with the phone name
+- [x] Closed notch: activity pill for incoming messages, and an unread badge on the page icon
+- [x] History saved in SQLite
 
 **Prompt:**
 ```

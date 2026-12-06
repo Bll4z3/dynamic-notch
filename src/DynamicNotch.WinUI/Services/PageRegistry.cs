@@ -3,7 +3,7 @@ using DynamicNotch.Design;
 namespace DynamicNotch.Services;
 
 /// <summary>Every feature of the open notch. Each can be a page, a header icon (a pop-up) or hidden (Settings ▸ Layout).</summary>
-public enum PageId { Music, Clipboard, Usage, Focus, Screenshots, Ask, Notifications, QuickActions, Palette }
+public enum PageId { Music, Clipboard, Usage, Focus, Screenshots, Ask, Notifications, QuickActions, Palette, Phone }
 
 /// <summary>Where a feature lives: a swipeable page, an icon at the top right that opens it as a pop-up, or nowhere.</summary>
 public enum Placement { Page, Icon, Hidden }
@@ -40,12 +40,13 @@ public sealed class PageRegistry
         new(PageId.Notifications, "Notifications", "Your notification history", Icons.Bell),
         new(PageId.QuickActions, "Quick Actions", "Wi-Fi, Bluetooth, toggles, volume and brightness", Icons.Sliders),
         new(PageId.Palette, "Command Palette", "Search apps, files, maths, conversions and more (Alt+Space)", Icons.Search),
+        new(PageId.Phone, "Phone", "Chat with your phone over Notch Link", Icons.Phone),
     };
 
     private static readonly Dictionary<PageId, Placement> Defaults = new()
     {
         [PageId.Music] = Placement.Page, [PageId.Clipboard] = Placement.Page, [PageId.Usage] = Placement.Page,
-        [PageId.Focus] = Placement.Page, [PageId.Screenshots] = Placement.Page,
+        [PageId.Focus] = Placement.Page, [PageId.Screenshots] = Placement.Page, [PageId.Phone] = Placement.Page,
         [PageId.Palette] = Placement.Icon, [PageId.Ask] = Placement.Icon, [PageId.Notifications] = Placement.Icon, [PageId.QuickActions] = Placement.Icon,
     };
 

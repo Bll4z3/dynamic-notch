@@ -29,7 +29,7 @@ public sealed partial class NotchWindow
         _dragLeaveTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _dragLeaveTimer.IsRepeating = false;
         _dragLeaveTimer.Interval = TimeSpan.FromMilliseconds(180);
-        _dragLeaveTimer.Tick += (_, _) => { _dragLeaveTimer.Stop(); SetDragIn(false); ScheduleCollapseCheck(); };
+        _dragLeaveTimer.Tick += (_, _) => { _dragLeaveTimer.Stop(); SetDragIn(false); SetPhoneDrop(false); ScheduleCollapseCheck(); };
 
         var page = _frame.Shelf;
         page.OutgoingDrag += active => { _outgoingDrag = active; if (!active) ScheduleCollapseCheck(); else UpdateState(); };
@@ -51,11 +51,11 @@ public sealed partial class NotchWindow
         ApplyDropTarget();
     }
 
-    /// <summary>The shelf drop target goes with the Clipboard + Shelf page.</summary>
+    /// <summary>The shelf drop target goes with the Clipboard + Shelf page; the Phone page takes drops while it shows.</summary>
     private void ApplyDropTarget()
     {
         bool clip = Vm.Pages.IsEnabled(PageId.Clipboard);
-        NotchRoot.AllowDrop = clip;
+        NotchRoot.AllowDrop = clip || Vm.Pages.IsShown(PageId.Phone);
         if (!clip) _frame.Shelf.ClosePreview();
     }
 
@@ -116,6 +116,15 @@ public sealed partial class NotchWindow
     private void Notch_DragEnter(object sender, DragEventArgs e)
     {
         _dragLeaveTimer.Stop();
+        // Files dragged onto the open notch while it shows the Phone page are for the phone (not the Shelf).
+        if (!_outgoingDrag && HasFiles(e) && (_dragToPhone || !_dragIn && PhoneTakesDrop()))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.IsCaptionVisible = false;
+            SetPhoneDrop(true);
+            e.Handled = true;
+            return;
+        }
         if (_outgoingDrag || !HasFiles(e) || !Vm.Pages.IsEnabled(PageId.Clipboard)) { e.AcceptedOperation = DataPackageOperation.None; return; }
         e.AcceptedOperation = DataPackageOperation.Link | DataPackageOperation.Copy;
         e.DragUIOverride.IsCaptionVisible = false;
@@ -130,7 +139,14 @@ public sealed partial class NotchWindow
     private void Notch_DragOver(object sender, DragEventArgs e)
     {
         _dragLeaveTimer.Stop();
-        e.AcceptedOperation = !_outgoingDrag && HasFiles(e) && Vm.Pages.IsEnabled(PageId.Clipboard)
+        if (_dragToPhone)
+        {
+            e.AcceptedOperation = !_outgoingDrag && HasFiles(e) ? DataPackageOperation.Copy : DataPackageOperation.None;
+            e.DragUIOverride.IsCaptionVisible = false;
+            e.Handled = true;
+            return;
+        }
+        e.AcceptedOperation =!_outgoingDrag && HasFiles(e) && Vm.Pages.IsEnabled(PageId.Clipboard)
             ? DataPackageOperation.Link | DataPackageOperation.Copy : DataPackageOperation.None;
         e.DragUIOverride.IsCaptionVisible = false;
         e.Handled = true;
@@ -147,7 +163,15 @@ public sealed partial class NotchWindow
     {
         _dragLeaveTimer.Stop();
         e.Handled = true;
-        if (!_outgoingDrag && HasFiles(e))
+        if (_dragToPhone)
+        {
+            if (!_outgoingDrag && HasFiles(e)) await DropOnPhoneAsync(e);
+            _hover = true; // stay open on the Phone page after the drop
+            SetPhoneDrop(false);
+            ScheduleCollapseCheck();
+            return;
+        }
+        if (!_outgoingDrag && HasFiles(e) && Vm.Pages.IsEnabled(PageId.Clipboard))
         {
             var deferral = e.GetDeferral();
             try

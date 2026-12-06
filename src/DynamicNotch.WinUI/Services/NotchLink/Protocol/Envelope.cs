@@ -20,12 +20,16 @@ public sealed class Envelope
         Payload.ValueKind == JsonValueKind.Object ? Payload.Deserialize<T>(ProtocolJson.Options) : default;
 
     /// <summary>A new envelope from this side, with a fresh id and the current time.</summary>
-    public static Envelope Create(string type, object payload) => new()
+    public static Envelope Create(string type, object payload) =>
+        Create(type, payload, Guid.NewGuid().ToString(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    /// <summary>An envelope with a given id and ts: a queued message resent after a reconnect keeps both (§9).</summary>
+    public static Envelope Create(string type, object payload, string id, long ts) => new()
     {
         V = ProtocolInfo.Version,
         Type = type,
-        Id = Guid.NewGuid().ToString(),
-        Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        Id = id,
+        Ts = ts,
         Payload = JsonSerializer.SerializeToElement(payload, payload.GetType(), ProtocolJson.Options),
     };
 

@@ -30,10 +30,13 @@ internal static class NotchLinkDevHost
         using var certificate = NotchLinkCertificate.LoadOrCreate();
         var devices = new PairedDevices();
         var codes = new PairingCodes();
+        // Its own history file, so test traffic stays out of the Phone page.
+        using var chat = new ChatStore(Path.Combine(Services.SettingsService.DataFolder, "notch-link-chat-dev.db"));
         bool loopback = Has("--loopback"), autoAllow = Has("--auto-allow");
         var server = new NotchLinkServer(identity, certificate, devices, codes, port)
         {
             LoopbackOnly = loopback,
+            Chat = chat,
             ApprovalHandler = (a, _) =>
             {
                 NotchLinkLog.Info($"Dev server: {(autoAllow ? "allowing" : "denying (no --auto-allow)")} pairing for {a.DeviceName}");
@@ -52,7 +55,11 @@ internal static class NotchLinkDevHost
                 bool more = count > lastCount;
                 lastCount = count;
                 // After hello_ok has gone out (SessionsChanged is raised just before it).
-                if (more) _ = Task.Delay(1500).ContinueWith(_ => server.SendTextAsync(greet));
+                if (more) _ = Task.Delay(1500).ContinueWith(async _ =>
+                {
+                    foreach (var id in server.ConnectedDeviceIds)
+                        if (ChatMessage.Compose(id, greet) is { } m) await server.DeliverAsync(chat.InsertOutgoing(m));
+                });
             };
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         try

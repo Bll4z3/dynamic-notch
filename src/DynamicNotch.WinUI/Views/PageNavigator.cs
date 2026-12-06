@@ -27,7 +27,21 @@ public sealed class PageNavigator : Grid
     {
         public required Border Dot, Hit;
         public required Grid Icon;
-        public required CompSpring Morph, Hover;
+        public required CompSpring Morph, Hover, Badge;
+        public required PageId Page;
+    }
+
+    private readonly HashSet<PageId> _badges = new();
+
+    /// <summary>
+    /// An unread dot on a page's slot (the Phone page's new messages). It rides the slot: beside the dot, at the icon's
+    /// top-right corner once the dots turn into icons. Kept across <see cref="SetPages"/>.
+    /// </summary>
+    public void SetBadge(PageId page, bool on)
+    {
+        if (on ? !_badges.Add(page) : !_badges.Remove(page)) return;
+        foreach (var slot in _slots)
+            if (slot.Page == page) slot.Badge.SetTarget(on ? 1 : 0, Motion.Pop);
     }
 
     private readonly CompositionPropertySet _page;
@@ -188,10 +202,24 @@ public sealed class PageNavigator : Grid
             Bind(icon, "Opacity", cm);
             Bind(accent, "Opacity", Active(i));
 
+            // Unread badge: an accent dot with a notch-coloured ring, popping in and out.
+            var badgeSpring = new CompSpring(_s, $"Bd{i}", Motion.Pop, _badges.Contains(page.Id) ? 1 : 0);
+            var badge = new Ellipse
+            {
+                Width = Theme.NavBadgeSize, Height = Theme.NavBadgeSize, Fill = Theme.AccentBrush, Stroke = Theme.NotchBrush,
+                StrokeThickness = 1.25, IsHitTestVisible = false,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+            Motions.CentreOrigin(badge);
+            Bind(badge, "Translation", $"Vector3({cx} + ({W(i)} / 2 + 1) * (1 - {cm}) + 6 * {cm}, -4 - 2 * {cm}, 0)", translation: true);
+            Bind(badge, "Scale", $"Vector3(Clamp(S.Bd{i}, 0, 1.2), Clamp(S.Bd{i}, 0, 1.2), 1)");
+            Bind(badge, "Opacity", $"Clamp(S.Bd{i}, 0, 1)");
+
             Children.Add(dot);
             Children.Add(accentDot);
             Children.Add(icon);
-            _slots.Add(new Slot { Dot = dot, Hit = hit, Icon = icon, Morph = morph, Hover = hover });
+            Children.Add(badge);
+            _slots.Add(new Slot { Dot = dot, Hit = hit, Icon = icon, Morph = morph, Hover = hover, Badge = badgeSpring, Page = page.Id });
         }
         foreach (var sl in _slots) Children.Add(sl.Hit); // hit targets on top
     }

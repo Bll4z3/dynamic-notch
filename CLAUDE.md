@@ -28,7 +28,11 @@
   every 2 minutes; `adb shell input text` drops characters from long strings, so type it in chunks).
 - Everything is TLS with a pinned self-signed cert plus a device token, in every build (protocol.md §12). PC: the cert
   is `notch-link-cert.bin`, paired phones `notch-link-devices.json` (token hashes only), both in the data folder.
-  `scripts/notchlink-test.ps1 -Check` runs the protocol and security checks against the dev server.
+  `scripts/notchlink-test.ps1 -Check` runs the protocol and security checks against the dev server (`-CheckQueue`
+  with `--greet "hi"` checks the offline queue; `-Listen` acts as a phone for the Phone page).
+- PC chat (Phase 5): history, offline queue and de-dup live in SQLite, `ChatStore` → `notch-link-chat.db` (the dev
+  server uses `notch-link-chat-dev.db`). The Phone page is `Views/PhonePage.cs` + `ViewModels/PhoneViewModel.cs` +
+  `NotchWindow.Phone.cs`; the message pill is `ActivityKind.PhoneMessage` (`Views/PhoneMessageView.cs`).
 - Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery, LinkRepository:
   the connection, kept free of UI for the Phase 6 foreground service), `ui/` (screens). Command-line builds need
   Android Studio's JDK (`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`); the repo sits in OneDrive,

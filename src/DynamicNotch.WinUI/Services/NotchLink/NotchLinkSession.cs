@@ -138,9 +138,7 @@ internal sealed class NotchLinkSession
             {
                 var m = e.PayloadAs<ChatMessagePayload>();
                 if (m == null || string.IsNullOrEmpty(m.Kind)) { await SendErrorAsync(ErrorCodes.BadRequest, "message needs a kind", e.Id); break; }
-                if (_server.IsDuplicate(DeviceId!, e.Id)) NotchLinkLog.Info($"{Who}: duplicate message {e.Id}, acking again");
-                else NotchLinkLog.Info($"{Who}: {m.Kind} message: {Summary(m)}");
-                await SendAckAsync(e.Id);
+                await HandleMessageAsync(e, m);
                 break;
             }
             case MessageTypes.FileOffer:
@@ -152,6 +150,15 @@ internal sealed class NotchLinkSession
                 break;
             }
             case MessageTypes.Ack:
+            {
+                var a = e.PayloadAs<AckPayload>();
+                if (a?.Ids is { Count: > 0 } && a.State is AckStates.Delivered or AckStates.Read)
+                {
+                    try { _server.MarkOutgoing(DeviceId!, a.Ids, a.State); }
+                    catch (Exception ex) { NotchLinkLog.Error($"{Who}: storing an ack", ex); }
+                }
+                break; // acks are never acked or answered
+            }
             case MessageTypes.Status:
             case MessageTypes.FileProgress:
             case MessageTypes.Error:
@@ -217,6 +224,45 @@ internal sealed class NotchLinkSession
             HeartbeatSec = (int)ProtocolInfo.HeartbeatInterval.TotalSeconds,
         }));
         NotchLinkLog.Info($"{Who} connected: {hello.Model ?? "unknown model"}, {hello.Platform ?? "?"} app {hello.App ?? "?"}, protocol v{common}");
+        await _server.FlushAsync(this); // the offline queue and missed read acks (protocol.md §6 step 4, §9)
+    }
+
+    /// <summary>
+    /// A chat message (protocol.md §5, §9): stored, then acked delivered. A resend (same id) is acked again, delivered
+    /// and read if the user has read it, but not shown twice. If storing fails there's no ack, so the phone resends later.
+    /// </summary>
+    private async Task HandleMessageAsync(Envelope e, ChatMessagePayload m)
+    {
+        var chat = _server.Chat;
+        if (chat == null)
+        {
+            if (_server.IsDuplicate(DeviceId!, e.Id)) NotchLinkLog.Info($"{Who}: duplicate message {e.Id}, acking again");
+            else NotchLinkLog.Info($"{Who}: {m.Kind} message: {Summary(m)}");
+            await SendAckAsync(e.Id);
+            return;
+        }
+
+        bool isNew;
+        ChatMessage stored;
+        string existing;
+        try { isNew = chat.TryInsertIncoming(DeviceId!, e, m, out stored, out existing); }
+        catch (Exception ex)
+        {
+            NotchLinkLog.Error($"{Who}: storing message {e.Id}", ex);
+            await SendErrorAsync(ErrorCodes.Internal, "Couldn't store the message", e.Id);
+            return;
+        }
+        await SendAckAsync(e.Id);
+        if (isNew)
+        {
+            NotchLinkLog.Info($"{Who}: {m.Kind} message: {Summary(m)}");
+            _server.OnMessageStored(stored);
+        }
+        else
+        {
+            NotchLinkLog.Info($"{Who}: duplicate message {e.Id}, acking again");
+            if (existing == ChatStates.Read) await SendAckAsync(e.Id, AckStates.Read);
+        }
     }
 
     /// <summary>
@@ -320,24 +366,26 @@ internal sealed class NotchLinkSession
         catch (OperationCanceledException) { }
     }
 
-    public async Task SendAsync(Envelope e)
+    /// <summary>Sends one envelope. False if the connection is closed or the send failed (nothing was sent).</summary>
+    public async Task<bool> SendAsync(Envelope e)
     {
-        if (_ws.State != WebSocketState.Open) return;
+        if (_ws.State != WebSocketState.Open || _closing) return false;
         var bytes = Encoding.UTF8.GetBytes(e.ToJson());
         await _sendLock.WaitAsync();
         try
         {
-            if (_ws.State != WebSocketState.Open) return;
+            if (_ws.State != WebSocketState.Open) return false;
             await _ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
             _lastSent = DateTime.UtcNow;
         }
-        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException) { return; }
+        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException) { return false; }
         finally { _sendLock.Release(); }
         if (e.Type is not (MessageTypes.Ping or MessageTypes.Pong)) NotchLinkLog.Info($"→ {Who}: {e.Type} {e.Id}");
+        return true;
     }
 
-    private Task SendAckAsync(string id) =>
-        SendAsync(Envelope.Create(MessageTypes.Ack, new AckPayload { State = AckStates.Delivered, Ids = { id } }));
+    private Task<bool> SendAckAsync(string id, string state = AckStates.Delivered) =>
+        SendAsync(Envelope.Create(MessageTypes.Ack, new AckPayload { State = state, Ids = { id } }));
 
     private Task SendErrorAsync(string code, string message, string? re) =>
         SendAsync(Envelope.Create(MessageTypes.Error, new ErrorPayload { Re = re, Code = code, Message = message }));

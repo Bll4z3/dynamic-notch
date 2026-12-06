@@ -226,6 +226,7 @@ public sealed partial class NotchWindow
                 _openSettling = false;
                 Vm.Music.IsVisible = OpenAndSettled && Vm.IsMusicPage;
                 Vm.Usage.IsVisible = OpenAndSettled && Vm.CurrentPage == PageId.Usage;
+                UpdatePhoneVisible();
                 UpdateGlowLevel();
             };
         }

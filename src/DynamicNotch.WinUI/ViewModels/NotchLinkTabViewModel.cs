@@ -18,7 +18,7 @@ public sealed class NotchLinkTabViewModel : ObservableObject
         _link = link;
         _link.Changed += () =>
         {
-            foreach (var n in new[] { nameof(Enabled), nameof(StatusText), nameof(StatusKind), nameof(AddressText), nameof(CanRetry), nameof(CanSendTest), nameof(CanPair) }) OnPropertyChanged(n);
+            foreach (var n in new[] { nameof(Enabled), nameof(StatusText), nameof(StatusKind), nameof(AddressText), nameof(CanRetry), nameof(CanPair) }) OnPropertyChanged(n);
             if (_link.State == NotchLinkState.Running) _ = RefreshFirewallAsync();
             else if (_pairing != null) { EndPairing(); SetPairingStatus("", 0); }
             OnDevicesChanged(); // Changed also covers paired / unpaired / connected
@@ -104,27 +104,6 @@ public sealed class NotchLinkTabViewModel : ObservableObject
             _firewallBusy = false;
             await RefreshFirewallAsync();
         }
-    }
-
-    // ---- Temporary test message (until the Phone page in Phase 5) ----
-
-    public bool CanSendTest => _link.State == NotchLinkState.Running && _link.ConnectedCount > 0;
-
-    private string _testResult = "";
-    public string TestResult { get => _testResult; private set => Set(ref _testResult, value); }
-
-    /// <summary>Sends a text message to the connected phone. True if it went out (the box can be cleared).</summary>
-    public async Task<bool> SendTestAsync(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        int n = await _link.SendTestMessageAsync(text);
-        TestResult = n switch
-        {
-            0 => "No phone is connected.",
-            1 => $"Sent to {_link.ConnectedNames.FirstOrDefault() ?? "the phone"}.",
-            _ => $"Sent to {n} phones.",
-        };
-        return n > 0;
     }
 
     public void OpenLogFolder()

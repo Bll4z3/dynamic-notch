@@ -43,6 +43,17 @@ internal sealed class NotchLinkServer : IAsyncDisposable
     /// </summary>
     public Func<PairApproval, CancellationToken, Task<bool?>>? ApprovalHandler { get; init; }
 
+    /// <summary>
+    /// The chat history, offline queue and de-duplication record (protocol.md §9). Null = nothing stored: messages are
+    /// only logged and acked, de-duplicated in memory.
+    /// </summary>
+    public ChatStore? Chat { get; init; }
+
+    /// <summary>A new message from a phone was stored (not raised for resends). Worker thread.</summary>
+    public event Action<ChatMessage>? MessageStored;
+    /// <summary>Outgoing messages of a phone moved to a new state (sent, delivered, read). Worker thread.</summary>
+    public event Action<string, IReadOnlyList<string>, string>? OutgoingStateChanged;
+
     public NotchLinkServer(NotchLinkIdentity identity, NotchLinkCertificate certificate, PairedDevices devices, PairingCodes codes,
         int port = ProtocolInfo.Port)
     {
@@ -150,20 +161,80 @@ internal sealed class NotchLinkServer : IAsyncDisposable
         SessionsChanged?.Invoke();
     }
 
-    /// <summary>Sends a text message to every connected phone. Returns how many it went to.</summary>
-    public async Task<int> SendTextAsync(string text)
+    /// <summary>The phone's live session, if it's connected and past hello.</summary>
+    private NotchLinkSession? SessionFor(string deviceId)
     {
-        List<NotchLinkSession> targets;
-        lock (_gate) targets = _sessions.Where(s => s.IsAuthenticated).ToList();
-        foreach (var s in targets)
-        {
-            var e = Envelope.Create(MessageTypes.Message, new ChatMessagePayload { Kind = MessageKinds.Text, Text = text });
-            await s.SendAsync(e);
-        }
-        return targets.Count;
+        lock (_gate) return _sessions.LastOrDefault(s => s.IsAuthenticated && s.DeviceId == deviceId);
     }
 
-    /// <summary>True if this message id from this phone was already seen (de-duplication, protocol.md Â§9).</summary>
+    public bool IsConnected(string deviceId) => SessionFor(deviceId) != null;
+
+    /// <summary>
+    /// Sends a stored outgoing message to its phone if it's connected, and marks it sent. False if the phone isn't
+    /// connected: it stays queued and goes out after the next hello (<see cref="FlushAsync"/>).
+    /// </summary>
+    public async Task<bool> DeliverAsync(ChatMessage m)
+    {
+        var s = SessionFor(m.DeviceId);
+        if (s == null || !await s.SendAsync(m.ToEnvelope())) return false;
+        MarkOutgoing(m.DeviceId, new[] { m.Id }, ChatStates.Sent);
+        return true;
+    }
+
+    /// <summary>
+    /// Right after hello_ok: resends the phone's offline queue in order, with the original ids and ts, then any read
+    /// acks it missed (protocol.md §9).
+    /// </summary>
+    public async Task FlushAsync(NotchLinkSession s)
+    {
+        var chat = Chat;
+        if (chat == null || s.DeviceId is not { } deviceId) return;
+        try
+        {
+            var queued = chat.Queued(deviceId);
+            var sent = new List<string>();
+            foreach (var m in queued)
+            {
+                if (!await s.SendAsync(m.ToEnvelope())) break;
+                sent.Add(m.Id);
+            }
+            if (sent.Count > 0)
+            {
+                NotchLinkLog.Info($"Resent {sent.Count} queued message(s) to {s.DeviceName}");
+                MarkOutgoing(deviceId, sent, ChatStates.Sent);
+            }
+            await SendReadAcksAsync(deviceId);
+        }
+        catch (Exception ex) { NotchLinkLog.Error("Flushing the offline queue", ex); }
+    }
+
+    /// <summary>Sends read acks for every message the user has seen that the phone hasn't been told about yet.</summary>
+    public async Task SendReadAcksAsync(string deviceId)
+    {
+        var chat = Chat;
+        var s = SessionFor(deviceId);
+        if (chat == null || s == null) return;
+        var due = chat.ReadAcksDue(deviceId);
+        foreach (var batch in due.Chunk(500)) // well inside the 1 MiB frame limit
+        {
+            if (!await s.SendAsync(Envelope.Create(MessageTypes.Ack, new AckPayload { State = AckStates.Read, Ids = batch.ToList() }))) return;
+            chat.MarkReadAcked(deviceId, batch);
+        }
+    }
+
+    /// <summary>A session stored a new message from its phone.</summary>
+    internal void OnMessageStored(ChatMessage m) => MessageStored?.Invoke(m);
+
+    /// <summary>Moves outgoing messages forward (sent, or an ack from the phone) and tells the UI which changed.</summary>
+    internal void MarkOutgoing(string deviceId, IEnumerable<string> ids, string state)
+    {
+        var chat = Chat;
+        if (chat == null) return;
+        var changed = chat.MarkOutgoing(deviceId, ids, state);
+        if (changed.Count > 0) OutgoingStateChanged?.Invoke(deviceId, changed, state);
+    }
+
+    /// <summary>True if this file_offer id from this phone was already seen (de-duplication, protocol.md §9; Phase 7 stores offers).</summary>
     public bool IsDuplicate(string deviceId, string id)
     {
         lock (_gate)

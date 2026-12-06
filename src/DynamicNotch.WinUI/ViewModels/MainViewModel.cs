@@ -82,6 +82,8 @@ public sealed class MainViewModel : ObservableObject
     public LyricsViewModel Lyrics { get; init; } = null!;
     /// <summary>The screenshot shelf (the Screenshots page).</summary>
     public ScreenshotShelfViewModel Screenshots { get; init; } = null!;
+    /// <summary>The Phone page (Notch Link chat with the paired phone).</summary>
+    public PhoneViewModel Phone { get; init; } = null!;
 
     public ICommand OpenSettingsCommand { get; }
     /// <summary>The app opens the (single) Settings window.</summary>

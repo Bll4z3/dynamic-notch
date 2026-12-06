@@ -245,6 +245,7 @@ public sealed class ActivityPillView : Grid
         ActivityKind.NextSong => Theme.ActivityWidthNextSong,
         ActivityKind.SignInCode => Theme.ActivityWidthSignInCode,
         ActivityKind.ConnectRequest => Theme.ActivityWidthConnectRequest,
+        ActivityKind.PhoneMessage => Theme.ActivityWidthPhoneMessage,
         _ => Theme.ActivityWidthBattery,
     };
 
@@ -252,7 +253,7 @@ public sealed class ActivityPillView : Grid
     public static double HeightFor(ActivityKind k) => k switch
     {
         ActivityKind.NextSong => Theme.ActivityNextSongHeight,
-        ActivityKind.SignInCode or ActivityKind.ConnectRequest => Theme.ActivitySignInCodeHeight,
+        ActivityKind.SignInCode or ActivityKind.ConnectRequest or ActivityKind.PhoneMessage => Theme.ActivitySignInCodeHeight,
         _ => Theme.ActivityHeight,
     };
 

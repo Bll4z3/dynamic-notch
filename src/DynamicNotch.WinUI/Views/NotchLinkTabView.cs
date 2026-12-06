@@ -184,42 +184,6 @@ internal sealed class NotchLinkTabView : Grid
             if (ReferenceEquals(shownQr, png)) qrImage.Source = bmp;
         }
 
-        // ---- Test message (temporary, until the Phone page in Phase 5) ----
-        var testHeader = Section("Test message");
-        var test = new StackPanel();
-        test.Children.Add(new TextBlock
-        {
-            Text = "Send a message to the connected phone. A stand-in until the Phone page arrives.",
-            Style = SettingsUi.StyleOf("CaptionText"), Foreground = Theme.SecondaryText, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None,
-        });
-        var testRow = new Grid { Margin = Theme.GapTopS2 };
-        testRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        testRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var testBox = new TextBox
-        {
-            PlaceholderText = "Hello from the PC", FontFamily = Theme.Font, FontSize = Theme.FontBody,
-            Height = Theme.SettingsFieldHeight, Padding = Theme.SettingsFieldPadding, VerticalContentAlignment = VerticalAlignment.Center,
-        };
-        InputStyle.Apply(testBox);
-        testBox.PlaceholderForeground = Theme.TertiaryText;
-        var testSend = new PillButton(Icons.ArrowUp, "Send") { Margin = Theme.GapLeftS2, VerticalAlignment = VerticalAlignment.Center };
-        async void SendTest()
-        {
-            if (await vm.SendTestAsync(testBox.Text)) testBox.Text = "";
-        }
-        testSend.Click += SendTest;
-        testBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { SendTest(); e.Handled = true; } };
-        Grid.SetColumn(testSend, 1);
-        testRow.Children.Add(testBox);
-        testRow.Children.Add(testSend);
-        test.Children.Add(testRow);
-        var testResult = Line();
-        testResult.Foreground = Theme.SecondaryText;
-        test.Children.Add(testResult);
-        var testCard = SettingsUi.Card(test);
-        stack.Children.Add(testHeader);
-        stack.Children.Add(testCard);
-
         // ---- Firewall ----
         stack.Children.Add(Section("Windows Firewall"));
         var fw = new StackPanel();
@@ -242,8 +206,8 @@ internal sealed class NotchLinkTabView : Grid
         stack.Children.Add(log);
         stack.Children.Add(new TextBlock
         {
-            Text = "Notch Link is in development: paired phones can connect over an encrypted link and send test messages. " +
-                   "The chat page comes next.",
+            Text = "Notch Link is in development: paired phones connect over an encrypted link, and you chat with them on the " +
+                   "Phone page in the notch. File transfer comes next.",
             Style = SettingsUi.StyleOf("CaptionText"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None, Margin = Theme.GapTopS3,
         });
 
@@ -259,9 +223,6 @@ internal sealed class NotchLinkTabView : Grid
             fwText.Text = vm.FirewallText;
             fwText.Foreground = vm.FirewallKind switch { 1 => Theme.SuccessBrush, -1 => Theme.DangerBrush, _ => Theme.SecondaryText };
             allow.Visibility = vm.CanAllowFirewall ? Visibility.Visible : Visibility.Collapsed;
-            testHeader.Visibility = testCard.Visibility = vm.CanSendTest ? Visibility.Visible : Visibility.Collapsed;
-            testResult.Text = vm.TestResult;
-            testResult.Visibility = vm.TestResult.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         vm.PropertyChanged += (_, e) =>
         {

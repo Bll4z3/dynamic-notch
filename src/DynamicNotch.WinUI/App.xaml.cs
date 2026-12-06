@@ -144,7 +144,7 @@ public partial class App : Application
             new UsageViewModel(new ClaudeUsageService()),
             focus,
             activity,
-            hub) { Screenshots = shots, QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
+            hub) { Screenshots = shots, Phone = new PhoneViewModel(notchLink), QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
 
         foreach (var src in new Action<Action<PillRequest>>[]
                  {
@@ -275,6 +275,17 @@ public partial class App : Application
         notchLink.ApprovalRequested += r => activity.Show(new Activity(ActivityKind.ConnectRequest, r.Device.DeviceName,
             Subtitle: r.Device.Model, Key: r.Key, OnDecide: r.Answer));
         notchLink.ApprovalWithdrawn += activity.Withdraw;
+        // Notch Link chat: a message from the phone while the notch is closed gets an activity pill (a click opens the
+        // Phone page); more in a row update it in place with a count. While the notch is open, the page's badge says it.
+        int phoneBurst = 0;
+        vm.Phone.MessageArrived += (m, name) =>
+        {
+            if (_window?.IsExpanded == true) return;
+            phoneBurst = activity.Current is { Kind: ActivityKind.PhoneMessage } ? phoneBurst + 1 : 1;
+            activity.Show(new Activity(ActivityKind.PhoneMessage, name, Level: phoneBurst, Subtitle: PhoneViewModel.Preview(m),
+                Key: "phone-message", OnClick: () => _window?.OpenFeature(PageId.Phone)));
+        };
+        vm.Phone.OpenSettingsRequested += () => { settingsVm.SelectNotchLink(); Views.SettingsWindow.ShowSingle(settingsVm); };
         // Pages switched off in Settings stop their listeners; switching them back on restarts them.
         clipboard.SetListening(pages.IsEnabled(PageId.Clipboard));
         pages.Changed += () =>

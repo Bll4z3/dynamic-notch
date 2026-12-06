@@ -47,6 +47,17 @@ public sealed class NotchLinkService : IDisposable
     /// <summary>The live pairing code was used, so the QR code in Settings is spent. UI thread.</summary>
     public event Action? PairingCodeUsed;
 
+    /// <summary>
+    /// The chat history (notch-link-chat.db), open also while Notch Link is off so the Phone page can show it. Null if
+    /// the database couldn't be opened (then nothing is stored, and messages are only logged).
+    /// </summary>
+    public ChatStore? Chat { get; }
+
+    /// <summary>A message was stored: one from a phone, or one typed on this PC. UI thread.</summary>
+    public event Action<ChatMessage>? ChatMessageAdded;
+    /// <summary>Outgoing messages (device id, message ids) moved to a new state: sent, delivered or read. UI thread.</summary>
+    public event Action<string, IReadOnlyList<string>, string>? ChatStateChanged;
+
     public NotchLinkService(SettingsService settings)
     {
         _settings = settings;
@@ -54,6 +65,8 @@ public sealed class NotchLinkService : IDisposable
         _settings.Changed += Sync;
         Devices.Changed += Raise;
         _codes.Consumed += () => _ui.TryEnqueue(() => PairingCodeUsed?.Invoke());
+        try { Chat = new ChatStore(); }
+        catch (Exception ex) { NotchLinkLog.Error("Couldn't open the chat history", ex); }
     }
 
     /// <summary>
@@ -114,18 +127,68 @@ public sealed class NotchLinkService : IDisposable
         if (want != (_server != null)) _ = Task.Run(ReconcileAsync);
     }
 
+    // ── Chat (the Phone page) ─────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>True when this phone is connected right now.</summary>
+    public bool IsConnected(string deviceId) => _server?.IsConnected(deviceId) == true;
+
     /// <summary>
-    /// Temporary (until the Phone page in Phase 5): sends a text message to the connected phone(s) from
-    /// Settings ▸ Notch Link. Returns how many phones it went to.
+    /// Stores what the user typed as a text or link message and sends it if the phone is connected; otherwise it waits
+    /// in the offline queue for the phone's next hello. Raises <see cref="ChatMessageAdded"/> at once (queued) and
+    /// <see cref="ChatStateChanged"/> when it's sent and acked. Null if there's nothing to send or no history.
     /// </summary>
-    public async Task<int> SendTestMessageAsync(string text)
+    public async Task<ChatMessage?> SendTextAsync(string deviceId, string text)
     {
+        var chat = Chat;
+        var draft = ChatMessage.Compose(deviceId, text);
+        if (chat == null || draft == null) return null;
+        var stored = await Task.Run(() => chat.InsertOutgoing(draft));
+        ChatMessageAdded?.Invoke(stored);
         var server = _server;
-        if (server == null || string.IsNullOrWhiteSpace(text)) return 0;
-        int n = await Task.Run(() => server.SendTextAsync(text.Trim()));
-        NotchLinkLog.Info($"Test message sent to {n} phone(s)");
-        return n;
+        if (server != null) _ = Task.Run(async () =>
+        {
+            try { await server.DeliverAsync(stored); }
+            catch (Exception ex) { NotchLinkLog.Error("Sending a message", ex); }
+        });
+        return stored;
     }
+
+    /// <summary>A file dropped on the Phone page: stored as pending. Phase 7 sends it (file_offer + HTTPS).</summary>
+    public async Task<ChatMessage?> QueueFileAsync(string deviceId, string path, long size, string mime)
+    {
+        var chat = Chat;
+        if (chat == null) return null;
+        var stored = await Task.Run(() => chat.InsertOutgoing(ChatMessage.ComposeFile(deviceId, path, size, mime)));
+        ChatMessageAdded?.Invoke(stored);
+        return stored;
+    }
+
+    /// <summary>The user has seen this thread: marks its messages read and tells the phone (now, or after it reconnects).</summary>
+    public async Task MarkReadAsync(string deviceId)
+    {
+        var chat = Chat;
+        if (chat == null) return;
+        try
+        {
+            int n = await Task.Run(() => chat.MarkIncomingRead(deviceId));
+            var server = _server;
+            if (n > 0 && server != null) await Task.Run(() => server.SendReadAcksAsync(deviceId));
+        }
+        catch (Exception ex) { NotchLinkLog.Error("Marking messages read", ex); }
+    }
+
+    public Task<List<ChatMessage>> LoadPageAsync(string deviceId, long? beforeSeq, int limit = 50) =>
+        Chat is { } chat ? Task.Run(() => chat.Page(deviceId, beforeSeq, limit)) : Task.FromResult(new List<ChatMessage>());
+
+    public Task<int> UnreadCountAsync(string deviceId) =>
+        Chat is { } chat ? Task.Run(() => chat.UnreadCount(deviceId)) : Task.FromResult(0);
+
+    public Task<Dictionary<string, long>> LastActivityAsync() =>
+        Chat is { } chat ? Task.Run(chat.LastActivity) : Task.FromResult(new Dictionary<string, long>());
+
+    /// <summary>Removes a message from the thread on this PC only (an unsent one also leaves the queue).</summary>
+    public Task DeleteMessageAsync(ChatMessage m) =>
+        Chat is { } chat ? Task.Run(() => chat.Delete(m.DeviceId, m.Seq)) : Task.CompletedTask;
 
     /// <summary>Try again after a failure (for example once the port is free).</summary>
     public void Retry()
@@ -153,7 +216,7 @@ public sealed class NotchLinkService : IDisposable
         NotchLinkServer server;
         try
         {
-            server = new NotchLinkServer(_identity.Value, _certificate.Value, Devices, _codes) { ApprovalHandler = RequestApprovalAsync };
+            server = new NotchLinkServer(_identity.Value, _certificate.Value, Devices, _codes) { ApprovalHandler = RequestApprovalAsync, Chat = Chat };
         }
         catch (Exception ex)
         {
@@ -162,6 +225,8 @@ public sealed class NotchLinkService : IDisposable
             return;
         }
         server.SessionsChanged += Raise;
+        server.MessageStored += m => { if (!_disposed) _ui.TryEnqueue(() => ChatMessageAdded?.Invoke(m)); };
+        server.OutgoingStateChanged += (d, ids, s) => { if (!_disposed) _ui.TryEnqueue(() => ChatStateChanged?.Invoke(d, ids, s)); };
         try
         {
             await server.StartAsync();
@@ -223,6 +288,7 @@ public sealed class NotchLinkService : IDisposable
         // Quit: stop quickly but cleanly, so phones see "going away" and the port is released.
         try { Task.Run(ReconcileAsync).Wait(TimeSpan.FromSeconds(5)); } catch { }
         if (_certificate.IsValueCreated && _server == null) _certificate.Value.Dispose(); // drops its temporary key container
+        if (_server == null) Chat?.Dispose();
     }
 }
 

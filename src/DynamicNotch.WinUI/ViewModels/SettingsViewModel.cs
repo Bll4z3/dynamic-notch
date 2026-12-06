@@ -60,6 +60,8 @@ public sealed class SettingsViewModel : ObservableObject
 
     /// <summary>Selects the Updates tab (tray "Check for updates…", update pill).</summary>
     public void SelectUpdates() => SelectedTab = Tabs.First(t => ReferenceEquals(t.Content, Updates));
+    /// <summary>Selects the Notch Link tab (the Phone page's "Pair a phone").</summary>
+    public void SelectNotchLink() { if (NotchLink != null) SelectedTab = Tabs.First(t => ReferenceEquals(t.Content, NotchLink)); }
     /// <summary>Ask needs a key: General, with its Claude API key box focused (see <see cref="ApiKeyFocusPending"/>).</summary>
     public void SelectApiKey()
     {

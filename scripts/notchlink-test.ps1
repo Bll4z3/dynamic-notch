@@ -7,7 +7,11 @@
 #   .\scripts\notchlink-test.ps1                              hello, one text message, a ping, then disconnect
 #   .\scripts\notchlink-test.ps1 -Message "hi from PC"        send your own text
 #   .\scripts\notchlink-test.ps1 -Interactive                 type lines to send as text messages (empty line quits)
+#   .\scripts\notchlink-test.ps1 -Listen [-Read] [-Seconds 120]   stay connected like a phone: show what the PC sends
+#                                                             (the Phone page), ack it delivered (and read with -Read)
 #   .\scripts\notchlink-test.ps1 -Check                       protocol and security checks (needs the dev server below)
+#   .\scripts\notchlink-test.ps1 -CheckQueue                  the PC's offline queue: needs the dev server started with
+#                                                             --greet "hi" (it sends a message after every hello)
 #   .\scripts\notchlink-test.ps1 -Unpair                      unpair this test client
 #   .\scripts\notchlink-test.ps1 -Server 192.168.1.20         another PC on your network
 #
@@ -25,7 +29,11 @@ param(
     [string]$PairLink,
     [switch]$Interactive,
     [switch]$Check,
-    [switch]$Unpair
+    [switch]$Unpair,
+    [switch]$CheckQueue,
+    [switch]$Listen,
+    [switch]$Read,
+    [int]$Seconds = 120
 )
 $ErrorActionPreference = 'Stop'
 $deviceId = '00000000-0000-4000-8000-000000000001'
@@ -113,6 +121,38 @@ function Show-Frames($ws, [int]$count, [int]$timeoutMs = 3000) {
     return , $got
 }
 
+# Acts like the phone on what the PC sent: a message gets a delivered ack (and read with -Read), a ping gets a pong.
+function Answer-Frames($ws, $frames, [bool]$read) {
+    foreach ($f in $frames) {
+        if ($f.StartsWith('<closed')) { continue }
+        $e = $f | ConvertFrom-Json
+        if ($e.type -eq 'message') {
+            Send-Text $ws (New-Envelope 'ack' @{ state = 'delivered'; ids = @($e.id) })
+            if ($read) { Send-Text $ws (New-Envelope 'ack' @{ state = 'read'; ids = @($e.id) }) }
+        }
+        elseif ($e.type -eq 'ping') { Send-Text $ws (New-Envelope 'pong' @{ re = $e.id }) }
+    }
+}
+
+# Frames until none comes for $quietMs, answering each at once with -answer (a timed-out receive aborts the socket, so
+# nothing can be sent after the last one).
+function Receive-Answering($ws, [int]$quietMs, [bool]$answer) {
+    $got = @()
+    while ($true) {
+        $f = Receive-Frame $ws $quietMs
+        if ($null -eq $f) { break }
+        Write-Host "<- $(Hide-Secrets $f)" -ForegroundColor Green
+        $got += $f
+        if ($f.StartsWith('<closed')) { break }
+        if ($answer) { Answer-Frames $ws @($f) $false }
+    }
+    return , $got
+}
+
+function Get-MessageIds($frames) {
+    return , @($frames | Where-Object { $_ -match '"type":"message"' } | ForEach-Object { ($_ | ConvertFrom-Json).id })
+}
+
 function Close-Link($ws) {
     if ($ws.State -eq 'Open') {
         try { $null = $ws.CloseAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, 'bye', [Threading.CancellationToken]::None).GetAwaiter().GetResult() } catch { }
@@ -180,6 +220,25 @@ if ($Unpair) {
     exit 0
 }
 
+if ($CheckQueue) {
+    # The PC's offline queue (protocol.md §9), with the dev server's --greet sending a message after every hello:
+    # messages not acked on one connection come back after the next hello with the same ids; acked ones never do.
+    if (-not (Get-State)) { $null = Invoke-Pair $null }
+    Write-Host "`n== 1: connect, receive the greeting, don't ack it" -ForegroundColor Yellow
+    $ws = Connect-Paired; $a = Get-MessageIds (Receive-Answering $ws 3000 $false); Close-Link $ws
+    if ($a.Count -eq 0) { Write-Host 'No message arrived: start the dev server with --greet "hi"' -ForegroundColor Red; exit 1 }
+    Write-Host "`n== 2: reconnect: the same ids must be resent; ack everything" -ForegroundColor Yellow
+    $ws = Connect-Paired; $b = Get-MessageIds (Receive-Answering $ws 3000 $true); Close-Link $ws
+    $resent = @($a | Where-Object { $b -contains $_ }).Count -eq $a.Count
+    Write-Host "`n== 3: reconnect: nothing acked may come back" -ForegroundColor Yellow
+    $ws = Connect-Paired; $c = Get-MessageIds (Receive-Answering $ws 3000 $true); Close-Link $ws   # acked: nothing left queued
+    $again = @($c | Where-Object { $b -contains $_ }).Count
+    Write-Host ''
+    Write-Host "Unacked messages resent with the same id: $(if ($resent) { 'PASS' } else { 'FAIL' })"
+    Write-Host "Acked messages not resent:                $(if ($again -eq 0) { 'PASS' } else { 'FAIL' })"
+    if ($resent -and $again -eq 0) { exit 0 } else { exit 1 }
+}
+
 if ($Check) {
     $results = @()
     function Test-Case([string]$name, [scriptblock]$body) {
@@ -219,7 +278,9 @@ if ($Check) {
         $f[0] -match '"code":"unauthorized"' -and $f[-1] -match '<closed 4003'
     }
     Test-Case 'paired hello -> hello_ok' {
-        $ws = Connect-Paired; Close-Link $ws; $true
+        # Also empties the PC's offline queue for this test client (earlier -CheckQueue runs): acked as it arrives, so
+        # the checks below see their own replies first.
+        $ws = Connect-Paired; $null = Receive-Answering $ws 1500 $true; Close-Link $ws; $true
     }
     Test-Case 'ping -> pong (same id in re)' {
         $ws = Connect-Paired
@@ -233,6 +294,12 @@ if ($Check) {
         Send-Text $ws $m; $f = Show-Frames $ws 1
         Send-Text $ws $m; $g = Show-Frames $ws 1; Close-Link $ws   # the duplicate is acked again, not shown twice
         $f[0] -match '"state":"delivered"' -and $f[0] -match [regex]::Escape($id) -and $g[0] -match '"state":"delivered"'
+    }
+    Test-Case 'link message -> delivered ack' {
+        $ws = Connect-Paired
+        $m = New-Envelope 'message' @{ kind = 'link'; url = 'https://example.com/check'; title = 'Example' }; $id = ($m | ConvertFrom-Json).id
+        Send-Text $ws $m; $f = Show-Frames $ws 1; Close-Link $ws
+        $f[0] -match '"state":"delivered"' -and $f[0] -match [regex]::Escape($id)
     }
     Test-Case 'unknown type -> non-fatal unknown_type' {
         $ws = Connect-Paired
@@ -295,12 +362,24 @@ if ($Check) {
 
 $ws = Connect-Paired
 Write-Host "Connected to wss://${Server}:$Port/ws" -ForegroundColor Yellow
-if ($Interactive) {
+if ($Listen) {
+    # Like a phone with the chat open: everything the PC sends is shown and acked, until -Seconds run out.
+    Write-Host "Listening for $Seconds s$(if ($Read) { ', acking read' })..." -ForegroundColor Yellow
+    $until = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ([DateTime]::UtcNow -lt $until -and $ws.State -eq 'Open') {
+        # One wait for the rest of the time: a receive that times out aborts the socket.
+        $left = [int][Math]::Max(1, ($until - [DateTime]::UtcNow).TotalMilliseconds)
+        $f = Show-Frames $ws 1 $left
+        Answer-Frames $ws $f $Read.IsPresent
+        if ($f.Count -gt 0 -and $f[0].StartsWith('<closed')) { break }
+    }
+} elseif ($Interactive) {
     while ($true) {
         $line = Read-Host 'message'
         if ([string]::IsNullOrEmpty($line)) { break }
         Send-Text $ws (New-Envelope 'message' @{ kind = 'text'; text = $line })
-        $null = Show-Frames $ws 5 800
+        $f = Show-Frames $ws 5 800
+        Answer-Frames $ws $f $Read.IsPresent
     }
 } else {
     Send-Text $ws (New-Envelope 'message' @{ kind = 'text'; text = $Message })

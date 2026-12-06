@@ -92,20 +92,22 @@ public sealed class ExpandedFrame : Grid
             _iconButtons[id] = button;
             AddIconLight(button);
             FrameworkElement host = button;
-            if (id == PageId.Notifications)
+            if (id is PageId.Notifications or PageId.Phone)
             {
-                var bellHost = new Grid();
-                bellHost.Children.Add(button);
-                _badge.Width = _badge.Height = Theme.HeaderBadgeSize;
-                _badge.Fill = Theme.AccentBrush;
-                _badge.Stroke = Theme.NotchBrush;
-                _badge.StrokeThickness = 1.5;
-                _badge.HorizontalAlignment = HorizontalAlignment.Right;
-                _badge.VerticalAlignment = VerticalAlignment.Top;
-                _badge.Margin = new Thickness(0, 3, 4, 0);
-                _badge.IsHitTestVisible = false;
-                bellHost.Children.Add(_badge);
-                host = bellHost;
+                // The bell (unread notifications) and the phone (unread messages, when it's a header icon) carry a dot.
+                var badgeHost = new Grid();
+                badgeHost.Children.Add(button);
+                var dot = id == PageId.Notifications ? _badge : _phoneBadge;
+                dot.Width = dot.Height = Theme.HeaderBadgeSize;
+                dot.Fill = Theme.AccentBrush;
+                dot.Stroke = Theme.NotchBrush;
+                dot.StrokeThickness = 1.5;
+                dot.HorizontalAlignment = HorizontalAlignment.Right;
+                dot.VerticalAlignment = VerticalAlignment.Top;
+                dot.Margin = new Thickness(0, 3, 4, 0);
+                dot.IsHitTestVisible = false;
+                badgeHost.Children.Add(dot);
+                host = badgeHost;
             }
             Motions.SlideIntoPlace(host);
             _iconViews[id.ToString()] = host;
@@ -174,6 +176,8 @@ public sealed class ExpandedFrame : Grid
         _pageViews[PageId.Focus] = FocusTimer;
         Screenshots = new ScreenshotPage(vm.Screenshots);
         _pageViews[PageId.Screenshots] = Screenshots;
+        Phone = new PhonePage(vm.Phone);
+        _pageViews[PageId.Phone] = Phone;
         Notifications = new HistoryPanel(vm.Hub);
         _pageViews[PageId.Notifications] = Notifications;
         QuickActions = new QuickActionsPanel(vm.Hub);
@@ -211,6 +215,7 @@ public sealed class ExpandedFrame : Grid
         foreach (var (el, order) in Usage.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in FocusTimer.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Screenshots.StaggerBlocks) Stagger.Add(el, order);
+        foreach (var (el, order) in Phone.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Notifications.StaggerBlocks) Stagger.Add(el, order);
         Stagger.Add(_footerInner, 11); // page dots and devices: last, fading up gently
 
@@ -230,6 +235,15 @@ public sealed class ExpandedFrame : Grid
         badge.StartAnimation("Opacity", Anim.Expr(notch.Compositor, "Clamp(p.v, 0, 1)", ("p", badgeSet)));
         vm.Hub.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(HubViewModel.UnreadCount)) UpdateBadge(); };
         UpdateBadge();
+        // The Phone page's unread messages: a dot on its page slot (footer, and Ask's / the palette's own dots) or header icon.
+        var phoneBadge = Anim.VisualOf(_phoneBadge);
+        phoneBadge.CenterPoint = badge.CenterPoint;
+        var (phoneSpring, phoneSet) = Motions.Value(notch.Compositor, Motion.Pop, 0);
+        _phoneBadgeShow = phoneSpring;
+        phoneBadge.StartAnimation("Scale", Anim.Expr(notch.Compositor, "Vector3(p.v, p.v, 1)", ("p", phoneSet)));
+        phoneBadge.StartAnimation("Opacity", Anim.Expr(notch.Compositor, "Clamp(p.v, 0, 1)", ("p", phoneSet)));
+        vm.Phone.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PhoneViewModel.UnreadCount)) UpdatePhoneBadge(); };
+        UpdatePhoneBadge();
 
         // The music glow's debug overlay (Settings ▸ Customisation ▸ Glow debug overlay) and the art's kick bump.
         // (Narrow, over the album art: it never covers the title or controls.)
@@ -261,6 +275,8 @@ public sealed class ExpandedFrame : Grid
     public UsagePage Usage { get; }
     public FocusPage FocusTimer { get; }
     public ScreenshotPage Screenshots { get; }
+    /// <summary>The Phone page (Notch Link chat).</summary>
+    public PhonePage Phone { get; }
     /// <summary>The pop-up under the header icons (every feature that's a header icon).</summary>
     public HeaderPopup Popup { get; }
     public HistoryPanel Notifications { get; }
@@ -303,6 +319,16 @@ public sealed class ExpandedFrame : Grid
     private NotchOverlay _overlay;
 
     private void UpdateBadge() => _badgeShow.SetTarget(_vm.Hub.UnreadCount > 0 ? 1 : 0, Motion.Pop);
+
+    private readonly Microsoft.UI.Xaml.Shapes.Ellipse _phoneBadge = new();
+    private readonly CompSpring _phoneBadgeShow;
+
+    private void UpdatePhoneBadge()
+    {
+        bool on = _vm.Phone.UnreadCount > 0;
+        _phoneBadgeShow.SetTarget(on ? 1 : 0, Motion.Pop);
+        foreach (var nav in new[] { Navigator, Ask.Dots, Palette.Dots }) nav.SetBadge(PageId.Phone, on);
+    }
 
     /// <summary>A feature in the pop-up came into view: fresh ages, live values, unread cleared.</summary>
     private void OnPanelShown(PageId id)
