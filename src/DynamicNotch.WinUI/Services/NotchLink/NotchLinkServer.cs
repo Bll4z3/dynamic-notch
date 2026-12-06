@@ -222,6 +222,11 @@ internal sealed class NotchLinkServer : IAsyncDisposable
         }
     }
 
+    /// <summary>A phone's user started (true) or stopped (false) typing in the chat. Worker thread.</summary>
+    public event Action<string, bool>? Typing;
+
+    internal void OnTyping(string deviceId, bool active) => Typing?.Invoke(deviceId, active);
+
     /// <summary>A session stored a new message from its phone.</summary>
     internal void OnMessageStored(ChatMessage m) => MessageStored?.Invoke(m);
 

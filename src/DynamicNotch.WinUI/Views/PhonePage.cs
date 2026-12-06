@@ -29,24 +29,22 @@ namespace DynamicNotch.Views;
 /// </summary>
 public sealed class PhonePage : UserControl
 {
-    private const double InfoWidth = 168, BubbleMaxShare = 0.78;
+    private const double InfoWidth = 168;
     private const double PhoneArtWidth = 36, PhoneArtHeight = 62, HaloSize = 120;
     private readonly PhoneViewModel _vm;
     private readonly Grid _root = new();
     private readonly Border _infoCard = new(), _chatCard = new(), _dropHint = new();
-    private readonly StackPanel _thread = new();
     private readonly Border _chip = new(), _screen = new(), _bar1 = new(), _bar2 = new();
     private readonly Ellipse _halo = new();
     private PillButton _pair = null!;
-    private readonly ScrollViewer _scroll = new();
     private readonly TextBox _input;
     private readonly PillButton _send;
+    private readonly IconButton _attach;
     private readonly TextBlock _name = new(), _model = new(), _status = new(), _detail = new(), _empty = new();
     private readonly Ellipse _dot = new();
     private readonly TextButton _switch = new();
-    private readonly Dictionary<ChatItem, ChatBubbleView> _views = new();
-    private ChatBubbleView? _actionsOpen;
-    private bool _stickToBottom = true, _loadingOlder, _pulsing;
+    private bool _pulsing;
+    private readonly ChatThreadView _threadView;
 
     public PhonePage(PhoneViewModel vm)
     {
@@ -127,28 +125,34 @@ public sealed class PhonePage : UserControl
         var chat = new Grid();
         chat.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         chat.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
-        _scroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-        _scroll.HorizontalScrollMode = ScrollMode.Disabled;
-        _scroll.IsTabStop = false;
-        _thread.Padding = new Thickness(0, 0, 0, Theme.S1);
-        _scroll.Content = _thread;
-        chat.Children.Add(_scroll);
+        _threadView = new ChatThreadView(vm);
+        chat.Children.Add(_threadView);
         _empty.Style = StyleOf("CaptionText");
         _empty.HorizontalAlignment = HorizontalAlignment.Center;
         _empty.VerticalAlignment = VerticalAlignment.Center;
         _empty.TextAlignment = TextAlignment.Center;
         _empty.TextWrapping = TextWrapping.Wrap;
+        _empty.IsHitTestVisible = false;
         chat.Children.Add(_empty);
 
+        // Message bar: + (send files) · message box · Send.
         var inputRow = new Grid { Margin = Theme.GapTopS2 };
+        inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _attach = new IconButton(Theme.AskInputMinHeight, Theme.IconMedium)
+        {
+            Icon = Icons.Plus, Foreground = Theme.PrimaryText, Backing = Theme.TileBrush, Tooltip = "Send files",
+            Radius = new CornerRadius(Theme.AskInputMinHeight / 2), Margin = Theme.GapRightS2, VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        _attach.Click += () => { if (_vm.HasDevice && !_vm.HistoryUnavailable) AttachRequested?.Invoke(); };
+        inputRow.Children.Add(_attach);
         _input = Input();
+        Grid.SetColumn(_input, 1);
         inputRow.Children.Add(_input);
         _send = new PillButton(Icons.ArrowUp, "Send") { UseAccent = true, Margin = Theme.GapLeftS2, VerticalAlignment = VerticalAlignment.Bottom };
         _send.Click += Send;
-        Grid.SetColumn(_send, 1);
+        Grid.SetColumn(_send, 2);
         inputRow.Children.Add(_send);
         Grid.SetRow(inputRow, 1);
         chat.Children.Add(inputRow);
@@ -169,27 +173,15 @@ public sealed class PhonePage : UserControl
         _chatCard.Child = chat;
         _root.Children.Add(_chatCard);
 
-        _scroll.ViewChanged += (_, e) =>
-        {
-            if (e.IsIntermediate) return;
-            _stickToBottom = _scroll.VerticalOffset >= _scroll.ScrollableHeight - 4;
-            if (_scroll.VerticalOffset < 40) _ = LoadOlderAsync();
-        };
-        _thread.SizeChanged += (_, _) => { if (_stickToBottom) ScrollToEnd(); };
-        _thread.SizeChanged += (_, e) => { if (e.NewSize.Width != e.PreviousSize.Width) foreach (var v in _views.Values) v.SetColumnWidth(e.NewSize.Width * BubbleMaxShare); };
-        // A click anywhere else closes an open Copy / Delete row.
-        AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
-        {
-            if (_actionsOpen is { } open && !open.IsInActions(e.OriginalSource as DependencyObject)) CloseActions();
-        }), handledEventsToo: true);
-
-        foreach (var item in _vm.Items) AddView(item, _thread.Children.Count, animate: false);
-        _vm.Items.CollectionChanged += OnItemsChanged;
+        _vm.Items.CollectionChanged += (_, _) => UpdateEmpty();
         _vm.PropertyChanged += OnVmChanged;
         OnVmChanged(null, new PropertyChangedEventArgs(""));
     }
 
     private readonly TextBlock _dropHintText;
+
+    /// <summary>The + in the message bar: the window opens the file picker (it owns the window handle).</summary>
+    public event Action? AttachRequested;
 
     /// <summary>Raised when the user clicks into the message box (the window then takes keyboard focus).</summary>
     public event Action? FocusRequested;
@@ -220,7 +212,7 @@ public sealed class PhonePage : UserControl
     }
 
     /// <summary>The page went off screen: close any open Copy / Delete row.</summary>
-    public void OnHidden() => CloseActions();
+    public void OnHidden() => _threadView.CloseActions();
 
     /// <summary>Files are being dragged over the page (the window decides; drops then queue here).</summary>
     public void SetDropActive(bool active)
@@ -252,6 +244,7 @@ public sealed class PhonePage : UserControl
             _pair.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
             _switch.Visibility = _vm.PairedDevices.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
             _input.IsEnabled = has && !_vm.HistoryUnavailable;
+            _attach.Enabled = has && !_vm.HistoryUnavailable;
             _input.PlaceholderText = has ? $"Message {_vm.DeviceName}" : "Pair a phone to send messages";
             UpdateEmpty();
             UpdateSend();
@@ -288,72 +281,11 @@ public sealed class PhonePage : UserControl
 
     private void UpdateSend() => _send.Active = _vm.HasDevice && _input.Text.Trim().Length > 0;
 
-    private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        switch (e.Action)
-        {
-            case NotifyCollectionChangedAction.Add when e.NewItems != null:
-            {
-                bool atEnd = e.NewStartingIndex >= _thread.Children.Count;
-                int i = e.NewStartingIndex;
-                foreach (ChatItem item in e.NewItems) AddView(item, i++, animate: atEnd);
-                if (atEnd && (_stickToBottom || e.NewItems.Cast<ChatItem>().Any(x => x.Outgoing)))
-                {
-                    _stickToBottom = true;
-                    ScrollToEnd();
-                }
-                break;
-            }
-            case NotifyCollectionChangedAction.Remove when e.OldItems != null:
-                foreach (ChatItem item in e.OldItems)
-                    if (_views.Remove(item, out var view)) { view.Detach(); _thread.Children.Remove(view); if (_actionsOpen == view) _actionsOpen = null; }
-                break;
-            default:
-                foreach (var v in _views.Values) v.Detach();
-                _views.Clear();
-                _thread.Children.Clear();
-                _actionsOpen = null;
-                foreach (var item in _vm.Items) AddView(item, _thread.Children.Count, animate: false);
-                _stickToBottom = true;
-                ScrollToEnd();
-                break;
-        }
-        UpdateEmpty();
-    }
-
-    private void AddView(ChatItem item, int index, bool animate)
-    {
-        var view = new ChatBubbleView(item, this, _thread.ActualWidth > 0 ? _thread.ActualWidth * BubbleMaxShare : 330);
-        _views[item] = view;
-        _thread.Children.Insert(Math.Min(index, _thread.Children.Count), view);
-        if (animate) view.PopIn();
-    }
-
-    /// <summary>Near the top: load the next older page and keep the same bubbles under the eye.</summary>
-    private async Task LoadOlderAsync()
-    {
-        if (_loadingOlder || !_vm.HasMore) return;
-        _loadingOlder = true;
-        try
-        {
-            double before = _scroll.ExtentHeight;
-            int added = await _vm.LoadOlderAsync();
-            if (added == 0) return;
-            _thread.UpdateLayout();
-            _scroll.ChangeView(null, _scroll.VerticalOffset + (_scroll.ExtentHeight - before), null, disableAnimation: true);
-        }
-        finally { _loadingOlder = false; }
-    }
-
-    private void ScrollToEnd() =>
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _scroll.ChangeView(null, _scroll.ScrollableHeight, null, disableAnimation: true));
-
     private async void Send()
     {
         string text = _input.Text;
         if (!_vm.HasDevice || text.Trim().Length == 0) return;
         _input.Text = "";
-        _stickToBottom = true;
         if (!await _vm.SendAsync(text)) _input.Text = text; // nothing stored: give the text back
     }
 
@@ -363,49 +295,6 @@ public sealed class PhonePage : UserControl
         if (all.Count < 2) return;
         int i = all.ToList().FindIndex(d => d.DeviceId == _vm.DeviceId);
         _vm.SelectDevice(all[(i + 1) % all.Count].DeviceId);
-    }
-
-    // ---- Copy / Delete -------------------------------------------------------------------------
-    internal void ToggleActions(ChatBubbleView view)
-    {
-        bool open = _actionsOpen != view;
-        CloseActions();
-        if (!open) return;
-        _actionsOpen = view;
-        view.ShowActions(true);
-    }
-
-    private void CloseActions()
-    {
-        _actionsOpen?.ShowActions(false);
-        _actionsOpen = null;
-    }
-
-    internal void Copy(ChatItem item)
-    {
-        CloseActions();
-        var m = item.Message;
-        string text = m.Kind switch
-        {
-            MessageKinds.Link => string.IsNullOrWhiteSpace(m.Text) ? m.Url ?? "" : $"{m.Url}\n{m.Text}",
-            MessageKinds.File => m.FileName ?? "",
-            _ => m.Text ?? "",
-        };
-        if (text.Length == 0) return;
-        try
-        {
-            var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-            package.SetText(text);
-            Clipboard.SetContent(package);
-        }
-        catch (Exception ex) { App.LogError(ex); }
-    }
-
-    internal async void Delete(ChatItem item)
-    {
-        CloseActions();
-        try { await _vm.DeleteAsync(item); }
-        catch (Exception ex) { App.LogError(ex); }
     }
 
     // ---- Building blocks -----------------------------------------------------------------------
@@ -526,217 +415,4 @@ public sealed class PhonePage : UserControl
         a.IterationBehavior = AnimationIterationBehavior.Forever;
         v.StartAnimation("Opacity", a);
     }
-}
-
-/// <summary>
-/// One message in the thread: an optional day header, the bubble (mine on the right in the accent, the phone's on the
-/// left in the card tone), and under the last bubble of a run the time and, for mine, the delivery ticks. Right-click
-/// shows Copy / Delete under it.
-/// </summary>
-internal sealed class ChatBubbleView : StackPanel
-{
-    private static readonly Regex UrlPattern = new(@"https?://[^\s<>""']+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private readonly PhonePage _page;
-    private readonly TextBlock _day = new(), _time = new();
-    private readonly Border _bubble = new();
-    private readonly Grid _ticks = new();
-    private readonly StackPanel _meta = new() { Orientation = Orientation.Horizontal }, _actions = new() { Orientation = Orientation.Horizontal };
-
-    public ChatBubbleView(ChatItem item, PhonePage page, double columnWidth)
-    {
-        Item = item;
-        _page = page;
-        bool mine = item.Outgoing;
-        var align = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-
-        _day.Style = PhonePage.StyleOf("CaptionText");
-        _day.HorizontalAlignment = HorizontalAlignment.Center;
-        _day.Margin = new Thickness(0, Theme.S2, 0, Theme.S1);
-        Children.Add(_day);
-
-        _bubble.HorizontalAlignment = align;
-        _bubble.CornerRadius = Theme.RadiusSmall;
-        _bubble.Padding = new Thickness(Theme.S3 - 2, Theme.S2 - 1, Theme.S3 - 2, Theme.S2);
-        _bubble.Background = mine ? Theme.AccentBrush : Theme.QuestionCardBrush;
-        _bubble.Child = BuildContent(item.Message, mine);
-        _bubble.MaxWidth = columnWidth;
-        _bubble.RightTapped += (_, e) => { e.Handled = true; _page.ToggleActions(this); };
-        Children.Add(_bubble);
-
-        _meta.HorizontalAlignment = align;
-        _meta.Margin = new Thickness(Theme.S1, 2, Theme.S1, 0);
-        _time.Style = PhonePage.StyleOf("CaptionText");
-        _time.FontSize = Theme.FontCaption - 1;
-        _time.Text = item.Time.ToString("t");
-        _meta.Children.Add(_time);
-        if (mine)
-        {
-            _ticks.Margin = Theme.GapLeftS1;
-            _ticks.VerticalAlignment = VerticalAlignment.Center;
-            _meta.Children.Add(_ticks);
-        }
-        Children.Add(_meta);
-
-        _actions.HorizontalAlignment = align;
-        _actions.Margin = new Thickness(0, Theme.S1, 0, Theme.S1);
-        _actions.Visibility = Visibility.Collapsed;
-        var copy = new PillButton(Icons.Copy, "Copy", quiet: true) { Compact = true };
-        copy.Click += () => _page.Copy(Item);
-        var delete = new PillButton(Icons.Delete, "Delete", quiet: true) { Compact = true, Margin = Theme.GapLeftS2 };
-        delete.Click += () => _page.Delete(Item);
-        _actions.Children.Add(copy);
-        _actions.Children.Add(delete);
-        Children.Add(_actions);
-
-        item.PropertyChanged += OnItemChanged;
-        Update(all: true);
-    }
-
-    public ChatItem Item { get; }
-
-    public void Detach() => Item.PropertyChanged -= OnItemChanged;
-
-    public void SetColumnWidth(double width) => _bubble.MaxWidth = width;
-
-    public void ShowActions(bool show) => _actions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-
-    public bool IsInActions(DependencyObject? d)
-    {
-        for (; d != null; d = VisualTreeHelper.GetParent(d))
-            if (ReferenceEquals(d, _actions) || ReferenceEquals(d, _bubble)) return true;
-        return false;
-    }
-
-    public void PopIn()
-    {
-        if (Motion.LowPower) return;
-        Motions.PopIn(_bubble);
-    }
-
-    private void OnItemChanged(object? sender, PropertyChangedEventArgs e) => Update(all: false, e.PropertyName);
-
-    private void Update(bool all, string? name = null)
-    {
-        if (all || name == nameof(ChatItem.DayHeader))
-        {
-            _day.Text = Item.DayHeader ?? "";
-            _day.Visibility = Item.DayHeader != null ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (all || name is nameof(ChatItem.GroupStart) or nameof(ChatItem.GroupEnd) or nameof(ChatItem.DayHeader))
-        {
-            Margin = new Thickness(0, Item.GroupStart && Item.DayHeader == null ? Theme.S2 : 2, 0, 0);
-            _meta.Visibility = Item.GroupEnd || IsPendingFile ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (all || name == nameof(ChatItem.State)) UpdateTicks();
-    }
-
-    private bool IsPendingFile => Item.Outgoing && Item.State == ChatStates.PendingFile;
-
-    /// <summary>Clock = waiting to go out, ✓ = sent, ✓✓ = delivered, accent ✓✓ = read, "Pending" = a file for Phase 7.</summary>
-    private void UpdateTicks()
-    {
-        if (!Item.Outgoing) return;
-        _ticks.Children.Clear();
-        string state = Item.State;
-        const double size = Theme.IconSmall - 3;
-        switch (state)
-        {
-            case ChatStates.Queued:
-                _ticks.Children.Add(new VectorIcon { Data = Icons.Clock, Size = size, Foreground = Theme.TertiaryText });
-                ToolTipService.SetToolTip(_ticks, "Waiting for the phone to connect");
-                break;
-            case ChatStates.Sent:
-                _ticks.Children.Add(new VectorIcon { Data = Icons.Check, Size = size, Foreground = Theme.TertiaryText });
-                ToolTipService.SetToolTip(_ticks, "Sent");
-                break;
-            case ChatStates.Delivered:
-            case ChatStates.Read:
-                var brush = state == ChatStates.Read ? Theme.AccentReadableBrush : Theme.TertiaryText;
-                _ticks.Width = size + 5;
-                _ticks.Children.Add(new VectorIcon { Data = Icons.Check, Size = size, Foreground = brush, HorizontalAlignment = HorizontalAlignment.Left });
-                _ticks.Children.Add(new VectorIcon { Data = Icons.Check, Size = size, Foreground = brush, HorizontalAlignment = HorizontalAlignment.Right });
-                ToolTipService.SetToolTip(_ticks, state == ChatStates.Read ? "Read" : "Delivered");
-                break;
-            case ChatStates.PendingFile:
-                _ticks.Children.Add(new TextBlock { Text = "Pending", Style = PhonePage.StyleOf("CaptionText"), FontSize = Theme.FontCaption - 1 });
-                ToolTipService.SetToolTip(_ticks, "File transfer arrives in a later update");
-                break;
-        }
-    }
-
-    // ---- Content -------------------------------------------------------------------------------
-    private static FrameworkElement BuildContent(ChatMessage m, bool mine)
-    {
-        var fg = mine ? Theme.OnAccentBrush : Theme.PrimaryText;
-        var linkFg = mine ? Theme.OnAccentBrush : Theme.AccentReadableBrush;
-        switch (m.Kind)
-        {
-            case MessageKinds.Text:
-                return Paragraph(m.Text ?? "", fg, linkFg);
-            case MessageKinds.Link:
-            {
-                var stack = new StackPanel();
-                if (!string.IsNullOrWhiteSpace(m.Title))
-                    stack.Children.Add(new TextBlock { Text = m.Title, Foreground = fg, FontFamily = Theme.FontSemiBold, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = Theme.FontBody, TextWrapping = TextWrapping.Wrap });
-                var link = new TextBlock { FontFamily = Theme.Font, FontSize = Theme.FontBody, TextWrapping = TextWrapping.Wrap };
-                link.Inlines.Add(Link(m.Url ?? "", m.Url ?? "", linkFg));
-                stack.Children.Add(link);
-                if (!string.IsNullOrWhiteSpace(m.Text)) { var note = Paragraph(m.Text!, fg, linkFg); note.Margin = Theme.GapTopS1; stack.Children.Add(note); }
-                return stack;
-            }
-            case MessageKinds.File:
-            {
-                var row = new Grid();
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new VectorIcon { Data = Icons.File, Size = Theme.IconMedium, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
-                var text = new StackPanel { Margin = Theme.GapLeftS2 };
-                text.Children.Add(new TextBlock { Text = m.FileName ?? "File", Foreground = fg, FontFamily = Theme.FontMedium, FontSize = Theme.FontBody, TextTrimming = TextTrimming.CharacterEllipsis });
-                text.Children.Add(new TextBlock { Text = FileSize(m.FileSize), Foreground = fg, Opacity = 0.75, FontFamily = Theme.Font, FontSize = Theme.FontCaption });
-                Grid.SetColumn(text, 1);
-                row.Children.Add(text);
-                return row;
-            }
-            default:
-                return new TextBlock { Text = "Unsupported message, update the app", Foreground = fg, Opacity = 0.75, FontStyle = Windows.UI.Text.FontStyle.Italic, FontFamily = Theme.Font, FontSize = Theme.FontBody, TextWrapping = TextWrapping.Wrap };
-        }
-    }
-
-    /// <summary>Text with every http(s) URL in it as a clickable link.</summary>
-    private static TextBlock Paragraph(string text, Brush fg, Brush linkFg)
-    {
-        var block = new TextBlock { Foreground = fg, FontFamily = Theme.Font, FontSize = Theme.FontBody, TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
-        int at = 0;
-        foreach (Match match in UrlPattern.Matches(text))
-        {
-            string url = match.Value.TrimEnd('.', ',', ')', '!', '?', ';', ':', '\'', '"');
-            if (match.Index > at) block.Inlines.Add(new Run { Text = text[at..match.Index] });
-            block.Inlines.Add(Link(url, url, linkFg));
-            at = match.Index + url.Length;
-        }
-        if (at < text.Length) block.Inlines.Add(new Run { Text = text[at..] });
-        return block;
-    }
-
-    private static Hyperlink Link(string url, string label, Brush fg)
-    {
-        var link = new Hyperlink { Foreground = fg, UnderlineStyle = UnderlineStyle.Single };
-        link.Inlines.Add(new Run { Text = label });
-        if (ChatMessage.IsWebUrl(url)) link.Click += async (_, _) =>
-        {
-            try { await Windows.System.Launcher.LaunchUriAsync(new Uri(url)); }
-            catch (Exception ex) { App.LogError(ex); }
-        };
-        ToolTipService.SetToolTip(link, url);
-        return link;
-    }
-
-    private static string FileSize(long? bytes) => bytes switch
-    {
-        null => "",
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
-        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} MB",
-        _ => $"{bytes / (1024.0 * 1024 * 1024):0.##} GB",
-    };
 }

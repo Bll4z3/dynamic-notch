@@ -159,6 +159,9 @@ internal sealed class NotchLinkSession
                 }
                 break; // acks are never acked or answered
             }
+            case MessageTypes.Typing:
+                if (e.PayloadAs<TypingPayload>() is { } t) _server.OnTyping(DeviceId!, t.Active);
+                break; // never acked or answered
             case MessageTypes.Status:
             case MessageTypes.FileProgress:
             case MessageTypes.Error:

@@ -6,10 +6,27 @@ namespace DynamicNotch.ViewModels;
 
 public enum PhoneLinkStatus { Off, Reconnecting, Connected }
 
+/// <summary>How a bubble appears: not at all (history), arriving live, or growing out of the typing indicator.</summary>
+public enum ChatEntrance { None, Arrive, FromTyping }
+
 /// <summary>One bubble on the Phone page: a stored message plus how it sits in the thread (grouping, day header).</summary>
 public sealed class ChatItem : ObservableObject
 {
-    public ChatItem(ChatMessage message) => Message = message;
+    public ChatItem(ChatMessage message, ChatEntrance entrance = ChatEntrance.None)
+    {
+        Message = message;
+        Entrance = entrance;
+    }
+
+    /// <summary>The entrance still to play; the view takes it once (<see cref="TakeEntrance"/>), so a bubble scrolled out and back never replays it.</summary>
+    public ChatEntrance Entrance { get; private set; }
+
+    public ChatEntrance TakeEntrance()
+    {
+        var e = Entrance;
+        Entrance = ChatEntrance.None;
+        return e;
+    }
 
     public ChatMessage Message { get; }
     public bool Outgoing => Message.Outgoing;
@@ -54,6 +71,11 @@ public sealed class PhoneViewModel : ObservableObject
         _link.Changed += Refresh;
         _link.ChatMessageAdded += OnMessageAdded;
         _link.ChatStateChanged += OnStateChanged;
+        _link.TypingChanged += OnTyping;
+        _typingTimeout = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _typingTimeout.IsRepeating = false;
+        _typingTimeout.Interval = TimeSpan.FromSeconds(6); // protocol.md typing: gone after 6 s without a repeat
+        _typingTimeout.Tick += (_, _) => { _typingTimeout.Stop(); IsPhoneTyping = false; };
         Refresh();
     }
 
@@ -173,6 +195,7 @@ public sealed class PhoneViewModel : ObservableObject
         int gen = ++_loadGeneration;
         Items.Clear();
         _outgoing.Clear();
+        IsPhoneTyping = false;
         HasMore = false;
         UnreadCount = 0;
         var id = DeviceId;
@@ -201,6 +224,43 @@ public sealed class PhoneViewModel : ObservableObject
         return page.Count;
     }
 
+    // ── Typing ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _typingTimeout;
+    private bool _isPhoneTyping;
+    /// <summary>The shown phone is typing (protocol.md typing): the thread shows the three-dot bubble.</summary>
+    public bool IsPhoneTyping
+    {
+        get => _isPhoneTyping;
+        private set { if (Set(ref _isPhoneTyping, value) && !value) _typingTimeout.Stop(); }
+    }
+
+    private void OnTyping(string deviceId, bool active)
+    {
+        if (deviceId != DeviceId) return;
+        IsPhoneTyping = active;
+        if (active) { _typingTimeout.Stop(); _typingTimeout.Start(); }
+    }
+
+    /// <summary>Dev (`--phone-demo`): shows the typing bubble as if the phone were typing.</summary>
+    public void DemoTyping(bool active) { if (DeviceId != null) OnTyping(DeviceId, active); }
+
+    private long _demoSeq;
+
+    /// <summary>
+    /// Dev (`--phone-demo`): a message "from the phone" straight into the shown thread, as if it had just arrived.
+    /// Not stored and not acked: it's gone after a restart.
+    /// </summary>
+    public void DemoIncoming(string text)
+    {
+        if (DeviceId is not { } id) return;
+        OnMessageAdded(new ChatMessage
+        {
+            Seq = -(++_demoSeq), Id = Guid.NewGuid().ToString(), DeviceId = id, Outgoing = false, Kind = MessageKinds.Text,
+            Text = text, Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), State = ChatStates.Received,
+        });
+    }
+
     // ── Incoming and outgoing ─────────────────────────────────────────────────────────────────────────────────────
 
     private void OnMessageAdded(ChatMessage m)
@@ -218,9 +278,18 @@ public sealed class PhoneViewModel : ObservableObject
         }
         if (m.DeviceId != DeviceId) return;
         if (Items.Any(i => i.Message.Seq == m.Seq)) return;
-        Add(new ChatItem(m), Items.Count);
+        // A message from the phone replaces its typing bubble: it grows out of it instead of sliding in.
+        var entrance = !m.Outgoing && IsPhoneTyping ? ChatEntrance.FromTyping : ChatEntrance.Arrive;
+        var item = new ChatItem(m, entrance);
+        // Its grouping is settled before it's shown (no shape change as it arrives); only the bubble before it
+        // changes shape, which the view cross-fades.
+        var prev = Items.Count > 0 ? Items[^1] : null;
+        item.DayHeader = prev == null || prev.Time.Date != item.Time.Date ? DayLabel(item.Time) : null;
+        item.GroupStart = prev == null || !SameGroup(prev, item);
+        item.GroupEnd = true;
+        Add(item, Items.Count);
         Regroup(Items.Count - 2);
-        Regroup(Items.Count - 1);
+        if (!m.Outgoing) IsPhoneTyping = false; // after the add: the thread sees the message took the typing bubble's place
         if (!m.Outgoing)
         {
             if (IsVisible) MarkRead();

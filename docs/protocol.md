@@ -77,6 +77,7 @@ Every WebSocket message:
 | `file_offer` | both | no | Announce a file before its bytes move over HTTPS |
 | `file_progress` | both | no | Accept, report progress, finish, fail or cancel a transfer |
 | `unpair` | both | no | Forget the pairing |
+| `typing` | both | no | The user is typing (or stopped) in the chat; optional |
 
 "Before auth" = allowed before `hello_ok`. Anything else sent before `hello_ok` gets `error` `unauthorized` and close `4003`.
 
@@ -221,6 +222,18 @@ Pairing failures are reported in `pair_result`, not `error`.
 ```
 The receiver forgets the pairing (the PC revokes the token), and the PC closes with `4000`. A phone that unpairs while offline just deletes its token; the PC entry stays until removed in Settings (harmless, nobody has the token any more).
 
+### `typing` (both, optional)
+
+```json
+{ "v": 1, "type": "typing", "id": "9a2f...", "ts": 1764950409000, "payload": { "active": true } }
+```
+- Sent while the user types in the chat: `active: true` when typing starts, repeated at most every **3 s** while it goes
+  on, and `active: false` when the box is cleared or the message is sent (sending a `message` also ends it).
+- The receiver shows a typing indicator until `active: false`, a `message` from the same side, or **6 s** without a
+  repeat (so a lost `active: false` can't leave it stuck).
+- Never queued, never acked, not stored. Additive (no version bump): a receiver that doesn't show typing ignores it.
+  The PC shows the phone's typing (Phase 5); the phone sends it and shows the PC's from Phase 6.
+
 ## 6. Connection lifecycle
 
 1. Phone opens the WebSocket (pinning the fingerprint).
@@ -337,7 +350,7 @@ Every request carries `Authorization: Bearer <device token>`.
 - Each side keeps a **persistent, ordered queue** of the `message` and `file_offer` envelopes it has not had a `delivered` ack for, plus any `ack`s it couldn't send while offline (an `ack` leaves the queue as soon as it is sent on a live connection, since acks aren't acked).
 - After `hello_ok`, each side resends its queue **in order, with the original `id` and `ts`**.
 - An item leaves the queue when its `delivered` ack arrives. Items sent on a connection that drops before the ack stay queued.
-- Not queued: `hello`, `pair_*`, `ping`/`pong`, `status`, `file_progress`, `error`.
+- Not queued: `hello`, `pair_*`, `ping`/`pong`, `status`, `file_progress`, `error`, `typing`.
 
 ### De-duplication
 

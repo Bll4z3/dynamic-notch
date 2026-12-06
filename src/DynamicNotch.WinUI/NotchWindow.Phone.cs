@@ -19,6 +19,7 @@ public sealed partial class NotchWindow
     private void BuildPhone()
     {
         _frame.Phone.FocusRequested += () => { TakeFocus(); Ui.Post(UpdateKeyCapture); };
+        _frame.Phone.AttachRequested += () => _ = PickFilesAsync();
         _frame.Popup.Changed += _ => UpdatePhoneVisible();
         Vm.PropertyChanged += (_, e) =>
         {
@@ -45,6 +46,46 @@ public sealed partial class NotchWindow
         if (_dragToPhone == on) return;
         _dragToPhone = on;
         _frame.Phone.SetDropActive(on);
+    }
+
+    /// <summary>The notch stays open while the file picker is up (the pointer leaves it to use the picker).</summary>
+    private bool _pickingFiles;
+
+    /// <summary>
+    /// The + in the Phone page's message bar: the Windows file picker (several files at once), each queued like a
+    /// dropped file (pending until Phase 7 sends it).
+    /// </summary>
+    private async Task PickFilesAsync()
+    {
+        if (_pickingFiles || _hwnd == IntPtr.Zero) return;
+        _pickingFiles = true;
+        UpdateState();
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker
+            {
+                ViewMode = Windows.Storage.Pickers.PickerViewMode.List,
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+            };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+            var files = await picker.PickMultipleFilesAsync();
+            foreach (var file in files)
+            {
+                if (string.IsNullOrEmpty(file.Path)) continue;
+                var props = await file.GetBasicPropertiesAsync();
+                string mime = string.IsNullOrEmpty(file.ContentType) ? "application/octet-stream" : file.ContentType;
+                await Vm.Phone.QueueFileAsync(file.Path, (long)props.Size, mime);
+            }
+        }
+        catch (Exception ex) { App.LogError(ex); }
+        finally
+        {
+            _pickingFiles = false;
+            _hover = true; // back on the page after picking, like after a drop
+            UpdateState();
+            ScheduleCollapseCheck();
+        }
     }
 
     /// <summary>Queues the dropped files on the Phone page as pending file messages (Phase 7 sends them). Folders are skipped.</summary>

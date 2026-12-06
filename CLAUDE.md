@@ -32,7 +32,10 @@
   with `--greet "hi"` checks the offline queue; `-Listen` acts as a phone for the Phone page).
 - PC chat (Phase 5): history, offline queue and de-dup live in SQLite, `ChatStore` → `notch-link-chat.db` (the dev
   server uses `notch-link-chat-dev.db`). The Phone page is `Views/PhonePage.cs` + `ViewModels/PhoneViewModel.cs` +
-  `NotchWindow.Phone.cs`; the message pill is `ActivityKind.PhoneMessage` (`Views/PhoneMessageView.cs`).
+  `NotchWindow.Phone.cs`; the message pill is `ActivityKind.PhoneMessage` (`Views/PhoneMessageView.cs`). The thread is
+  `Views/ChatThreadView.cs` (virtualising ItemsRepeater, scrolling, typing bubble) + `Views/ChatBubbleView.cs`; every
+  motion value is in `Views/PhoneMotion.cs`. `DynamicNotch.exe --open phone --phone-demo [typing|burst|all]` plays fake
+  incoming messages (not stored); `notchlink-test.ps1 -Burst 8` / `-Typing` do it over the real protocol.
 - Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery, LinkRepository:
   the connection, kept free of UI for the Phase 6 foreground service), `ui/` (screens). Command-line builds need
   Android Studio's JDK (`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`); the repo sits in OneDrive,

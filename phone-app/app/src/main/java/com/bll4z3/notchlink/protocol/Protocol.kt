@@ -37,6 +37,7 @@ object MessageTypes {
     const val FILE_OFFER = "file_offer"
     const val FILE_PROGRESS = "file_progress"
     const val UNPAIR = "unpair"
+    const val TYPING = "typing"
 }
 
 object MessageKinds {
@@ -239,4 +240,10 @@ data class FileProgressPayload(
 data class UnpairPayload(
     val deviceId: String,
     val reason: String? = null,
+)
+
+/** The user is typing in the chat (true) or stopped (false). Optional, never queued or acked (protocol.md §5). */
+@Serializable
+data class TypingPayload(
+    val active: Boolean,
 )

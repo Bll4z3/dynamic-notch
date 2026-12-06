@@ -9,6 +9,7 @@ public static class MessageTypes
     public const string Message = "message", Ack = "ack", Status = "status";
     public const string Ping = "ping", Pong = "pong", Error = "error";
     public const string FileOffer = "file_offer", FileProgress = "file_progress", Unpair = "unpair";
+    public const string Typing = "typing";
 }
 
 public static class MessageKinds
@@ -158,4 +159,10 @@ public sealed class UnpairPayload
 {
     public string DeviceId { get; set; } = "";
     public string? Reason { get; set; }
+}
+
+/// <summary>The user is typing in the chat (true) or stopped (false). Optional, never queued or acked (protocol.md §5).</summary>
+public sealed class TypingPayload
+{
+    public bool Active { get; set; }
 }

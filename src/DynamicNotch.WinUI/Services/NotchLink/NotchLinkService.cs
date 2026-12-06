@@ -57,6 +57,8 @@ public sealed class NotchLinkService : IDisposable
     public event Action<ChatMessage>? ChatMessageAdded;
     /// <summary>Outgoing messages (device id, message ids) moved to a new state: sent, delivered or read. UI thread.</summary>
     public event Action<string, IReadOnlyList<string>, string>? ChatStateChanged;
+    /// <summary>A phone (device id) started (true) or stopped (false) typing in the chat (protocol.md typing). UI thread.</summary>
+    public event Action<string, bool>? TypingChanged;
 
     public NotchLinkService(SettingsService settings)
     {
@@ -227,6 +229,7 @@ public sealed class NotchLinkService : IDisposable
         server.SessionsChanged += Raise;
         server.MessageStored += m => { if (!_disposed) _ui.TryEnqueue(() => ChatMessageAdded?.Invoke(m)); };
         server.OutgoingStateChanged += (d, ids, s) => { if (!_disposed) _ui.TryEnqueue(() => ChatStateChanged?.Invoke(d, ids, s)); };
+        server.Typing += (d, active) => { if (!_disposed) _ui.TryEnqueue(() => TypingChanged?.Invoke(d, active)); };
         try
         {
             await server.StartAsync();

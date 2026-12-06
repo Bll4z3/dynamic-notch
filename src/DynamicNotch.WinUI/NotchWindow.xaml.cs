@@ -351,7 +351,7 @@ public sealed partial class NotchWindow : Window
     private NotchState DesiredState()
     {
         if (_hint) return NotchState.Pill;
-        if (_hover || _pinned || _dragIn || _dragToPhone || _outgoingDrag) return NotchState.Expanded;
+        if (_hover || _pinned || _dragIn || _dragToPhone || _pickingFiles || _outgoingDrag) return NotchState.Expanded;
         if (Vm.Activity.HasActivity) return NotchState.Activity;
         if (Vm.HasPill) return NotchState.Pill;
         return NotchState.Collapsed;
@@ -770,7 +770,7 @@ public sealed partial class NotchWindow : Window
 
     private void OnCollapseTimer()
     {
-        if (_pinned || _dragIn || _dragToPhone || _outgoingDrag || _selecting) return;
+        if (_pinned || _dragIn || _dragToPhone || _pickingFiles || _outgoingDrag || _selecting) return;
         // Typing into Ask, or waiting on an answer: stay open even if the mouse wandered off.
         if (_hasFocus || Vm.Ask.IsBusy) return;
         if (IsPointerOverNotch()) { ScheduleCollapseCheck(); return; } // still there

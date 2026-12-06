@@ -7,6 +7,8 @@
 #   .\scripts\notchlink-test.ps1                              hello, one text message, a ping, then disconnect
 #   .\scripts\notchlink-test.ps1 -Message "hi from PC"        send your own text
 #   .\scripts\notchlink-test.ps1 -Interactive                 type lines to send as text messages (empty line quits)
+#   .\scripts\notchlink-test.ps1 -Burst 8                     8 messages back to back (like the phone's queue after a reconnect)
+#   .\scripts\notchlink-test.ps1 -Typing                      "typing" for 2.5 s, then the message (the Phone page's typing bubble)
 #   .\scripts\notchlink-test.ps1 -Listen [-Read] [-Seconds 120]   stay connected like a phone: show what the PC sends
 #                                                             (the Phone page), ack it delivered (and read with -Read)
 #   .\scripts\notchlink-test.ps1 -Check                       protocol and security checks (needs the dev server below)
@@ -31,6 +33,8 @@ param(
     [switch]$Check,
     [switch]$Unpair,
     [switch]$CheckQueue,
+    [int]$Burst = 0,
+    [switch]$Typing,
     [switch]$Listen,
     [switch]$Read,
     [int]$Seconds = 120
@@ -362,7 +366,18 @@ if ($Check) {
 
 $ws = Connect-Paired
 Write-Host "Connected to wss://${Server}:$Port/ws" -ForegroundColor Yellow
-if ($Listen) {
+if ($Burst -gt 0) {
+    # All in one go, as fast as the socket takes them: the Phone page should stagger their entrances.
+    for ($i = 1; $i -le $Burst; $i++) {
+        Send-Text $ws (New-Envelope 'message' @{ kind = 'text'; text = "Burst message $i of $Burst" })
+    }
+    $null = Show-Frames $ws $Burst 2000
+} elseif ($Typing) {
+    Send-Text $ws (New-Envelope 'typing' @{ active = $true })
+    Start-Sleep -Milliseconds 2500
+    Send-Text $ws (New-Envelope 'message' @{ kind = 'text'; text = $Message })
+    $null = Show-Frames $ws 1 2000
+} elseif ($Listen) {
     # Like a phone with the chat open: everything the PC sends is shown and acked, until -Seconds run out.
     Write-Host "Listening for $Seconds s$(if ($Read) { ', acking read' })..." -ForegroundColor Yellow
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)

@@ -461,7 +461,7 @@ class LinkRepository(
                 }
                 MessageTypes.ERROR -> receiveError(e.payloadAs())
                 MessageTypes.UNPAIR -> Unit // the PC closes with 4000 right after (handled in closed())
-                MessageTypes.STATUS, MessageTypes.FILE_OFFER, MessageTypes.FILE_PROGRESS -> Unit // later phases
+                MessageTypes.STATUS, MessageTypes.FILE_OFFER, MessageTypes.FILE_PROGRESS, MessageTypes.TYPING -> Unit // later phases
                 else -> send(Envelope.create(MessageTypes.ERROR, ErrorPayload(re = e.id, code = ErrorCodes.UNKNOWN_TYPE, message = "Unknown type \"${e.type}\"")))
             }
         } catch (ex: Exception) {

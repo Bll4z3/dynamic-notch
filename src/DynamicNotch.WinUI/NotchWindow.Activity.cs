@@ -111,7 +111,11 @@ public sealed partial class NotchWindow
         if (song) _nextSongView.Apply(a, entering || !sameKind);
         else if (code) _signInCodeView.Apply(a, entering);
         else if (connect) _connectPromptView.Apply(a, entering);
-        else if (phone) _phoneMessageView.Apply(a, entering || !sameKind);
+        else if (phone)
+        {
+            _phoneMessageView.Apply(a, entering || !sameKind);
+            _activityCompact.Apply(a, sameKind, entering: _compactShow.Target < 1); // the open notch's slim twin (another page open)
+        }
         else
         {
             _activityView.Apply(a, sameKind, entering);
@@ -132,7 +136,7 @@ public sealed partial class NotchWindow
     /// <summary>The slim twin is visible only while the notch is open and an activity is up.</summary>
     private void UpdateCompactActivity()
     {
-        bool show = _state == NotchState.Expanded && Vm.Activity.HasActivity && !IsNextSongActivity && !IsSignInCodeActivity && !IsConnectRequestActivity && !IsPhoneMessageActivity; // the open player shows the song itself; a code or pairing prompt waits for the closed notch (it needs its buttons)
+        bool show = _state == NotchState.Expanded && Vm.Activity.HasActivity && !IsNextSongActivity && !IsSignInCodeActivity && !IsConnectRequestActivity; // the open player shows the song itself; a code or pairing prompt waits for the closed notch (it needs its buttons); a phone message shows here when another page is open
         if (show && _compactShow.Target < 1) _activityCompact.Enter();
         _compactShow.SetTarget(show ? 1 : 0, show ? Motion.Pop : Motion.FadeOut);
         // Hiding stops hit testing, so its PointerExited never comes: drop a hold it made (unless the collapsed pill holds it).

@@ -275,12 +275,11 @@ public partial class App : Application
         notchLink.ApprovalRequested += r => activity.Show(new Activity(ActivityKind.ConnectRequest, r.Device.DeviceName,
             Subtitle: r.Device.Model, Key: r.Key, OnDecide: r.Answer));
         notchLink.ApprovalWithdrawn += activity.Withdraw;
-        // Notch Link chat: a message from the phone while the notch is closed gets an activity pill (a click opens the
-        // Phone page); more in a row update it in place with a count. While the notch is open, the page's badge says it.
+        // Notch Link chat: a message from the phone while its thread isn't on screen gets an activity pill (closed notch: the
+        // pill itself; open on another page: the slim twin in the header). A click opens the Phone page; more update it in place.
         int phoneBurst = 0;
         vm.Phone.MessageArrived += (m, name) =>
         {
-            if (_window?.IsExpanded == true) return;
             phoneBurst = activity.Current is { Kind: ActivityKind.PhoneMessage } ? phoneBurst + 1 : 1;
             activity.Show(new Activity(ActivityKind.PhoneMessage, name, Level: phoneBurst, Subtitle: PhoneViewModel.Preview(m),
                 Key: "phone-message", OnClick: () => _window?.OpenFeature(PageId.Phone)));
@@ -434,6 +433,10 @@ public partial class App : Application
             _devTimers.Add(ht); // kept referenced, or it can be collected before it fires
         }
 
+        // Dev: `--phone-demo [burst|typing|all]` plays fake incoming messages into the Phone page's thread (not stored, no
+        // phone needed; the page shows the paired phone's thread): typing then a message, a burst of 6, then one more.
+        int phoneDemo = Array.FindIndex(_args, a => a.Equals("--phone-demo", StringComparison.OrdinalIgnoreCase));
+        if (phoneDemo >= 0) _ = PhoneDemoAsync(vm.Phone, phoneDemo + 1 < _args.Length ? _args[phoneDemo + 1] : "all");
         int open = Array.FindIndex(_args, a => a.Equals("--open", StringComparison.OrdinalIgnoreCase));
         if (open >= 0)
         {
@@ -766,6 +769,28 @@ public partial class App : Application
     }
 
     /// <summary>Dev: a usage response in the expected (unofficial) shape, with resets relative to now.</summary>
+    /// <summary>`--phone-demo`: fake incoming Notch Link traffic for checking the Phone page's motion (see the flag's comment).</summary>
+    private static async Task PhoneDemoAsync(PhoneViewModel phone, string which)
+    {
+        bool all = which.Equals("all", StringComparison.OrdinalIgnoreCase);
+        await Task.Delay(3000);
+        if (all || which.Equals("typing", StringComparison.OrdinalIgnoreCase))
+        {
+            phone.DemoTyping(true);
+            await Task.Delay(2200);
+            phone.DemoIncoming("Typed this one, so you saw the dots first");
+            await Task.Delay(2500);
+        }
+        if (all || which.Equals("burst", StringComparison.OrdinalIgnoreCase))
+        {
+            // Back to back, like the phone's queue arriving after it reconnects: the thread staggers them.
+            foreach (var text in new[] { "Burst 1 of 6", "Burst 2: same group, tight spacing", "Burst 3", "Burst 4, a longer one to check how wrapping looks in the middle of a group", "Burst 5", "Burst 6, the last one gets the tail" })
+                phone.DemoIncoming(text);
+            await Task.Delay(3000);
+        }
+        if (all) phone.DemoIncoming("And a single one after a pause");
+    }
+
     private static string DemoUsageJson()
     {
         string At(TimeSpan t) => DateTimeOffset.UtcNow.Add(t).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
