@@ -34,7 +34,7 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true // BuildConfig.DEBUG gates plain ws:// (debug builds only until Phase 4)
+        buildConfig = true // BuildConfig.DEBUG shows the "paste pairing link" box (for the emulator, which can't scan)
     }
 }
 
@@ -52,6 +52,8 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.datastore.preferences) // pairing record, encrypted with an Android Keystore key (link/SecureStore.kt)
+    implementation(libs.play.services.code.scanner) // Google code scanner: QR pairing without the camera permission
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

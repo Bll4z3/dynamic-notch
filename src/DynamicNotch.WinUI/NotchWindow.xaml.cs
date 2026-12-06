@@ -542,6 +542,7 @@ public sealed partial class NotchWindow : Window
                     _activityContent.SetTarget(1, Motion.Pop);
                     if (IsNextSongActivity) _nextSongView.Enter();
                     else if (IsSignInCodeActivity) _signInCodeView.Enter();
+                    else if (IsConnectRequestActivity) _connectPromptView.Enter();
                     else _activityView.Enter();
                 };
                 break;

@@ -4,6 +4,7 @@ import android.app.Application
 import com.bll4z3.notchlink.link.DeviceIdentity
 import com.bll4z3.notchlink.link.LinkRepository
 import com.bll4z3.notchlink.link.PcDiscovery
+import com.bll4z3.notchlink.link.SecureStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,5 +17,6 @@ class NotchLinkApp : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val identity by lazy { DeviceIdentity(this) }
     val discovery by lazy { PcDiscovery(this) }
-    val link by lazy { LinkRepository(identity, appScope) }
+    val store by lazy { SecureStore(this) }
+    val link by lazy { LinkRepository(identity, store, discovery, appScope) }
 }

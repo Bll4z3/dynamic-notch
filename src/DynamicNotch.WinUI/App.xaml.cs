@@ -270,6 +270,11 @@ public partial class App : Application
                 if (DateTime.UtcNow - h.at < AppConfig.SignInCodeFullscreenGrace) ShowCode(h.sender, h.code);
             }
         };
+        // Notch Link pairing: a phone with a valid pairing code waits for "Allow <phone> to connect?" (Deny / Allow) in the
+        // notch. The service gives up after 60 s or when the phone leaves, and takes the prompt away again.
+        notchLink.ApprovalRequested += r => activity.Show(new Activity(ActivityKind.ConnectRequest, r.Device.DeviceName,
+            Subtitle: r.Device.Model, Key: r.Key, OnDecide: r.Answer));
+        notchLink.ApprovalWithdrawn += activity.Withdraw;
         // Pages switched off in Settings stop their listeners; switching them back on restarts them.
         clipboard.SetListening(pages.IsEnabled(PageId.Clipboard));
         pages.Changed += () =>

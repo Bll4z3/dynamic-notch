@@ -31,9 +31,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bll4z3.notchlink.ui.DebugScreen
 import com.bll4z3.notchlink.ui.LinkViewModel
+import com.bll4z3.notchlink.ui.PairScreen
 import com.bll4z3.notchlink.ui.theme.NotchLinkTheme
 
 class MainActivity : ComponentActivity() {
@@ -45,12 +47,24 @@ class MainActivity : ComponentActivity() {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     LocalNetworkGate(Modifier.padding(innerPadding)) { gateModifier ->
                         val vm: LinkViewModel = viewModel()
-                        // Search only while the screen is in front (mDNS costs battery).
+                        // Search and reconnect only while the screen is in front (mDNS costs battery); Phase 6's
+                        // foreground service keeps the link up in the background.
                         LifecycleResumeEffect(Unit) {
-                            vm.startDiscovery()
-                            onPauseOrDispose { vm.stopDiscovery() }
+                            vm.resume()
+                            onPauseOrDispose { vm.pause() }
                         }
-                        DebugScreen(vm, gateModifier)
+                        val loaded by vm.loaded.collectAsStateWithLifecycle()
+                        val paired by vm.paired.collectAsStateWithLifecycle()
+                        val pc = paired
+                        when {
+                            !loaded -> Unit // reading the pairing (a moment at start-up)
+                            pc == null -> PairScreen(vm, gateModifier)
+                            else -> {
+                                // Just paired (or re-paired): start keeping the link up.
+                                LaunchedEffect(pc.pcId, pc.token) { vm.resume() }
+                                DebugScreen(vm, pc, gateModifier)
+                            }
+                        }
                     }
                 }
             }

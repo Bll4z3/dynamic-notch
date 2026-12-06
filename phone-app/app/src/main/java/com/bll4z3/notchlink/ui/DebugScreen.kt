@@ -1,28 +1,26 @@
 package com.bll4z3.notchlink.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,108 +30,101 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bll4z3.notchlink.link.ChatItem
 import com.bll4z3.notchlink.link.Delivery
-import com.bll4z3.notchlink.link.DiscoveredPc
 import com.bll4z3.notchlink.link.LinkState
+import com.bll4z3.notchlink.link.PairedPc
 import java.text.DateFormat
 import java.util.Date
 
 /**
- * Phase 3's bare-bones screen: connection status, the PCs found on the network (or an IP typed by hand), a plain list
- * of sent and received messages, and a text box with Send. Deliberately unstyled; the real chat UI is Phase 6.
+ * The paired screen, still bare-bones (the real chat UI is Phase 6): the paired PC with the connection status and
+ * Unpair, "Pair again" / "Forget" when the PC no longer accepts this phone, an IP box for connecting by hand, a plain
+ * list of sent and received messages, and a text box with Send.
  */
 @Composable
-fun DebugScreen(vm: LinkViewModel, modifier: Modifier = Modifier) {
+fun DebugScreen(vm: LinkViewModel, pc: PairedPc, modifier: Modifier = Modifier) {
     val state by vm.state.collectAsStateWithLifecycle()
     val items by vm.items.collectAsStateWithLifecycle()
-    val pcs by vm.pcs.collectAsStateWithLifecycle()
-    val searching by vm.searching.collectAsStateWithLifecycle()
-    val discoveryError by vm.discoveryError.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var scanError by remember { mutableStateOf<String?>(null) }
+    var confirmUnpair by remember { mutableStateOf(false) }
 
     Column(modifier.fillMaxSize().imePadding().padding(16.dp)) {
-        StatusLine(state, onDisconnect = vm::disconnect)
-        Spacer(Modifier.height(8.dp))
-
-        if (state !is LinkState.Connected && state !is LinkState.Connecting) {
-            PcPicker(pcs, searching, discoveryError, vm.lastManualAddress, onPick = vm::connect, onManual = vm::connectManual)
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        StatusLine(pc, state, onUnpair = { confirmUnpair = true })
+        val s = state
+        if (s is LinkState.Disconnected && s.revoked) {
+            // The PC dropped this pairing (unpaired there while the phone was away) or its certificate changed.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Button(onClick = { scanPairingCode(context, onResult = { scanError = vm.pair(it) }, onError = { scanError = it }) }) {
+                    Text("Pair again")
+                }
+                OutlinedButton(onClick = vm::forget) { Text("Forget this PC") }
+            }
+            scanError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        } else if (s is LinkState.Disconnected && s.final) {
+            OutlinedButton(onClick = vm::retry, modifier = Modifier.padding(top = 8.dp)) { Text("Reconnect") }
         }
+        if (s !is LinkState.Connected && s !is LinkState.Connecting) {
+            Spacer(Modifier.height(8.dp))
+            ManualConnect(vm.lastManualAddress, onManual = vm::connectManual)
+        }
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
         Messages(items, Modifier.weight(1f))
         Composer(enabled = state is LinkState.Connected, onSend = vm::send)
     }
+
+    if (confirmUnpair) {
+        AlertDialog(
+            onDismissRequest = { confirmUnpair = false },
+            title = { Text("Unpair from ${pc.pcName}?") },
+            text = { Text("This phone forgets the PC, and the PC forgets this phone. To connect again you'll need to scan a new pairing code.") },
+            confirmButton = { TextButton(onClick = { confirmUnpair = false; vm.unpair() }) { Text("Unpair") } },
+            dismissButton = { TextButton(onClick = { confirmUnpair = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
-private fun StatusLine(state: LinkState, onDisconnect: () -> Unit) {
+private fun StatusLine(pc: PairedPc, state: LinkState, onUnpair: () -> Unit) {
     val text = when (state) {
         LinkState.Idle -> "Not connected"
         is LinkState.Connecting -> "Connecting to ${state.address}…"
-        is LinkState.Connected -> "Connected to ${state.pcName} (${state.address}, protocol v${state.protocolVersion})"
+        is LinkState.Pairing -> "Pairing…"
+        is LinkState.PairFailed -> state.reason
+        is LinkState.Connected -> "Connected (${state.address}, encrypted, protocol v${state.protocolVersion})"
         is LinkState.Disconnected -> state.reason
     }
+    val bad = state is LinkState.Disconnected || state is LinkState.PairFailed
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Notch Link", style = MaterialTheme.typography.titleLarge)
+            Text(pc.pcName, style = MaterialTheme.typography.titleLarge)
             Text(
                 text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (state is LinkState.Disconnected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (state is LinkState.Connected || state is LinkState.Connecting) {
-            OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
-        }
+        OutlinedButton(onClick = onUnpair) { Text("Unpair") }
     }
 }
 
+/** Fallback when the PC isn't found by itself: its IP, typed by hand (still encrypted, pinned and with the token). */
 @Composable
-private fun PcPicker(
-    pcs: List<DiscoveredPc>,
-    searching: Boolean,
-    error: String?,
-    lastManual: String,
-    onPick: (DiscoveredPc) -> Unit,
-    onManual: (String) -> String?,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("PCs on this network", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-        if (searching) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-    }
-    when {
-        error != null -> Text(error, color = MaterialTheme.colorScheme.error)
-        pcs.isEmpty() -> Text(
-            if (searching) "Searching… (turn on Notch Link in the notch's Settings)" else "Not searching",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    }
-    pcs.forEach { pc ->
-        Row(
-            Modifier.fillMaxWidth().clickable { onPick(pc) }.padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(pc.pcName, fontWeight = FontWeight.SemiBold)
-                Text("${pc.host}:${pc.port}" + (pc.protocolVersion?.let { " · protocol v$it" } ?: ""), style = MaterialTheme.typography.bodySmall)
-            }
-            Text("Connect", color = MaterialTheme.colorScheme.primary)
-        }
-    }
-
+private fun ManualConnect(lastManual: String, onManual: (String) -> String?) {
     var address by rememberSaveable { mutableStateOf(lastManual) }
     var manualError by remember { mutableStateOf<String?>(null) }
-    Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = address,
             onValueChange = { address = it; manualError = null },
-            label = { Text("Or enter the PC's IP") },
+            label = { Text("Not found? Enter the PC's IP") },
             placeholder = { Text("192.168.1.20") },
             singleLine = true,
             isError = manualError != null,

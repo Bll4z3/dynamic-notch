@@ -23,7 +23,7 @@ The protocol the Dynamic Notch PC app and the Notch Link phone app speak. Both a
 
 - WebSocket frames are **UTF-8 JSON text frames**, one envelope per frame. Max frame size **1 MiB**; larger frames get `error` `bad_request` and close `4002`. Binary frames are not used.
 - **TLS:** the PC uses a self-signed certificate. The phone does **not** check a CA chain or the host name. It accepts the connection only if the certificate's fingerprint equals the one it pinned at pairing.
-- **Dev builds until Phase 4:** plain `ws://` and `http://` are allowed, and the PC accepts `hello` without a token. From Phase 4 on, release builds of both apps refuse plain transport and token-less `hello`.
+- **TLS and a token, always:** there is no plain `ws://` / `http://`, in debug builds either, and the PC refuses any `hello` without a valid token (since Phase 4). Section 12 explains the security model.
 - **One connection per device:** if a phone connects while it already has an open connection, the PC closes the old one with `4009`.
 
 ## 3. Discovery
@@ -224,7 +224,7 @@ The receiver forgets the pairing (the PC revokes the token), and the PC closes w
 ## 6. Connection lifecycle
 
 1. Phone opens the WebSocket (pinning the fingerprint).
-2. Its **first frame** must be `hello` (paired phone) or `pair_request` (new phone) within **10 s**, or the PC sends `error` `handshake_timeout` and closes `4008`.
+2. Its **first frame** must be `hello` (paired phone) or `pair_request` (new phone) within **10 s**, or the PC sends `error` `handshake_timeout` and closes `4008`. While the PC waits for the user to allow a `pair_request`, that clock is paused. After a successful `pair_result` the phone sends `hello` (with the new token) on the **same** connection, within 10 s.
 3. The PC answers `hello_ok`, or `error` + close.
 4. Both sides send queued messages (section 9), the phone sends `status`, and normal traffic starts.
 
@@ -271,6 +271,8 @@ sequenceDiagram
 
 - The phone tries the `ips` in order. It uses the first one whose TLS certificate matches `fp`, and never sends anything to a server that doesn't match.
 - The code is burned on the first `pair_request` that uses it, whatever the outcome.
+- A `pair_request` is only accepted while a code is live (the QR is showing in Settings); otherwise it gets `pair_code_invalid`.
+- Under the QR the notch also offers the same URI as a **pairing link** to copy, for pasting into a debug build of the phone app (the emulator can't scan).
 - The notch waits up to **60 s** for the user; no answer = `pair_result` `pair_timeout`.
 - The PC allows at most 5 failed `pair_request`s per minute in total, then answers `rate_limited` until the minute is up.
 - **Token:** 32 random bytes, base64url without padding (43 characters). The PC stores only its **SHA-256 hash**, with `deviceId`, `deviceName`, paired time and last seen time. The phone stores the token encrypted with an Android Keystore key.
@@ -363,3 +365,19 @@ Every request carries `Authorization: Bearer <device token>`.
 | `4003` | Unauthorized (bad token, pairing refused) | No |
 | `4008` | Handshake or heartbeat timeout | Yes, with backoff |
 | `4009` | Replaced by a newer connection from the same device | No (the newer one is live) |
+
+## 12. Security
+
+What protects the link, and from whom: the threat is someone else on the same network.
+
+| Piece | How |
+|---|---|
+| **Encryption** | Everything (WebSocket and file HTTP) is TLS to the PC's **self-signed ECDSA P-256 certificate**. The PC makes it on first run (valid 20 years) and keeps it in `%LocalAppData%\DynamicNotch\notch-link-cert.bin`, encrypted with Windows DPAPI for the current user. |
+| **PC identity** | The phone gets the certificate's SHA-256 fingerprint from the QR code and **pins** it: it accepts a TLS connection only to a server with exactly that certificate. No CA, host-name or expiry checks (the PC is reached by changing LAN IPs; the pin is stricter than any of those). A fake "PC" without the private key can't finish the TLS handshake, so the phone never sends it anything. |
+| **Pairing** | Needs the one-time code from the PC's screen (8 random base32 characters, single use, 2 minutes) **and** a click on Allow in the notch. At most 5 failed attempts a minute. |
+| **Phone identity** | At pairing the PC issues a random 256-bit **device token**. The PC stores only its SHA-256 hash (`notch-link-devices.json`) and compares in constant time, so the file alone doesn't let anyone connect. The phone stores the token encrypted with an AES-256-GCM key in the **Android Keystore**, which can't be exported from the phone. |
+| **Revoking** | Unpair on either side deletes the pairing. The PC drops the token hash and closes the phone's connection with `4000`. A phone the PC no longer knows gets `unauthorized` / `4003` and must pair again. |
+
+- If the PC's certificate is lost or remade (deleted data folder, other Windows account), its fingerprint changes and phones must pair again; they refuse to connect until then.
+- Restoring the phone app's data onto another phone doesn't carry the pairing over: the Keystore key stays on the old phone.
+- Not covered: someone who can unlock the PC's Windows account or the phone itself.

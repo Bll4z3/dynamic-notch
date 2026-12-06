@@ -57,6 +57,8 @@ public static class ProtocolInfo
     public static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(25);
     public static readonly TimeSpan DeadAfter = TimeSpan.FromSeconds(60);
+    /// <summary>How long the notch waits for Allow / Deny on a pairing request (§7).</summary>
+    public static readonly TimeSpan PairApprovalTimeout = TimeSpan.FromSeconds(60);
 }
 
 public static class ProtocolJson

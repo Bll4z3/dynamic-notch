@@ -8,9 +8,12 @@ using DynamicNotch.NotchLink.Protocol;
 
 namespace DynamicNotch.NotchLink;
 
+/// <summary>A phone asking to pair, waiting for Allow / Deny in the notch.</summary>
+public sealed record PairApproval(string DeviceId, string DeviceName, string? Model);
+
 /// <summary>
-/// The embedded Kestrel server: listens on every interface (IPv4 and IPv6) on port 52525, with the WebSocket endpoint
-/// at /ws. Plain ws:// for now; TLS arrives in Phase 4 and the /files endpoints in Phase 7. Everything else is 404.
+/// The embedded Kestrel server: listens on every interface (IPv4 and IPv6) on port 52525, TLS only, with the WebSocket
+/// endpoint at wss://…/ws. The /files endpoints arrive in Phase 7. Everything else is 404.
 /// </summary>
 internal sealed class NotchLinkServer : IAsyncDisposable
 {
@@ -30,10 +33,42 @@ internal sealed class NotchLinkServer : IAsyncDisposable
     /// <summary>Dev only: listen on 127.0.0.1 alone (no firewall prompt, unreachable from the phone).</summary>
     public bool LoopbackOnly { get; init; }
 
-    public NotchLinkServer(NotchLinkIdentity identity, int port = ProtocolInfo.Port)
+    public NotchLinkCertificate Certificate { get; }
+    public PairedDevices Devices { get; }
+    public PairingCodes Codes { get; }
+
+    /// <summary>
+    /// Asks the user whether to allow a phone that sent a valid pairing code. Answers true (allow), false (deny) or
+    /// null (no answer: the token was cancelled by the 60 s limit or the phone leaving). No handler = deny.
+    /// </summary>
+    public Func<PairApproval, CancellationToken, Task<bool?>>? ApprovalHandler { get; init; }
+
+    public NotchLinkServer(NotchLinkIdentity identity, NotchLinkCertificate certificate, PairedDevices devices, PairingCodes codes,
+        int port = ProtocolInfo.Port)
     {
         Identity = identity;
+        Certificate = certificate;
+        Devices = devices;
+        Codes = codes;
         Port = port;
+    }
+
+    /// <summary>Device ids of the phones connected right now.</summary>
+    public IReadOnlyList<string> ConnectedDeviceIds
+    {
+        get { lock (_gate) return _sessions.Where(s => s.IsAuthenticated).Select(s => s.DeviceId!).ToList(); }
+    }
+
+    /// <summary>Unpaired on this PC: tells a connected phone (unpair), then closes it with 4000.</summary>
+    public async Task DisconnectUnpairedAsync(string deviceId)
+    {
+        List<NotchLinkSession> targets;
+        lock (_gate) targets = _sessions.Where(s => s.IsAuthenticated && s.DeviceId == deviceId).ToList();
+        foreach (var s in targets)
+        {
+            await s.SendAsync(Envelope.Create(MessageTypes.Unpair, new UnpairPayload { DeviceId = deviceId, Reason = "user" }));
+            await s.CloseAsync(CloseCodes.Unpaired, "Unpaired on the PC");
+        }
     }
 
     public int ConnectedCount { get { lock (_gate) return _sessions.Count(s => s.IsAuthenticated); } }
@@ -57,8 +92,10 @@ internal sealed class NotchLinkServer : IAsyncDisposable
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.WebHost.ConfigureKestrel(k =>
         {
-            if (LoopbackOnly) k.Listen(IPAddress.Loopback, Port);
-            else k.ListenAnyIP(Port); // 0.0.0.0 and [::]
+            // TLS only (wss:// and https://), with the PC's self-signed certificate that phones pin (protocol.md §12).
+            void Tls(Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions o) => o.UseHttps(Certificate.Certificate);
+            if (LoopbackOnly) k.Listen(IPAddress.Loopback, Port, Tls);
+            else k.ListenAnyIP(Port, Tls); // 0.0.0.0 and [::]
             k.Limits.MaxRequestBodySize = null; // file uploads (Phase 7) stream; the WebSocket has its own 1 MiB cap
             k.AddServerHeader = false;
         });
@@ -78,7 +115,8 @@ internal sealed class NotchLinkServer : IAsyncDisposable
             throw;
         }
         _app = app;
-        NotchLinkLog.Info($"Server listening on port {Port} (ws://<this PC>:{Port}/ws), pcId {Identity.PcId}, name \"{Identity.PcName}\"");
+        NotchLinkLog.Info($"Server listening on port {Port} (wss://<this PC>:{Port}/ws), pcId {Identity.PcId}, name \"{Identity.PcName}\", " +
+                          $"certificate {Certificate.Fingerprint}, {Devices.All.Count} paired phone(s)");
     }
 
     private async Task HandleWebSocketAsync(HttpContext ctx)

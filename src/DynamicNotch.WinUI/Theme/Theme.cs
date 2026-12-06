@@ -354,6 +354,8 @@ public static class Theme
     public const double ActivityNextSongHeight = 64, ActivityWidthNextSong = 340, NextSongArtSize = 44, NextSongArtRadius = 10;
     /// <summary>Sign-in code pill: height, width, the key tile on the left and the code's type size.</summary>
     public const double ActivitySignInCodeHeight = 68, ActivityWidthSignInCode = 360, SignInCodeTileSize = 40, FontSignInCode = 24;
+    /// <summary>Notch Link "Allow … to connect?" pill (same height as the sign-in code pill, wider for two buttons).</summary>
+    public const double ActivityWidthConnectRequest = 440;
     public const double FontActivityTitle = 13, FontActivityValue = 14, FontActivityGlyph = 20;
     public static readonly Color VolumeColor = Rgb(0xF5, 0xF5, 0xF7);
     public static readonly Color VolumeMutedColor = Argb(0x59, 0xF5, 0xF5, 0xF7);

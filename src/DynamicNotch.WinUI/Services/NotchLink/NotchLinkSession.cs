@@ -7,8 +7,9 @@ namespace DynamicNotch.NotchLink;
 /// <summary>
 /// One phone's WebSocket connection: the handshake (hello within 10 s, version check), the heartbeat (ping after 25 s
 /// quiet, close after 60 s silent) and the message handling, as in docs/protocol.md §6 and §9.
-/// Phase 2: everything received is logged; hello gets hello_ok, ping gets pong, a message or file_offer gets a
-/// delivered ack. No token is required yet (pairing is Phase 4).
+/// The first frame is pair_request (a new phone: one-time code, then Allow / Deny in the notch, then a token) or hello
+/// (a paired phone, with its token; anything else is refused with 4003). After that: ping gets pong, a message or
+/// file_offer gets a delivered ack, unpair revokes the token. Everything received is logged, secrets masked.
 /// </summary>
 internal sealed class NotchLinkSession
 {
@@ -17,7 +18,10 @@ internal sealed class NotchLinkSession
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _cts;
     private DateTime _lastReceived = DateTime.UtcNow, _lastSent = DateTime.UtcNow;
+    private DateTime _handshakeStart = DateTime.UtcNow;
     private bool _closing;
+    private volatile bool _pairing; // a pair_request is waiting for Allow / Deny (handshake clock paused)
+    private bool _paired;           // pairing succeeded on this connection: hello must follow
 
     public string Remote { get; }
     public string? DeviceId { get; private set; }
@@ -103,13 +107,19 @@ internal sealed class NotchLinkSession
 
         if (!IsAuthenticated)
         {
+            if (_pairing)
+            {
+                // Waiting for the user to allow this phone: nothing else is expected, but keep a ping answered.
+                if (e.Type == MessageTypes.Ping) await SendAsync(Envelope.Create(MessageTypes.Pong, new PongPayload { Re = e.Id }));
+                return;
+            }
             switch (e.Type)
             {
                 case MessageTypes.Hello: await HandleHelloAsync(e); return;
-                case MessageTypes.PairRequest:
-                    // Pairing arrives in Phase 4.
-                    await SendAsync(Envelope.Create(MessageTypes.PairResult, new PairResultPayload { Re = e.Id, Ok = false, Reason = PairFailReasons.CodeInvalid }));
-                    await CloseAsync(CloseCodes.Unauthorized, "Pairing isn't available yet");
+                case MessageTypes.PairRequest when !_paired:
+                    // Not awaited: the read loop keeps going, so a phone that leaves cancels the prompt in the notch.
+                    _pairing = true;
+                    _ = HandlePairRequestAsync(e);
                     return;
                 default:
                     await FailAsync(ErrorCodes.Unauthorized, "Send hello first", CloseCodes.Unauthorized, e.Id);
@@ -147,6 +157,7 @@ internal sealed class NotchLinkSession
             case MessageTypes.Error:
                 break; // logged above
             case MessageTypes.Unpair:
+                if (_server.Devices.Remove(DeviceId!)) NotchLinkLog.Info($"{Who} unpaired itself; its token is revoked");
                 await CloseAsync(CloseCodes.Unpaired, "Unpaired");
                 break;
             case MessageTypes.Hello:
@@ -183,9 +194,18 @@ internal sealed class NotchLinkSession
             return;
         }
 
-        // Phase 2: no token check yet (protocol.md §2: token-less hello is allowed until Phase 4).
+        // Only paired phones, with their token (protocol.md §7, §12).
+        string name = string.IsNullOrWhiteSpace(hello.DeviceName) ? "Phone" : hello.DeviceName.Trim();
+        if (!_server.Devices.Verify(hello.DeviceId, hello.Token, name))
+        {
+            string why = string.IsNullOrEmpty(hello.Token) ? "No device token: pair this phone first"
+                : _server.Devices.IsPaired(hello.DeviceId) ? "Unknown or revoked device token" : "This phone isn't paired with this PC";
+            DeviceName = name;
+            await FailAsync(ErrorCodes.Unauthorized, why, CloseCodes.Unauthorized, e.Id);
+            return;
+        }
         DeviceId = hello.DeviceId;
-        DeviceName = string.IsNullOrWhiteSpace(hello.DeviceName) ? "Phone" : hello.DeviceName.Trim();
+        DeviceName = name;
         Version = common;
         IsAuthenticated = true;
         await _server.RegisterAsync(this); // closes an older connection from the same phone (4009)
@@ -199,11 +219,77 @@ internal sealed class NotchLinkSession
         NotchLinkLog.Info($"{Who} connected: {hello.Model ?? "unknown model"}, {hello.Platform ?? "?"} app {hello.App ?? "?"}, protocol v{common}");
     }
 
+    /// <summary>
+    /// pair_request (protocol.md §7): check the one-time code, ask the user in the notch (up to 60 s), and on Allow
+    /// issue a token. The phone then sends hello with it on this same connection.
+    /// </summary>
+    private async Task HandlePairRequestAsync(Envelope e)
+    {
+        try
+        {
+            var p = e.PayloadAs<PairRequestPayload>();
+            if (p == null || string.IsNullOrWhiteSpace(p.DeviceId))
+            {
+                await FailAsync(ErrorCodes.BadRequest, "pair_request needs a deviceId", CloseCodes.BadRequest, e.Id);
+                return;
+            }
+            DeviceName = string.IsNullOrWhiteSpace(p.DeviceName) ? "Phone" : p.DeviceName.Trim();
+            if (DeviceName.Length > 64) DeviceName = DeviceName[..64];
+
+            string? reason = _server.Codes.TryConsume(p.Code);
+            if (reason != null)
+            {
+                await RefusePairingAsync(e.Id, reason);
+                return;
+            }
+            NotchLinkLog.Info($"{Who}: valid pairing code, asking the user");
+
+            bool? allowed = null;
+            var handler = _server.ApprovalHandler;
+            if (handler != null)
+            {
+                using var wait = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                wait.CancelAfter(ProtocolInfo.PairApprovalTimeout);
+                try { allowed = await handler(new PairApproval(p.DeviceId, DeviceName, p.Model), wait.Token); }
+                catch (OperationCanceledException) { allowed = null; }
+            }
+            else allowed = false;
+            if (_cts.IsCancellationRequested || _ws.State != WebSocketState.Open)
+            {
+                NotchLinkLog.Info($"{Who} left before the pairing was answered");
+                return;
+            }
+
+            if (allowed != true)
+            {
+                await RefusePairingAsync(e.Id, allowed == false ? PairFailReasons.Denied : PairFailReasons.Timeout);
+                return;
+            }
+
+            string token = _server.Devices.Add(p.DeviceId, DeviceName, p.Model);
+            _paired = true;
+            _handshakeStart = DateTime.UtcNow; // hello must follow within 10 s
+            await SendAsync(Envelope.Create(MessageTypes.PairResult, new PairResultPayload
+            {
+                Re = e.Id, Ok = true, Token = token, PcId = _server.Identity.PcId, PcName = _server.Identity.PcName,
+            }));
+            NotchLinkLog.Info($"{Who} paired");
+        }
+        catch (Exception ex) { NotchLinkLog.Error($"Pairing {Who} failed", ex); await CloseAsync(CloseCodes.Unauthorized, "Pairing failed"); }
+        finally { _pairing = false; }
+    }
+
+    private async Task RefusePairingAsync(string re, string reason)
+    {
+        NotchLinkLog.Warn($"{Who}: pairing refused ({reason})");
+        await SendAsync(Envelope.Create(MessageTypes.PairResult, new PairResultPayload { Re = re, Ok = false, Reason = reason }));
+        await CloseAsync(CloseCodes.Unauthorized, "Pairing refused");
+    }
+
     private async Task HeartbeatAsync()
     {
         try
         {
-            var opened = DateTime.UtcNow;
             while (!_cts.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromSeconds(1), _cts.Token);
@@ -211,8 +297,9 @@ internal sealed class NotchLinkSession
                 if (!IsAuthenticated)
                 {
                     // Sent from here rather than by cancelling the read: a cancelled read aborts the socket, and the
-                    // phone would never see the error.
-                    if (now - opened > ProtocolInfo.HandshakeTimeout)
+                    // phone would never see the error. Paused while the user decides on a pairing request.
+                    if (_pairing) continue;
+                    if (now - _handshakeStart > ProtocolInfo.HandshakeTimeout)
                     {
                         await FailAsync(ErrorCodes.HandshakeTimeout, "No hello or pair_request within 10 s", CloseCodes.Timeout, null);
                         return;

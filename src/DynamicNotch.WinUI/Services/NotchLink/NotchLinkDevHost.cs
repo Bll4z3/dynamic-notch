@@ -1,11 +1,16 @@
+using System.IO;
+
 namespace DynamicNotch.NotchLink;
 
 /// <summary>
-/// Dev: <c>DynamicNotch.exe --notchlink-server [--seconds N] [--loopback] [--greet "text"]</c> runs only the Notch Link server and mDNS advertisement,
-/// headless, alongside a running notch (it skips the single-instance check and the UI, and ignores the Settings switch).
-/// Output goes to the Notch Link log. Stops after N seconds (default 300) or when the process is ended.
-/// --loopback listens on 127.0.0.1 only (no Windows Firewall prompt; the phone can't reach it). Test it with
-/// scripts/notchlink-test.ps1.
+/// Dev: <c>DynamicNotch.exe --notchlink-server [--seconds N] [--loopback] [--greet "text"] [--pair] [--auto-allow] [--port N]</c>
+/// runs only the Notch Link server and mDNS advertisement, headless, alongside a running notch (it skips the
+/// single-instance check and the UI, and ignores the Settings switch). It uses the same certificate and paired devices
+/// as the app. Output goes to the Notch Link log. Stops after N seconds (default 300) or when the process is ended.
+/// --loopback listens on 127.0.0.1 only (no Windows Firewall prompt; the phone can't reach it, the emulator can at 10.0.2.2).
+/// --pair makes a pairing code and writes the pairing link to notch-link-pair.txt in the log folder (and the log),
+/// renewed every 2 minutes. --auto-allow allows every pairing request with a valid code (there's no notch to ask).
+/// Test it with scripts/notchlink-test.ps1.
 /// </summary>
 internal static class NotchLinkDevHost
 {
@@ -14,11 +19,27 @@ internal static class NotchLinkDevHost
         int seconds = 300;
         int i = Array.FindIndex(args, a => a.Equals("--seconds", StringComparison.OrdinalIgnoreCase));
         if (i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var s)) seconds = Math.Clamp(s, 5, 24 * 3600);
+        bool Has(string flag) => args.Contains(flag, StringComparer.OrdinalIgnoreCase);
+        // --port N: another port, e.g. while the notch itself already serves 52525.
+        int port = Protocol.ProtocolInfo.Port;
+        int pi = Array.FindIndex(args, a => a.Equals("--port", StringComparison.OrdinalIgnoreCase));
+        if (pi >= 0 && pi + 1 < args.Length && int.TryParse(args[pi + 1], out var pv) && pv is > 0 and < 65536) port = pv;
 
         NotchLinkLog.Info($"--- Dev server (--notchlink-server) for {seconds} s ---");
         var identity = NotchLinkIdentity.LoadOrCreate();
-        bool loopback = args.Contains("--loopback", StringComparer.OrdinalIgnoreCase);
-        var server = new NotchLinkServer(identity) { LoopbackOnly = loopback };
+        using var certificate = NotchLinkCertificate.LoadOrCreate();
+        var devices = new PairedDevices();
+        var codes = new PairingCodes();
+        bool loopback = Has("--loopback"), autoAllow = Has("--auto-allow");
+        var server = new NotchLinkServer(identity, certificate, devices, codes, port)
+        {
+            LoopbackOnly = loopback,
+            ApprovalHandler = (a, _) =>
+            {
+                NotchLinkLog.Info($"Dev server: {(autoAllow ? "allowing" : "denying (no --auto-allow)")} pairing for {a.DeviceName}");
+                return Task.FromResult<bool?>(autoAllow);
+            },
+        };
         var mdns = new MdnsAdvertiser();
         // --greet "text": send this message to each phone shortly after it connects (tests PC → phone headless).
         int g = Array.FindIndex(args, a => a.Equals("--greet", StringComparison.OrdinalIgnoreCase));
@@ -33,12 +54,28 @@ internal static class NotchLinkDevHost
                 // After hello_ok has gone out (SessionsChanged is raised just before it).
                 if (more) _ = Task.Delay(1500).ContinueWith(_ => server.SendTextAsync(greet));
             };
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         try
         {
             server.StartAsync().GetAwaiter().GetResult();
             mdns.StartAsync(identity.PcName, identity.PcId, server.Port, Protocol.ProtocolInfo.Version).GetAwaiter().GetResult();
             NotchLinkLog.Info($"Firewall: {FirewallRule.Check()}");
-            Thread.Sleep(TimeSpan.FromSeconds(seconds));
+            if (Has("--pair"))
+            {
+                // A fresh code whenever the last one was used or ran out.
+                string pairFile = Path.Combine(NotchLinkLog.Folder, "notch-link-pair.txt");
+                while (!stop.IsCancellationRequested)
+                {
+                    var (code, expires) = codes.Create();
+                    var ips = loopback ? new List<string> { "127.0.0.1", "10.0.2.2" } : NotchLinkNetwork.LocalIPv4();
+                    string uri = PairingCodes.BuildUri(identity.PcId, identity.PcName, ips, server.Port, certificate.Fingerprint, code, expires);
+                    Directory.CreateDirectory(NotchLinkLog.Folder);
+                    File.WriteAllText(pairFile, uri);
+                    NotchLinkLog.Info($"Dev server: pairing link written to {pairFile}");
+                    while (!stop.IsCancellationRequested && codes.HasLiveCode) stop.Token.WaitHandle.WaitOne(500);
+                }
+            }
+            else stop.Token.WaitHandle.WaitOne();
         }
         catch (Exception ex) { NotchLinkLog.Error("Dev server failed", ex); }
         finally

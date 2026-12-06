@@ -22,8 +22,13 @@
 - Work on one phase at a time, only the one asked for. Don't break or restyle existing notch features.
 - Protocol changes go into `docs/protocol.md` first, then into both apps.
 - Test the connection on a real phone: the Android emulator can't see the PC over mDNS. The emulator can still reach
-  this PC by hand at `10.0.2.2` (handy with `DynamicNotch.exe --notchlink-server --loopback --greet "hi"`, which needs no
-  firewall rule).
+  this PC at `10.0.2.2`: run `DynamicNotch.exe --notchlink-server --loopback --pair --auto-allow` (no firewall rule
+  needed; add `--port 52526` if the notch itself already serves 52525) and paste the link from
+  `%LocalAppData%\DynamicNotch\logs\notch-link-pair.txt` into the debug app's "paste a pairing link" box (it renews
+  every 2 minutes; `adb shell input text` drops characters from long strings, so type it in chunks).
+- Everything is TLS with a pinned self-signed cert plus a device token, in every build (protocol.md §12). PC: the cert
+  is `notch-link-cert.bin`, paired phones `notch-link-devices.json` (token hashes only), both in the data folder.
+  `scripts/notchlink-test.ps1 -Check` runs the protocol and security checks against the dev server.
 - Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery, LinkRepository:
   the connection, kept free of UI for the Phase 6 foreground service), `ui/` (screens). Command-line builds need
   Android Studio's JDK (`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`); the repo sits in OneDrive,

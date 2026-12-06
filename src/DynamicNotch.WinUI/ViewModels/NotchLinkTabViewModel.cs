@@ -1,12 +1,10 @@
 using System.Diagnostics;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using DynamicNotch.NotchLink;
 using DynamicNotch.Services;
 
 namespace DynamicNotch.ViewModels;
 
-/// <summary>"Notch Link" settings tab: the on/off switch, the server status, this PC's addresses and the firewall rule.</summary>
+/// <summary>"Notch Link" settings tab: the on/off switch, the server status, pairing, paired phones, this PC's addresses and the firewall rule.</summary>
 public sealed class NotchLinkTabViewModel : ObservableObject
 {
     private readonly SettingsService _settings;
@@ -20,9 +18,12 @@ public sealed class NotchLinkTabViewModel : ObservableObject
         _link = link;
         _link.Changed += () =>
         {
-            foreach (var n in new[] { nameof(Enabled), nameof(StatusText), nameof(StatusKind), nameof(AddressText), nameof(CanRetry), nameof(CanSendTest) }) OnPropertyChanged(n);
+            foreach (var n in new[] { nameof(Enabled), nameof(StatusText), nameof(StatusKind), nameof(AddressText), nameof(CanRetry), nameof(CanSendTest), nameof(CanPair) }) OnPropertyChanged(n);
             if (_link.State == NotchLinkState.Running) _ = RefreshFirewallAsync();
+            else if (_pairing != null) { EndPairing(); SetPairingStatus("", 0); }
+            OnDevicesChanged(); // Changed also covers paired / unpaired / connected
         };
+        _link.PairingCodeUsed += OnPairingCodeUsed;
     }
 
     public bool Enabled
@@ -60,7 +61,7 @@ public sealed class NotchLinkTabViewModel : ObservableObject
         get
         {
             if (_link.State != NotchLinkState.Running) return "";
-            var ips = LocalIPv4();
+            var ips = NotchLinkNetwork.LocalIPv4();
             return ips.Count == 0 ? "No network connection" : string.Join("   ", ips.Select(ip => $"{ip}:{_link.Port}"));
         }
     }
@@ -136,26 +137,163 @@ public sealed class NotchLinkTabViewModel : ObservableObject
         catch { }
     }
 
-    /// <summary>Up, non-virtual Wi-Fi / Ethernet adapters' IPv4 addresses (no loopback, Hyper-V, WSL, VPN or VM adapters).</summary>
-    private static List<string> LocalIPv4()
+    // ---- Pairing ----
+
+    /// <summary>The pairing code on show (QR code, code, countdown), or null.</summary>
+    public PairingOffer? Pairing
     {
-        var result = new List<string>();
+        get => _pairing;
+        private set
+        {
+            if (ReferenceEquals(_pairing, value)) return;
+            _pairing = value;
+            using var gen = new QRCoder.QRCodeGenerator();
+            QrPng = value == null ? null
+                : new QRCoder.PngByteQRCode(gen.CreateQrCode(value.Uri, QRCoder.QRCodeGenerator.ECCLevel.M)).GetGraphic(8);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(PairingCountdown));
+        }
+    }
+    private PairingOffer? _pairing;
+
+    /// <summary>The pairing URI as a QR code image (PNG bytes, black on white so any phone camera reads it).</summary>
+    public byte[]? QrPng { get; private set; }
+
+    /// <summary>"Expires in 1:42".</summary>
+    public string PairingCountdown
+    {
+        get
+        {
+            if (_pairing == null) return "";
+            var left = _pairing.Expires - DateTimeOffset.UtcNow;
+            if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+            return $"Expires in {(int)left.TotalMinutes}:{left.Seconds:00}";
+        }
+    }
+
+    /// <summary>A line under the Pair button: the code was used / ran out / a phone was paired. Empty = none.</summary>
+    public string PairingStatus { get => _pairingStatus; private set => Set(ref _pairingStatus, value); }
+    private string _pairingStatus = "";
+    /// <summary>1 good news (paired), -1 a problem, 0 neutral.</summary>
+    public int PairingStatusKind { get => _pairingStatusKind; private set => Set(ref _pairingStatusKind, value); }
+    private int _pairingStatusKind;
+
+    public bool CanPair => _link.State == NotchLinkState.Running;
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _tick;
+    private HashSet<string> _devicesBeforePairing = new();
+
+    public void StartPairing()
+    {
+        var offer = _link.StartPairing();
+        if (offer == null) return;
+        _devicesBeforePairing = _link.Devices.All.Select(d => d.DeviceId).ToHashSet();
+        SetPairingStatus("", 0);
+        Pairing = offer;
+        if (_tick == null)
+        {
+            _tick = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _tick.Interval = TimeSpan.FromSeconds(1);
+            _tick.Tick += (_, _) => OnTick();
+        }
+        _tick.Start();
+    }
+
+    public void CancelPairing()
+    {
+        _link.CancelPairing();
+        EndPairing();
+        SetPairingStatus("", 0);
+    }
+
+    /// <summary>Copies the pairing link (for a debug phone app or the emulator), kept out of clipboard history.</summary>
+    public void CopyPairingLink()
+    {
+        if (_pairing == null) return;
         try
         {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (nic.OperationalStatus != OperationalStatus.Up) continue;
-                if (nic.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.GigabitEthernet)) continue;
-                var d = (nic.Description + " " + nic.Name).ToLowerInvariant();
-                if (new[] { "virtual", "hyper-v", "vethernet", "vmware", "virtualbox", "wsl", "loopback", "tap-", "wireguard", "tailscale" }.Any(d.Contains)) continue;
-                var props = nic.GetIPProperties();
-                if (props.GatewayAddresses.Count == 0) continue; // a real LAN has a router
-                foreach (var a in props.UnicastAddresses)
-                    if (a.Address.AddressFamily == AddressFamily.InterNetwork && !a.Address.ToString().StartsWith("169.254."))
-                        result.Add(a.Address.ToString());
-            }
+            var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            package.SetText(_pairing.Uri);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContentWithOptions(package,
+                new Windows.ApplicationModel.DataTransfer.ClipboardContentOptions { IsAllowedInHistory = false, IsRoamable = false });
+            SetPairingStatus("Pairing link copied.", 0);
         }
-        catch { }
-        return result;
+        catch { SetPairingStatus("Couldn't copy the link.", -1); }
+    }
+
+    private void OnTick()
+    {
+        if (_pairing == null) { _tick?.Stop(); return; }
+        if (DateTimeOffset.UtcNow > _pairing.Expires)
+        {
+            _link.CancelPairing();
+            EndPairing();
+            SetPairingStatus("The code expired. Make a new one to pair a phone.", -1);
+            return;
+        }
+        OnPropertyChanged(nameof(PairingCountdown));
+    }
+
+    private void EndPairing()
+    {
+        _tick?.Stop();
+        Pairing = null;
+    }
+
+    private void OnPairingCodeUsed()
+    {
+        if (_pairing == null) return;
+        EndPairing();
+        SetPairingStatus("Code scanned. Allow the phone in the notch to finish pairing.", 0);
+    }
+
+    private void SetPairingStatus(string text, int kind)
+    {
+        PairingStatus = text;
+        PairingStatusKind = kind;
+    }
+
+    // ---- Paired devices ----
+
+    public sealed record DeviceRow(string DeviceId, string Name, string Detail, bool Connected);
+
+    public IReadOnlyList<DeviceRow> Devices
+    {
+        get
+        {
+            var connected = _link.ConnectedDeviceIds.ToHashSet();
+            return _link.Devices.All.Select(d =>
+            {
+                bool on = connected.Contains(d.DeviceId);
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(d.Model)) parts.Add(d.Model!);
+                parts.Add($"Paired {d.PairedAt.LocalDateTime:d MMM yyyy}");
+                parts.Add(on ? "Connected" : d.LastSeen is { } seen ? $"Last seen {Ago(seen)}" : "Not connected yet");
+                return new DeviceRow(d.DeviceId, d.Name, string.Join(" · ", parts), on);
+            }).ToList();
+        }
+    }
+
+    public Task UnpairAsync(string deviceId) => _link.UnpairAsync(deviceId);
+
+    private void OnDevicesChanged()
+    {
+        OnPropertyChanged(nameof(Devices));
+        var added = _link.Devices.All.FirstOrDefault(d => !_devicesBeforePairing.Contains(d.DeviceId));
+        if (added != null)
+        {
+            _devicesBeforePairing.Add(added.DeviceId);
+            EndPairing();
+            SetPairingStatus($"Paired with {added.Name}.", 1);
+        }
+    }
+
+    private static string Ago(DateTimeOffset t)
+    {
+        var d = DateTimeOffset.Now - t;
+        if (d.TotalMinutes < 1) return "just now";
+        if (d.TotalHours < 1) return $"{(int)d.TotalMinutes} min ago";
+        if (d.TotalDays < 1) return $"{(int)d.TotalHours} h ago";
+        return t.LocalDateTime.ToString("d MMM yyyy");
     }
 }

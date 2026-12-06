@@ -17,6 +17,8 @@ public sealed class NotchLinkService : IDisposable
     private readonly DispatcherQueue _ui;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private readonly Lazy<NotchLinkIdentity> _identity = new(NotchLinkIdentity.LoadOrCreate);
+    private readonly Lazy<NotchLinkCertificate> _certificate = new(NotchLinkCertificate.LoadOrCreate);
+    private readonly PairingCodes _codes = new();
     private NotchLinkServer? _server;
     private MdnsAdvertiser? _mdns;
     private volatile bool _disposed;
@@ -32,11 +34,70 @@ public sealed class NotchLinkService : IDisposable
     /// <summary>State, advertising or connected phones changed. Always raised on the UI thread.</summary>
     public event Action? Changed;
 
+    /// <summary>The phones paired with this PC (also while Notch Link is off).</summary>
+    public PairedDevices Devices { get; } = new();
+
+    /// <summary>Device ids connected right now.</summary>
+    public IReadOnlyList<string> ConnectedDeviceIds => _server?.ConnectedDeviceIds ?? Array.Empty<string>();
+
+    /// <summary>A phone with a valid pairing code is waiting for Allow / Deny. Raised on the UI thread.</summary>
+    public event Action<PairApprovalRequest>? ApprovalRequested;
+    /// <summary>The request with this key was answered, timed out, or the phone left: take the prompt away. UI thread.</summary>
+    public event Action<string>? ApprovalWithdrawn;
+    /// <summary>The live pairing code was used, so the QR code in Settings is spent. UI thread.</summary>
+    public event Action? PairingCodeUsed;
+
     public NotchLinkService(SettingsService settings)
     {
         _settings = settings;
         _ui = DispatcherQueue.GetForCurrentThread();
         _settings.Changed += Sync;
+        Devices.Changed += Raise;
+        _codes.Consumed += () => _ui.TryEnqueue(() => PairingCodeUsed?.Invoke());
+    }
+
+    /// <summary>
+    /// A new one-time pairing code and the notchlink:// URI for the QR code (protocol.md §7). Null while the server
+    /// isn't running.
+    /// </summary>
+    public PairingOffer? StartPairing()
+    {
+        if (_server == null || State != NotchLinkState.Running) return null;
+        var (code, expires) = _codes.Create();
+        var uri = PairingCodes.BuildUri(_identity.Value.PcId, _identity.Value.PcName, NotchLinkNetwork.LocalIPv4(), Port,
+            _certificate.Value.Fingerprint, code, expires);
+        NotchLinkLog.Info("Pairing code created (valid 2 minutes)");
+        return new PairingOffer(code, expires, uri);
+    }
+
+    public void CancelPairing() => _codes.Cancel();
+
+    /// <summary>Forgets a phone: its token stops working, and if it's connected it's told and disconnected (4000).</summary>
+    public async Task UnpairAsync(string deviceId)
+    {
+        if (Devices.Remove(deviceId)) NotchLinkLog.Info($"Unpaired device {deviceId} from Settings");
+        var server = _server;
+        if (server != null) await Task.Run(() => server.DisconnectUnpairedAsync(deviceId));
+    }
+
+    /// <summary>Bridges a session's pairing request to the notch prompt (see <see cref="ApprovalRequested"/>).</summary>
+    private async Task<bool?> RequestApprovalAsync(PairApproval approval, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var request = new PairApprovalRequest(approval, Guid.NewGuid().ToString(), v => tcs.TrySetResult(v));
+        using (ct.Register(() => tcs.TrySetResult(null)))
+        {
+            if (!_ui.TryEnqueue(() =>
+                {
+                    if (ApprovalRequested == null) tcs.TrySetResult(false); // no notch window (headless): deny
+                    else ApprovalRequested(request);
+                }))
+                return false;
+            var answer = await tcs.Task;
+            _ui.TryEnqueue(() => ApprovalWithdrawn?.Invoke(request.Key));
+            NotchLinkLog.Info($"Pairing {approval.DeviceName}: " + answer switch { true => "allowed", false => "denied", _ => "no answer" });
+            return answer;
+        }
     }
 
     public void Start() => Sync();
@@ -89,7 +150,17 @@ public sealed class NotchLinkService : IDisposable
     private async Task StartCoreAsync()
     {
         SetState(NotchLinkState.Starting, null);
-        var server = new NotchLinkServer(_identity.Value);
+        NotchLinkServer server;
+        try
+        {
+            server = new NotchLinkServer(_identity.Value, _certificate.Value, Devices, _codes) { ApprovalHandler = RequestApprovalAsync };
+        }
+        catch (Exception ex)
+        {
+            NotchLinkLog.Error("Notch Link certificate", ex);
+            SetState(NotchLinkState.Failed, "Couldn't create the encryption certificate: " + ex.Message);
+            return;
+        }
         server.SessionsChanged += Raise;
         try
         {
@@ -113,6 +184,7 @@ public sealed class NotchLinkService : IDisposable
 
     private async Task StopCoreAsync()
     {
+        _codes.Cancel();
         if (_mdns != null) { await _mdns.StopAsync(); _mdns = null; }
         if (_server != null) { await _server.DisposeAsync(); _server = null; }
         SetState(NotchLinkState.Off, null);
@@ -150,5 +222,27 @@ public sealed class NotchLinkService : IDisposable
         _settings.Changed -= Sync;
         // Quit: stop quickly but cleanly, so phones see "going away" and the port is released.
         try { Task.Run(ReconcileAsync).Wait(TimeSpan.FromSeconds(5)); } catch { }
+        if (_certificate.IsValueCreated && _server == null) _certificate.Value.Dispose(); // drops its temporary key container
     }
+}
+
+/// <summary>
+/// A pairing request waiting in the notch: who is asking, a key for the prompt, and <see cref="Answer"/> (true =
+/// Allow, false = Deny). Answering twice, or after it timed out, does nothing.
+/// </summary>
+public sealed class PairApprovalRequest
+{
+    private readonly Action<bool> _answer;
+
+    public PairApproval Device { get; }
+    public string Key { get; }
+
+    internal PairApprovalRequest(PairApproval device, string key, Action<bool> answer)
+    {
+        Device = device;
+        Key = key;
+        _answer = answer;
+    }
+
+    public void Answer(bool allow) => _answer(allow);
 }

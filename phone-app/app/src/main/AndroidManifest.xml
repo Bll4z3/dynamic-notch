@@ -19,7 +19,13 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.NotchLink">
+        android:theme="@style/Theme.NotchLink"
+        android:usesCleartextTraffic="false">
+        <!-- No plain ws:// / http:// in any build: everything goes over TLS to the pinned PC certificate (protocol.md §12). -->
+        <!-- Google code scanner (pairing QR code): have Play services download the scanner module at install time. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

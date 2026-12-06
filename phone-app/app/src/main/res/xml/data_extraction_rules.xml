@@ -1,19 +1,13 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample data extraction rules file; uncomment and customize as necessary.
-   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
-   for details.
--->
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ backup and device transfer. Notch Link's pairing (Keystore-encrypted, useless on another phone) and this
+     phone's deviceId stay out, so a restored or new phone starts unpaired with its own identity (protocol.md §12). -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="datastore/notch_link_pairing.preferences_pb" />
+        <exclude domain="sharedpref" path="notch_link.xml" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="datastore/notch_link_pairing.preferences_pb" />
+        <exclude domain="sharedpref" path="notch_link.xml" />
     </device-transfer>
-    -->
 </data-extraction-rules>

@@ -39,6 +39,10 @@ public sealed partial class NotchWindow
         _signInCodeView = new SignInCodeView { Width = Theme.ActivityWidthSignInCode, Visibility = Visibility.Collapsed };
         _signInCodeView.DismissRequested += code => { if (Vm.Activity.Current is { Kind: ActivityKind.SignInCode } a && a.Key == code) Vm.Activity.Dismiss(); };
         ActivityLayer.Children.Add(_signInCodeView);
+        // Notch Link pairing: "Allow <phone> to connect?" with Deny / Allow (Views/ConnectPromptView.cs), in the same layer.
+        _connectPromptView = new ConnectPromptView { Width = Theme.ActivityWidthConnectRequest, Visibility = Visibility.Collapsed };
+        _connectPromptView.DismissRequested += key => Vm.Activity.Withdraw(key);
+        ActivityLayer.Children.Add(_connectPromptView);
         _activityContent = new CompSpring(n, "Act", Motion.Pop, 0);
         var lv = Anim.VisualOf(ActivityLayer);
         lv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(N.Act, 0, 1)", ("N", n)));
@@ -46,7 +50,8 @@ public sealed partial class NotchWindow
         s.SetScalarParameter("S", (float)Motion.PillStartScale);
         lv.StartAnimation("Scale", s);
         ActivityLayer.SizeChanged += (_, e) => lv.CenterPoint = new Vector3((float)e.NewSize.Width / 2, 0, 0);
-        ActivityLayer.Tapped += (_, e) => { e.Handled = true; Vm.Activity.Click(); };
+        // A pairing prompt only answers through its buttons: a click elsewhere must not dismiss it unanswered.
+        ActivityLayer.Tapped += (_, e) => { e.Handled = true; if (!IsConnectRequestActivity) Vm.Activity.Click(); };
 
         // Open form: a slim capsule in the header's free centre.
         _activityCompact = new ActivityPillView(compact: true)
@@ -75,11 +80,13 @@ public sealed partial class NotchWindow
 
     private NextSongView _nextSongView = null!;
     private SignInCodeView _signInCodeView = null!;
+    private ConnectPromptView _connectPromptView = null!;
 
     private double ActivityWidth() => Vm.Activity.Current is { } a ? ActivityPillView.WidthFor(a.Kind) : Theme.ActivityWidthSlider;
     private double ActivityHeight() => Vm.Activity.Current is { } a ? ActivityPillView.HeightFor(a.Kind) : Theme.ActivityHeight;
     private bool IsNextSongActivity => Vm.Activity.Current?.Kind == ActivityKind.NextSong;
     private bool IsSignInCodeActivity => Vm.Activity.Current?.Kind == ActivityKind.SignInCode;
+    private bool IsConnectRequestActivity => Vm.Activity.Current?.Kind == ActivityKind.ConnectRequest;
 
     private void OnActivityUpdated(Activity a, bool sameKind)
     {
@@ -89,12 +96,14 @@ public sealed partial class NotchWindow
         _activityView.Width = w;
         // A new kind while the pill is already up: cross-morph (the shape re-targets in ApplyTargets).
         bool entering = _state != NotchState.Activity;
-        bool song = a.Kind == ActivityKind.NextSong, code = a.Kind == ActivityKind.SignInCode;
-        _activityView.Visibility = song || code ? Visibility.Collapsed : Visibility.Visible;
+        bool song = a.Kind == ActivityKind.NextSong, code = a.Kind == ActivityKind.SignInCode, connect = a.Kind == ActivityKind.ConnectRequest;
+        _activityView.Visibility = song || code || connect ? Visibility.Collapsed : Visibility.Visible;
         _nextSongView.Visibility = song ? Visibility.Visible : Visibility.Collapsed;
         _signInCodeView.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
+        _connectPromptView.Visibility = connect ? Visibility.Visible : Visibility.Collapsed;
         if (song) _nextSongView.Apply(a, entering || !sameKind);
         else if (code) _signInCodeView.Apply(a, entering);
+        else if (connect) _connectPromptView.Apply(a, entering);
         else
         {
             _activityView.Apply(a, sameKind, entering);
@@ -115,7 +124,7 @@ public sealed partial class NotchWindow
     /// <summary>The slim twin is visible only while the notch is open and an activity is up.</summary>
     private void UpdateCompactActivity()
     {
-        bool show = _state == NotchState.Expanded && Vm.Activity.HasActivity && !IsNextSongActivity && !IsSignInCodeActivity; // the open player shows the song itself; a code waits for the closed notch (it needs its Copy button)
+        bool show = _state == NotchState.Expanded && Vm.Activity.HasActivity && !IsNextSongActivity && !IsSignInCodeActivity && !IsConnectRequestActivity; // the open player shows the song itself; a code or pairing prompt waits for the closed notch (it needs its buttons)
         if (show && _compactShow.Target < 1) _activityCompact.Enter();
         _compactShow.SetTarget(show ? 1 : 0, show ? Motion.Pop : Motion.FadeOut);
         // Hiding stops hit testing, so its PointerExited never comes: drop a hold it made (unless the collapsed pill holds it).

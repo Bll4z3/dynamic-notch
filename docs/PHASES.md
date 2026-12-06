@@ -150,12 +150,12 @@ Handle the Android permissions and manifest entries needed (internet, nearby Wi-
 **Goal:** Only your paired phone can connect, and everything is encrypted.
 
 **Done when:**
-- [ ] The PC generates and keeps a self-signed TLS cert, and the server switches to wss/https
-- [ ] The notch shows a pairing QR code, the phone scans it, and the notch asks "Allow <phone>?"
-- [ ] The PC issues a device token (stored hashed), and the phone stores it securely
-- [ ] Unpaired or bad-token connections are rejected
-- [ ] Paired devices list in Settings with Unpair, and Unpair from the phone too
-- [ ] Plain ws:// removed from release builds
+- [x] The PC generates and keeps a self-signed TLS cert, and the server switches to wss/https
+- [x] The notch shows a pairing QR code, the phone scans it, and the notch asks "Allow <phone>?"
+- [x] The PC issues a device token (stored hashed), and the phone stores it securely
+- [x] Unpaired or bad-token connections are rejected
+- [x] Paired devices list in Settings with Unpair, and Unpair from the phone too
+- [x] Plain ws:// removed from release builds (and from debug builds too)
 
 **Prompt:**
 ```

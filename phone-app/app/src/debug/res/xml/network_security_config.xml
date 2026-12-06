@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Debug only (see src/debug/AndroidManifest.xml). The PC is reached by a LAN IP that isn't known in advance,
-     so cleartext can't be limited to one domain here. Removed for release builds; replaced by TLS in Phase 4. -->
-<network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
-</network-security-config>
