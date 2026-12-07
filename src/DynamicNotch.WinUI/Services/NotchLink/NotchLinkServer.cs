@@ -13,9 +13,10 @@ public sealed record PairApproval(string DeviceId, string DeviceName, string? Mo
 
 /// <summary>
 /// The embedded Kestrel server: listens on every interface (IPv4 and IPv6) on port 52525, TLS only, with the WebSocket
-/// endpoint at wss://…/ws. The /files endpoints arrive in Phase 7. Everything else is 404.
+/// endpoint at wss://…/ws and file bytes at https://…/files/{fileId} (GET / HEAD / PUT, Bearer device token; see
+/// <see cref="FileTransfers"/>). Everything else is 404.
 /// </summary>
-internal sealed class NotchLinkServer : IAsyncDisposable
+internal sealed class NotchLinkServer : IAsyncDisposable, ITransferLink
 {
     private readonly object _gate = new();
     private readonly List<NotchLinkSession> _sessions = new();
@@ -48,6 +49,9 @@ internal sealed class NotchLinkServer : IAsyncDisposable
     /// only logged and acked, de-duplicated in memory.
     /// </summary>
     public ChatStore? Chat { get; init; }
+
+    /// <summary>File transfers (Phase 7). Null = files are refused (404) and offers only logged.</summary>
+    public FileTransfers? Transfers { get; init; }
 
     /// <summary>A new message from a phone was stored (not raised for resends). Worker thread.</summary>
     public event Action<ChatMessage>? MessageStored;
@@ -114,6 +118,7 @@ internal sealed class NotchLinkServer : IAsyncDisposable
         var app = builder.Build();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.Zero }); // the protocol has its own ping/pong
         app.Map("/ws", HandleWebSocketAsync);
+        app.Map("/files/{fileId}", HandleFilesAsync);
 
         _cts = new CancellationTokenSource();
         try
@@ -126,6 +131,7 @@ internal sealed class NotchLinkServer : IAsyncDisposable
             throw;
         }
         _app = app;
+        if (Transfers != null) Transfers.Link = this;
         NotchLinkLog.Info($"Server listening on port {Port} (wss://<this PC>:{Port}/ws), pcId {Identity.PcId}, name \"{Identity.PcName}\", " +
                           $"certificate {Certificate.Fingerprint}, {Devices.All.Count} paired phone(s)");
     }
@@ -152,7 +158,53 @@ internal sealed class NotchLinkServer : IAsyncDisposable
         }
     }
 
-    /// <summary>A phone finished hello: closes any older connection from the same phone (protocol.md Â§2).</summary>
+    /// <summary>
+    /// /files/{fileId} (protocol.md §8): the Bearer token says which phone it is; GET / HEAD fetch a file the PC offered,
+    /// PUT (and HEAD) carry a file the phone offered. Only that phone's transfers answer; the rest is 404.
+    /// </summary>
+    private async Task HandleFilesAsync(HttpContext ctx)
+    {
+        string remote = $"{ctx.Connection.RemoteIpAddress?.MapToIPv4()}:{ctx.Connection.RemotePort}";
+        string fileId = ctx.Request.RouteValues["fileId"] as string ?? "";
+        string method = ctx.Request.Method;
+        var transfers = Transfers;
+        string? auth = ctx.Request.Headers.Authorization;
+        string? deviceId = auth != null && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? Devices.Resolve(auth[7..].Trim()) : null;
+        if (deviceId == null)
+        {
+            NotchLinkLog.Warn($"{method} /files/{fileId} from {remote}: missing or bad token, refused");
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            ctx.Response.Headers.WWWAuthenticate = "Bearer";
+            return;
+        }
+        if (transfers == null) { ctx.Response.StatusCode = StatusCodes.Status404NotFound; return; }
+        try
+        {
+            if (HttpMethods.IsGet(method)) await transfers.HandleDownloadAsync(ctx, deviceId, fileId, head: false);
+            else if (HttpMethods.IsHead(method))
+            {
+                if (!transfers.TryHandleUploadHead(ctx, deviceId, fileId)) await transfers.HandleDownloadAsync(ctx, deviceId, fileId, head: true);
+            }
+            else if (HttpMethods.IsPut(method)) await transfers.HandleUploadAsync(ctx, deviceId, fileId);
+            else
+            {
+                ctx.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+                ctx.Response.Headers.Allow = "GET, HEAD, PUT";
+            }
+            if (ctx.Response.StatusCode >= 400) NotchLinkLog.Info($"{method} /files/{fileId} from {remote}: {ctx.Response.StatusCode}");
+        }
+        catch (Exception ex)
+        {
+            NotchLinkLog.Error($"{method} /files/{fileId} from {remote}", ex);
+            if (!ctx.Response.HasStarted) ctx.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            else ctx.Abort();
+        }
+    }
+
+    /// <summary>Sends an envelope to a connected phone. False if it isn't connected (or the send failed).</summary>
+    public async Task<bool> SendToAsync(string deviceId, Envelope e) => SessionFor(deviceId) is { } s && await s.SendAsync(e);
+
+    /// <summary>A phone finished hello: closes any older connection from the same phone (protocol.md §2).</summary>
     public async Task RegisterAsync(NotchLinkSession session)
     {
         List<NotchLinkSession> older;
@@ -175,10 +227,18 @@ internal sealed class NotchLinkServer : IAsyncDisposable
     /// </summary>
     public async Task<bool> DeliverAsync(ChatMessage m)
     {
+        if (m.State == ChatStates.PendingFile) return false; // still being prepared: it's queued once ready
         var s = SessionFor(m.DeviceId);
-        if (s == null || !await s.SendAsync(m.ToEnvelope())) return false;
+        if (s == null || !await SendWithOfferAsync(s, m)) return false;
         MarkOutgoing(m.DeviceId, new[] { m.Id }, ChatStates.Sent);
         return true;
+    }
+
+    /// <summary>A message; for a file, its file_offer first (protocol.md §8: offer, then the message, same fileId).</summary>
+    private async Task<bool> SendWithOfferAsync(NotchLinkSession s, ChatMessage m)
+    {
+        if (Transfers?.OfferFor(m) is { } offer && !await s.SendAsync(offer)) return false;
+        return await s.SendAsync(m.ToEnvelope());
     }
 
     /// <summary>
@@ -195,7 +255,7 @@ internal sealed class NotchLinkServer : IAsyncDisposable
             var sent = new List<string>();
             foreach (var m in queued)
             {
-                if (!await s.SendAsync(m.ToEnvelope())) break;
+                if (!await SendWithOfferAsync(s, m)) break;
                 sent.Add(m.Id);
             }
             if (sent.Count > 0)
@@ -204,6 +264,7 @@ internal sealed class NotchLinkServer : IAsyncDisposable
                 MarkOutgoing(deviceId, sent, ChatStates.Sent);
             }
             await SendReadAcksAsync(deviceId);
+            if (Transfers is { } transfers) await transfers.OnConnectedAsync(deviceId, s.SendAsync);
         }
         catch (Exception ex) { NotchLinkLog.Error("Flushing the offline queue", ex); }
     }
@@ -257,6 +318,7 @@ internal sealed class NotchLinkServer : IAsyncDisposable
         var app = _app;
         _app = null;
         if (app == null) return;
+        if (Transfers != null && ReferenceEquals(Transfers.Link, this)) Transfers.Link = null;
         List<NotchLinkSession> all;
         lock (_gate) all = _sessions.ToList();
         await Task.WhenAll(all.Select(s => s.CloseAsync(CloseCodes.GoingAway, "Notch Link turned off")));

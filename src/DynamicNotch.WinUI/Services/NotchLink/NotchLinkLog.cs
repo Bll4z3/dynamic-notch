@@ -55,6 +55,8 @@ public static class NotchLinkLog
         new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static readonly HashSet<string> SecretKeys = new(StringComparer.OrdinalIgnoreCase) { "token", "code", "authorization" };
+    /// <summary>Bulky fields shown as their length only (a file_offer's base64 preview).</summary>
+    private static readonly HashSet<string> BulkyKeys = new(StringComparer.OrdinalIgnoreCase) { "thumb" };
 
     /// <summary>The frame as one line, with secret fields masked. Falls back to a short note if it isn't JSON.</summary>
     public static string Redact(string json)
@@ -77,6 +79,7 @@ public static class NotchLinkLog
             foreach (var key in obj.Select(p => p.Key).ToList())
             {
                 if (SecretKeys.Contains(key) && obj[key] is JsonValue) obj[key] = "***";
+                else if (BulkyKeys.Contains(key) && obj[key] is JsonValue v) obj[key] = $"({v.ToString().Length} chars)";
                 else if (obj[key] is { } child) Mask(child);
             }
         }

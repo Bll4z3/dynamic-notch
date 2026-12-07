@@ -434,6 +434,31 @@ internal sealed class ChatThreadView : Grid
         catch (Exception ex) { App.LogError(ex); }
     }
 
+    // ---- Files -----------------------------------------------------------------------------------------------------
+
+    internal void CancelTransfer(ChatItem item) => _vm.CancelTransfer(item);
+
+    internal async void SendAgain(ChatItem item)
+    {
+        try { await _vm.SendAgainAsync(item); }
+        catch (Exception ex) { App.LogError(ex); }
+    }
+
+    /// <summary>Opens a file with its default app (like a double-click in Explorer).</summary>
+    internal void OpenFile(string path)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true }); }
+        catch (Exception ex) { App.LogError(ex); }
+    }
+
+    /// <summary>Opens Explorer with the file selected.</summary>
+    internal void ShowInFolder(string path)
+    {
+        CloseActions();
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }
+        catch (Exception ex) { App.LogError(ex); }
+    }
+
     /// <summary>Makes and recycles the bubble views for the repeater (so scrolling a long history creates almost nothing).</summary>
     private sealed partial class BubbleFactory : IElementFactory
     {

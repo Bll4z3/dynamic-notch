@@ -9,7 +9,8 @@ namespace DynamicNotch.NotchLink;
 /// quiet, close after 60 s silent) and the message handling, as in docs/protocol.md §6 and §9.
 /// The first frame is pair_request (a new phone: one-time code, then Allow / Deny in the notch, then a token) or hello
 /// (a paired phone, with its token; anything else is refused with 4003). After that: ping gets pong, a message or
-/// file_offer gets a delivered ack, unpair revokes the token. Everything received is logged, secrets masked.
+/// file_offer gets a delivered ack (offers and file_progress go to <see cref="FileTransfers"/>), unpair revokes the
+/// token. Everything received is logged, secrets masked.
 /// </summary>
 internal sealed class NotchLinkSession
 {
@@ -97,7 +98,9 @@ internal sealed class NotchLinkSession
 
     private async Task HandleFrameAsync(string frame)
     {
-        NotchLinkLog.Info($"← {Who}: {NotchLinkLog.Redact(frame)}");
+        // file_progress "transferring" arrives twice a second during a transfer: not worth a log line each.
+        bool chatter = frame.Contains("\"file_progress\"", StringComparison.Ordinal) && frame.Contains("\"transferring\"", StringComparison.Ordinal);
+        if (!chatter) NotchLinkLog.Info($"← {Who}: {NotchLinkLog.Redact(frame)}");
         var e = Envelope.TryParse(frame, out var parseError);
         if (e == null)
         {
@@ -145,16 +148,36 @@ internal sealed class NotchLinkSession
             {
                 var f = e.PayloadAs<FileOfferPayload>();
                 if (f == null || string.IsNullOrEmpty(f.FileId)) { await SendErrorAsync(ErrorCodes.BadRequest, "file_offer needs a fileId", e.Id); break; }
-                if (!_server.IsDuplicate(DeviceId!, e.Id)) NotchLinkLog.Info($"{Who}: file offer \"{f.Name}\" ({f.Size} bytes); transfers arrive in Phase 7");
+                if (_server.Transfers is { } transfers)
+                {
+                    try { await transfers.OnOfferAsync(DeviceId!, e, f, SendAsync); }
+                    catch (Exception ex) { NotchLinkLog.Error($"{Who}: file offer {e.Id}", ex); await SendErrorAsync(ErrorCodes.Internal, "Couldn't take the file", e.Id); }
+                    break;
+                }
+                if (!_server.IsDuplicate(DeviceId!, e.Id)) NotchLinkLog.Info($"{Who}: file offer \"{f.Name}\" ({f.Size} bytes), no history to keep it in");
                 await SendAckAsync(e.Id);
+                await SendErrorAsync(ErrorCodes.FileRejected, "This PC can't store files right now", e.Id);
                 break;
+            }
+            case MessageTypes.FileProgress:
+            {
+                if (e.PayloadAs<FileProgressPayload>() is { } p && _server.Transfers is { } transfers)
+                {
+                    try { await transfers.OnProgressAsync(DeviceId!, p, SendAsync); }
+                    catch (Exception ex) { NotchLinkLog.Error($"{Who}: file progress", ex); }
+                }
+                break; // never acked
             }
             case MessageTypes.Ack:
             {
                 var a = e.PayloadAs<AckPayload>();
                 if (a?.Ids is { Count: > 0 } && a.State is AckStates.Delivered or AckStates.Read)
                 {
-                    try { _server.MarkOutgoing(DeviceId!, a.Ids, a.State); }
+                    try
+                    {
+                        _server.MarkOutgoing(DeviceId!, a.Ids, a.State);
+                        _server.Transfers?.OnAcked(DeviceId!, a.Ids);
+                    }
                     catch (Exception ex) { NotchLinkLog.Error($"{Who}: storing an ack", ex); }
                 }
                 break; // acks are never acked or answered
@@ -163,7 +186,6 @@ internal sealed class NotchLinkSession
                 if (e.PayloadAs<TypingPayload>() is { } t) _server.OnTyping(DeviceId!, t.Active);
                 break; // never acked or answered
             case MessageTypes.Status:
-            case MessageTypes.FileProgress:
             case MessageTypes.Error:
                 break; // logged above
             case MessageTypes.Unpair:
@@ -383,9 +405,14 @@ internal sealed class NotchLinkSession
         }
         catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException) { return false; }
         finally { _sendLock.Release(); }
-        if (e.Type is not (MessageTypes.Ping or MessageTypes.Pong)) NotchLinkLog.Info($"→ {Who}: {e.Type} {e.Id}");
+        if (e.Type is not (MessageTypes.Ping or MessageTypes.Pong) && !(e.Type == MessageTypes.FileProgress && IsTransferring(e)))
+            NotchLinkLog.Info($"→ {Who}: {e.Type} {e.Id}");
         return true;
     }
+
+    private static bool IsTransferring(Envelope e) =>
+        e.Payload.ValueKind == System.Text.Json.JsonValueKind.Object && e.Payload.TryGetProperty("state", out var s) &&
+        s.ValueKind == System.Text.Json.JsonValueKind.String && s.GetString() == FileStates.Transferring;
 
     private Task<bool> SendAckAsync(string id, string state = AckStates.Delivered) =>
         SendAsync(Envelope.Create(MessageTypes.Ack, new AckPayload { State = state, Ids = { id } }));

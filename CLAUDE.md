@@ -36,6 +36,14 @@
   `Views/ChatThreadView.cs` (virtualising ItemsRepeater, scrolling, typing bubble) + `Views/ChatBubbleView.cs`; every
   motion value is in `Views/PhoneMotion.cs`. `DynamicNotch.exe --open phone --phone-demo [typing|burst|all]` plays fake
   incoming messages (not stored); `notchlink-test.ps1 -Burst 8` / `-Typing` do it over the real protocol.
+- File transfer (Phase 7): PC `Services/NotchLink/FileTransfers.cs` (offers, progress, `/files/{id}` GET/HEAD/PUT
+  handlers, resume, expiry; transfers table in `ChatStore`, schema v2), `FilePreviews.cs` (the ≤ 32 KiB JPEG previews
+  in `file_offer`), bubbles in `Views/ChatFileView.cs`, the Shelf's "Send to <phone>" strip in `ClipboardShelfPage`.
+  Received files: `Downloads\Notch Link` (partials in its hidden `.partial` folder), then added to the Shelf. Phone
+  `link/FileTransfers.kt` (Room `transfers` table, DB v2), `link/MediaPreviews.kt`, `ui/FileBubble.kt`; saves to
+  Download/Notch Link via MediaStore; the service adds type `dataSync` while files move. Test: `notchlink-test.ps1
+  -SendFile <path> [-DropAt 50]` / `-Receive [-DropAt 50]` (with the dev server's `--send-file <path>`); `-Check` has
+  file cases. The dev server saves received files to `notch-link-dev-files` in the data folder.
 - Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery; LinkRepository:
   the socket, pairing, heartbeat, backoff; ChatRepository: messages, acks, typing, offline queue, de-dup; NetworkMonitor;
   ConnectionKeeper: who keeps the link up), `data/` (Room `notch-link-chat.db`: messages, outbox, seen ids; AppSettings),

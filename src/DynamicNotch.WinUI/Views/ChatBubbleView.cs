@@ -34,6 +34,8 @@ internal sealed class ChatBubbleView : StackPanel
     private readonly CompSpring _enter;
     private Border _bgShown;
     private ChatItem? _item;
+    private ChatFileView? _file;
+    private readonly PillButton _folder;
     private CornerRadius _corners;
 
     public ChatBubbleView(ChatThreadView thread)
@@ -69,9 +71,12 @@ internal sealed class ChatBubbleView : StackPanel
         _actions.Visibility = Visibility.Collapsed;
         var copy = new PillButton(Icons.Copy, "Copy", quiet: true) { Compact = true };
         copy.Click += () => { if (_item != null) _thread.Copy(_item); };
+        _folder = new PillButton(Icons.Folder, "Show in folder", quiet: true) { Compact = true, Margin = Theme.GapLeftS2 };
+        _folder.Click += () => { if (_file?.OpenablePath() is { } path) _thread.ShowInFolder(path); };
         var delete = new PillButton(Icons.Delete, "Delete", quiet: true) { Compact = true, Margin = Theme.GapLeftS2 };
         delete.Click += () => { if (_item != null) _thread.Delete(_item); };
         _actions.Children.Add(copy);
+        _actions.Children.Add(_folder);
         _actions.Children.Add(delete);
         Children.Add(_actions);
 
@@ -101,7 +106,8 @@ internal sealed class ChatBubbleView : StackPanel
         _body.HorizontalAlignment = _meta.HorizontalAlignment = _actions.HorizontalAlignment = align;
         var fill = mine ? Theme.AccentBrush : Theme.QuestionCardBrush;
         _bgA.Background = _bgB.Background = fill;
-        _content.Child = BuildContent(item.Message, mine);
+        _file = item.Message.Kind == MessageKinds.File ? new ChatFileView(_thread, item) : null;
+        _content.Child = _file ?? BuildContent(item.Message, mine);
         _body.MaxWidth = columnWidth;
         _time.Text = item.Time.ToString("t");
         _ticks.Visibility = mine ? Visibility.Visible : Visibility.Collapsed;
@@ -117,11 +123,16 @@ internal sealed class ChatBubbleView : StackPanel
     {
         if (_item != null) _item.PropertyChanged -= OnItemChanged;
         _item = null;
+        _file = null;
     }
 
     public void SetColumnWidth(double width) => _body.MaxWidth = width;
 
-    public void ShowActions(bool show) => _actions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    public void ShowActions(bool show)
+    {
+        if (show) _folder.Visibility = _file?.OpenablePath() != null ? Visibility.Visible : Visibility.Collapsed;
+        _actions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     public bool IsInActions(DependencyObject? d)
     {
@@ -184,13 +195,12 @@ internal sealed class ChatBubbleView : StackPanel
         {
             // Spacing is layout: the thread glides the rows below to their new place (implicit Offset animation).
             Margin = new Thickness(0, item.GroupStart && item.DayHeader == null ? PhoneMotion.GroupGap : PhoneMotion.GroupedGap, 0, 0);
-            _meta.Visibility = item.GroupEnd || IsPendingFile ? Visibility.Visible : Visibility.Collapsed;
+            _meta.Visibility = item.GroupEnd ? Visibility.Visible : Visibility.Collapsed;
             SetCorners(CornersFor(item), animate);
         }
         if (all || name == nameof(ChatItem.State)) UpdateTicks();
+        if (!all && name is nameof(ChatItem.Transfer) or nameof(ChatItem.State)) _file?.Update();
     }
-
-    private bool IsPendingFile => _item is { Outgoing: true, State: ChatStates.PendingFile };
 
     /// <summary>Round outside; tight where bubbles of a group meet; the last of a group gets the tail on its bottom outer corner.</summary>
     private static CornerRadius CornersFor(ChatItem item)
@@ -239,7 +249,7 @@ internal sealed class ChatBubbleView : StackPanel
         v.StartAnimation("Opacity", a);
     }
 
-    /// <summary>Clock = waiting to go out, ✓ = sent, ✓✓ = delivered, accent ✓✓ = read, "Pending" = a file for Phase 7.</summary>
+    /// <summary>Clock = waiting to go out, ✓ = sent, ✓✓ = delivered, accent ✓✓ = read; nothing while a file is prepared (its bubble says so).</summary>
     private void UpdateTicks()
     {
         _ticks.Children.Clear();
@@ -265,9 +275,8 @@ internal sealed class ChatBubbleView : StackPanel
                 _ticks.Children.Add(new VectorIcon { Data = Icons.Check, Size = size, Foreground = brush, HorizontalAlignment = HorizontalAlignment.Right });
                 ToolTipService.SetToolTip(_ticks, state == ChatStates.Read ? "Read" : "Delivered");
                 break;
-            case ChatStates.PendingFile:
-                _ticks.Children.Add(new TextBlock { Text = "Pending", Style = PhonePage.StyleOf("CaptionText"), FontSize = Theme.FontCaption - 1 });
-                ToolTipService.SetToolTip(_ticks, "File transfer arrives in a later update");
+            default:
+                ToolTipService.SetToolTip(_ticks, null);
                 break;
         }
     }
@@ -292,20 +301,7 @@ internal sealed class ChatBubbleView : StackPanel
                 if (!string.IsNullOrWhiteSpace(m.Text)) { var note = Paragraph(m.Text!, fg, linkFg); note.Margin = Theme.GapTopS1; stack.Children.Add(note); }
                 return stack;
             }
-            case MessageKinds.File:
-            {
-                var row = new Grid();
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new VectorIcon { Data = Icons.File, Size = Theme.IconMedium, Foreground = fg, VerticalAlignment = VerticalAlignment.Center });
-                var text = new StackPanel { Margin = Theme.GapLeftS2 };
-                text.Children.Add(new TextBlock { Text = m.FileName ?? "File", Foreground = fg, FontFamily = Theme.FontMedium, FontSize = Theme.FontBody, TextTrimming = TextTrimming.CharacterEllipsis });
-                text.Children.Add(new TextBlock { Text = FileSize(m.FileSize), Foreground = fg, Opacity = 0.75, FontFamily = Theme.Font, FontSize = Theme.FontCaption });
-                Grid.SetColumn(text, 1);
-                row.Children.Add(text);
-                return row;
-            }
-            default:
+            default: // files are a ChatFileView (see Bind)
                 return new TextBlock { Text = "Unsupported message, update the app", Foreground = fg, Opacity = 0.75, FontStyle = Windows.UI.Text.FontStyle.Italic, FontFamily = Theme.Font, FontSize = Theme.FontBody, TextWrapping = TextWrapping.Wrap };
         }
     }
@@ -338,13 +334,4 @@ internal sealed class ChatBubbleView : StackPanel
         ToolTipService.SetToolTip(link, url);
         return link;
     }
-
-    private static string FileSize(long? bytes) => bytes switch
-    {
-        null => "",
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:0.#} KB",
-        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} MB",
-        _ => $"{bytes / (1024.0 * 1024 * 1024):0.##} GB",
-    };
 }

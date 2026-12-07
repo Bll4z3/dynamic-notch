@@ -59,6 +59,24 @@ object FileStates {
     const val CANCELLED = "cancelled"
 }
 
+object FileFailReasons {
+    const val HASH_MISMATCH = "hash_mismatch"
+    const val NO_SPACE = "no_space"
+    const val IO_ERROR = "io_error"
+    const val EXPIRED = "expired"
+}
+
+/** File bytes over HTTPS (protocol.md §8). */
+object FileHttp {
+    /** `PUT` / `HEAD` answer with how many bytes the PC has. */
+    const val OFFSET_HEADER = "Notchlink-Offset"
+    /** An offer not finished within this long expires. */
+    const val EXPIRY_MS = 24L * 60 * 60 * 1000
+    /** A file_offer preview: longest side, and most bytes (decoded). */
+    const val THUMB_SIDE = 256
+    const val THUMB_MAX_BYTES = 32 * 1024
+}
+
 object ErrorCodes {
     const val BAD_REQUEST = "bad_request"
     const val UNKNOWN_TYPE = "unknown_type"
@@ -120,6 +138,15 @@ data class Envelope(
             type = type,
             id = UUID.randomUUID().toString(),
             ts = System.currentTimeMillis(),
+            payload = ProtocolJson.encodeToJsonElement(payload).jsonObject,
+        )
+
+        /** An envelope with a given id and ts: a queued item keeps both however often it's resent (protocol.md §9). */
+        inline fun <reified T> withId(type: String, payload: T, id: String, ts: Long): Envelope = Envelope(
+            v = ProtocolInfo.VERSION,
+            type = type,
+            id = id,
+            ts = ts,
             payload = ProtocolJson.encodeToJsonElement(payload).jsonObject,
         )
 
@@ -225,6 +252,11 @@ data class FileOfferPayload(
     val size: Long,
     val mime: String? = null,
     val sha256: String? = null,
+    /** Optional base64 JPEG preview (images and videos): longest side ≤ 256 px, ≤ 32 KiB decoded. */
+    val thumb: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMs: Long? = null,
 )
 
 @Serializable

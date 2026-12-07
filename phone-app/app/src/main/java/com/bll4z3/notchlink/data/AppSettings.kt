@@ -41,7 +41,13 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_ASKED_NOTIFY, false)
         set(value) = prefs.edit { putBoolean(KEY_ASKED_NOTIFY, value) }
 
+    /** Android 8–9: true once the app has asked for the storage permission (files from the PC go to Download/Notch Link). */
+    var askedStoragePermission: Boolean
+        get() = prefs.getBoolean(KEY_ASKED_STORAGE, false)
+        set(value) = prefs.edit { putBoolean(KEY_ASKED_STORAGE, value) }
+
     private companion object {
+        const val KEY_ASKED_STORAGE = "asked_storage_permission"
         const val KEY_BACKGROUND = "background"
         const val KEY_NOTIFICATIONS = "notifications"
         const val KEY_HISTORY_PC = "history_pc_id"

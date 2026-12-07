@@ -60,6 +60,14 @@ public sealed class NotchLinkService : IDisposable
     /// <summary>A phone (device id) started (true) or stopped (false) typing in the chat (protocol.md typing). UI thread.</summary>
     public event Action<string, bool>? TypingChanged;
 
+    /// <summary>File transfers (Phase 7), either way. Null when there's no history to keep them in.</summary>
+    public FileTransfers? Transfers { get; }
+
+    /// <summary>A file transfer moved on (state or progress, coalesced to ~10 a second). UI thread.</summary>
+    public event Action<TransferUpdate>? TransferChanged;
+    /// <summary>A file from a phone was saved to Downloads\Notch Link: (transfer, phone name). UI thread.</summary>
+    public event Action<FileTransfer, string>? FileReceived;
+
     public NotchLinkService(SettingsService settings)
     {
         _settings = settings;
@@ -69,6 +77,20 @@ public sealed class NotchLinkService : IDisposable
         _codes.Consumed += () => _ui.TryEnqueue(() => PairingCodeUsed?.Invoke());
         try { Chat = new ChatStore(); }
         catch (Exception ex) { NotchLinkLog.Error("Couldn't open the chat history", ex); }
+        if (Chat != null)
+        {
+            Transfers = new FileTransfers(Chat);
+            Transfers.Changed += u => { if (!_disposed) _ui.TryEnqueue(() => TransferChanged?.Invoke(u)); };
+            Transfers.Received += t =>
+            {
+                if (_disposed) return;
+                string name = Devices.All.FirstOrDefault(d => d.DeviceId == t.DeviceId)?.Name ?? "Phone";
+                _ui.TryEnqueue(() => FileReceived?.Invoke(t, name));
+            };
+            Transfers.MessageStateChanged += (d, ids, s) => { if (!_disposed) _ui.TryEnqueue(() => ChatStateChanged?.Invoke(d, ids, s)); };
+            var transfers = Transfers;
+            _ = Task.Run(transfers.ResumePending);
+        }
     }
 
     /// <summary>
@@ -155,15 +177,28 @@ public sealed class NotchLinkService : IDisposable
         return stored;
     }
 
-    /// <summary>A file dropped on the Phone page: stored as pending. Phase 7 sends it (file_offer + HTTPS).</summary>
-    public async Task<ChatMessage?> QueueFileAsync(string deviceId, string path, long size, string mime)
+    /// <summary>
+    /// Sends a file (dropped on the Phone page, picked, or from the Shelf): it shows at once as "preparing", is hashed
+    /// and previewed in the background, then offered (file_offer + HTTPS, protocol.md §8), now or when the phone next
+    /// connects. Null if the file is gone or there's no history.
+    /// </summary>
+    public async Task<ChatMessage?> QueueFileAsync(string deviceId, string path, string mime)
     {
-        var chat = Chat;
-        if (chat == null) return null;
-        var stored = await Task.Run(() => chat.InsertOutgoing(ChatMessage.ComposeFile(deviceId, path, size, mime)));
-        ChatMessageAdded?.Invoke(stored);
+        var transfers = Transfers;
+        if (transfers == null) return null;
+        ChatMessage? stored;
+        try { stored = await Task.Run(() => transfers.Queue(deviceId, path, mime)); }
+        catch (Exception ex) { NotchLinkLog.Error($"Queueing {path}", ex); return null; }
+        if (stored != null) ChatMessageAdded?.Invoke(stored);
         return stored;
     }
+
+    /// <summary>Stops a transfer (either way) on both sides.</summary>
+    public Task CancelTransferAsync(string deviceId, string fileId, bool outgoing) =>
+        Transfers is { } t ? Task.Run(() => t.CancelAsync(deviceId, fileId, outgoing)) : Task.CompletedTask;
+
+    /// <summary>Folder received files are saved to (Downloads\Notch Link).</summary>
+    public string? ReceivedFolder => Transfers?.Folder;
 
     /// <summary>The user has seen this thread: marks its messages read and tells the phone (now, or after it reconnects).</summary>
     public async Task MarkReadAsync(string deviceId)
@@ -188,9 +223,17 @@ public sealed class NotchLinkService : IDisposable
     public Task<Dictionary<string, long>> LastActivityAsync() =>
         Chat is { } chat ? Task.Run(chat.LastActivity) : Task.FromResult(new Dictionary<string, long>());
 
-    /// <summary>Removes a message from the thread on this PC only (an unsent one also leaves the queue).</summary>
-    public Task DeleteMessageAsync(ChatMessage m) =>
-        Chat is { } chat ? Task.Run(() => chat.Delete(m.DeviceId, m.Seq)) : Task.CompletedTask;
+    /// <summary>
+    /// Removes a message from the thread on this PC only (an unsent one also leaves the queue). A file still moving is
+    /// cancelled first; a received file stays in Downloads.
+    /// </summary>
+    public async Task DeleteMessageAsync(ChatMessage m)
+    {
+        if (Chat is not { } chat) return;
+        if (m.Kind == Protocol.MessageKinds.File && m.FileId != null && Transfers is { } transfers)
+            await Task.Run(() => transfers.CancelAsync(m.DeviceId, m.FileId, m.Outgoing));
+        await Task.Run(() => chat.Delete(m.DeviceId, m.Seq));
+    }
 
     /// <summary>Try again after a failure (for example once the port is free).</summary>
     public void Retry()
@@ -218,7 +261,7 @@ public sealed class NotchLinkService : IDisposable
         NotchLinkServer server;
         try
         {
-            server = new NotchLinkServer(_identity.Value, _certificate.Value, Devices, _codes) { ApprovalHandler = RequestApprovalAsync, Chat = Chat };
+            server = new NotchLinkServer(_identity.Value, _certificate.Value, Devices, _codes) { ApprovalHandler = RequestApprovalAsync, Chat = Chat, Transfers = Transfers };
         }
         catch (Exception ex)
         {
@@ -291,6 +334,7 @@ public sealed class NotchLinkService : IDisposable
         // Quit: stop quickly but cleanly, so phones see "going away" and the port is released.
         try { Task.Run(ReconcileAsync).Wait(TimeSpan.FromSeconds(5)); } catch { }
         if (_certificate.IsValueCreated && _server == null) _certificate.Value.Dispose(); // drops its temporary key container
+        Transfers?.Dispose();
         if (_server == null) Chat?.Dispose();
     }
 }

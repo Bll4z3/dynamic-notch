@@ -49,6 +49,13 @@ public sealed class ChatItem : ObservableObject
     private string? _dayHeader;
     /// <summary>"Today", "Yesterday", "Mon 3 Dec"… above the first bubble of a day; null otherwise.</summary>
     public string? DayHeader { get => _dayHeader; set => Set(ref _dayHeader, value); }
+
+    /// <summary>A file's transfer: state, progress, saved path, preview. Null for other kinds (and old file messages).</summary>
+    public TransferInfo? Transfer
+    {
+        get => Message.Transfer;
+        set { if (!Equals(Message.Transfer, value)) { Message.Transfer = value; OnPropertyChanged(); } }
+    }
 }
 
 /// <summary>
@@ -62,6 +69,7 @@ public sealed class PhoneViewModel : ObservableObject
     private static readonly TimeSpan GroupGap = TimeSpan.FromMinutes(2);
     private readonly NotchLinkService _link;
     private readonly Dictionary<string, ChatItem> _outgoing = new(); // id → my bubble, for acks
+    private readonly Dictionary<(string FileId, bool Outgoing), ChatItem> _files = new(); // file bubbles, for transfer progress
     private string? _pickedDevice; // chosen in the header's switcher (only when several phones are paired)
     private int _loadGeneration;
 
@@ -72,6 +80,8 @@ public sealed class PhoneViewModel : ObservableObject
         _link.ChatMessageAdded += OnMessageAdded;
         _link.ChatStateChanged += OnStateChanged;
         _link.TypingChanged += OnTyping;
+        _link.TransferChanged += OnTransferChanged;
+        _link.FileReceived += (t, name) => FileReceived?.Invoke(t, name, IsVisible && t.DeviceId == DeviceId);
         _typingTimeout = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
         _typingTimeout.IsRepeating = false;
         _typingTimeout.Interval = TimeSpan.FromSeconds(6); // protocol.md typing: gone after 6 s without a repeat
@@ -146,6 +156,9 @@ public sealed class PhoneViewModel : ObservableObject
     /// <summary>A message arrived from a phone while its thread wasn't on screen: (message, phone name). For the pill.</summary>
     public event Action<ChatMessage, string>? MessageArrived;
 
+    /// <summary>A file from a phone was saved: (transfer, phone name, its thread is on screen). For the Shelf and the pill.</summary>
+    public event Action<FileTransfer, string, bool>? FileReceived;
+
     /// <summary>Settings ▸ Notch Link, from the "pair a phone" empty state.</summary>
     public event Action? OpenSettingsRequested;
     public void OpenSettings() => OpenSettingsRequested?.Invoke();
@@ -195,6 +208,7 @@ public sealed class PhoneViewModel : ObservableObject
         int gen = ++_loadGeneration;
         Items.Clear();
         _outgoing.Clear();
+        _files.Clear();
         IsPhoneTyping = false;
         HasMore = false;
         UnreadCount = 0;
@@ -312,10 +326,31 @@ public sealed class PhoneViewModel : ObservableObject
         return await _link.SendTextAsync(id, text) != null;
     }
 
-    /// <summary>A file dropped on the page: shown as pending (Phase 7 sends it).</summary>
-    public async Task QueueFileAsync(string path, long size, string mime)
+    /// <summary>Sends a file to the shown phone (dropped, picked or from the Shelf). False if there's no phone or the file is gone.</summary>
+    public async Task<bool> QueueFileAsync(string path, string mime)
     {
-        if (DeviceId is { } id) await _link.QueueFileAsync(id, path, size, mime);
+        if (DeviceId is not { } id) return false;
+        return await _link.QueueFileAsync(id, path, mime) != null;
+    }
+
+    private void OnTransferChanged(TransferUpdate u)
+    {
+        if (u.DeviceId != DeviceId) return;
+        if (_files.TryGetValue((u.FileId, u.Outgoing), out var item)) item.Transfer = u.Info;
+    }
+
+    /// <summary>Stops a file moving, on both sides.</summary>
+    public void CancelTransfer(ChatItem item)
+    {
+        if (item.Message.FileId is { } fileId) _ = _link.CancelTransferAsync(item.Message.DeviceId, fileId, item.Outgoing);
+    }
+
+    /// <summary>Offers a failed or cancelled file of mine again (a new transfer, a new bubble).</summary>
+    public async Task<bool> SendAgainAsync(ChatItem item)
+    {
+        var m = item.Message;
+        if (!item.Outgoing || m.FilePath == null || !File.Exists(m.FilePath)) return false;
+        return await QueueFileAsync(m.FilePath, m.Mime ?? "application/octet-stream");
     }
 
     public async Task DeleteAsync(ChatItem item)
@@ -324,6 +359,7 @@ public sealed class PhoneViewModel : ObservableObject
         if (i < 0) return;
         Items.RemoveAt(i);
         _outgoing.Remove(item.Message.Id);
+        if (item.Message.FileId is { } fid) _files.Remove((fid, item.Outgoing));
         Regroup(i - 1);
         Regroup(i);
         await _link.DeleteMessageAsync(item.Message);
@@ -342,6 +378,7 @@ public sealed class PhoneViewModel : ObservableObject
     {
         Items.Insert(index, item);
         if (item.Outgoing) _outgoing[item.Message.Id] = item;
+        if (item.Message.Kind == MessageKinds.File && item.Message.FileId is { } fid) _files[(fid, item.Outgoing)] = item;
     }
 
     private void RegroupAll()

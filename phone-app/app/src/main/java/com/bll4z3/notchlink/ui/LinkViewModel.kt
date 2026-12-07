@@ -1,7 +1,10 @@
 package com.bll4z3.notchlink.ui
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import com.bll4z3.notchlink.data.TransferEntity
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
 import com.bll4z3.notchlink.NotchLinkApp
@@ -73,8 +76,49 @@ class LinkViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBackground(on: Boolean) {
         app.settings.setBackground(on)
-        if (on) LinkService.startIfWanted(app) else LinkService.stop(app)
+        // Off: the service stops by itself once no file is moving.
+        if (on) LinkService.startIfWanted(app) else if (app.transfers.summary.value == null) LinkService.stop(app)
     }
+
+    // ---- Files (Phase 7) ----
+
+    /** Live progress of moving files (FileTransfers.key → bytes), shown over the stored checkpoint. */
+    val transferLive = app.transfers.live
+
+    var askedStoragePermission: Boolean
+        get() = app.settings.askedStoragePermission
+        set(value) { app.settings.askedStoragePermission = value }
+
+    /** Sends picked files (photos, videos, anything). [onDone] gets how many could be read. */
+    fun sendFiles(uris: List<Uri>, onDone: (Int) -> Unit = {}) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch { onDone(app.transfers.send(uris)) }
+    }
+
+    /** Offers a failed or cancelled file of mine again (a new transfer). False if it can't be read any more. */
+    fun sendAgain(t: TransferEntity, onDone: (Int) -> Unit) {
+        val uri = t.sourceUri?.let(Uri::parse) ?: return onDone(0)
+        sendFiles(listOf(uri), onDone)
+    }
+
+    fun cancelTransfer(t: TransferEntity) {
+        viewModelScope.launch { app.transfers.cancel(t.fileId, t.fromMe) }
+    }
+
+    /** Opens a finished file in another app. Returns an error to show, or null. */
+    fun openFile(t: TransferEntity): String? {
+        val intent = app.transfers.openIntent(t) ?: return "The file isn't on this phone any more."
+        return try {
+            app.startActivity(intent)
+            null
+        } catch (e: ActivityNotFoundException) {
+            "No app on this phone opens this kind of file."
+        } catch (e: SecurityException) {
+            "Notch Link can't open this file any more."
+        }
+    }
+
+    fun previewUri(t: TransferEntity): Uri? = app.transfers.previewUri(t)
 
     fun setNotifications(on: Boolean) {
         app.settings.setNotifications(on)

@@ -33,6 +33,9 @@ public sealed partial class NotchWindow
 
         var page = _frame.Shelf;
         page.OutgoingDrag += active => { _outgoingDrag = active; if (!active) ScheduleCollapseCheck(); else UpdateState(); };
+        // A Shelf file dragged onto the "Send to <phone>" strip goes to the phone (Notch Link).
+        page.PhoneTarget = () => Vm.Phone.HasDevice && !Vm.Phone.HistoryUnavailable ? Vm.Phone.DeviceName : null;
+        page.SendToPhone = items => SendFilesToPhoneAsync(items);
         page.PreviewRequested += ShowPreview;
         page.PreviewEnded += () => _frame.Preview.SetShown(false);
         // Re-clamp once the card has laid out its new content (text / image sizes differ).

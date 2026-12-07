@@ -137,6 +137,11 @@ public sealed class VersionRange
     public int Max { get; set; }
 }
 
+public static class FileFailReasons
+{
+    public const string HashMismatch = "hash_mismatch", NoSpace = "no_space", IoError = "io_error", Expired = "expired";
+}
+
 public sealed class FileOfferPayload
 {
     public string FileId { get; set; } = "";
@@ -144,6 +149,11 @@ public sealed class FileOfferPayload
     public long Size { get; set; }
     public string? Mime { get; set; }
     public string? Sha256 { get; set; }
+    /// <summary>Optional base64 JPEG preview (images and videos): longest side ≤ 256 px, ≤ 32 KiB decoded.</summary>
+    public string? Thumb { get; set; }
+    public int? Width { get; set; }
+    public int? Height { get; set; }
+    public long? DurationMs { get; set; }
 }
 
 public sealed class FileProgressPayload

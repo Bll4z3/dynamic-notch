@@ -17,6 +17,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Reconnect in the background after the phone restarts (only if paired and the setting is on). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Phase 7: while files move, the service also declares type dataSync (a user-started transfer). Android 15+ allows
+         it 6 h a day; past that the service carries on as remoteMessaging only (service/LinkService.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Android 8–9 only: files from the PC are written to Download/Notch Link directly (Android 10+ uses MediaStore,
+         which needs no permission). Without it they go to the app's own Downloads folder. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:name=".NotchLinkApp"
@@ -50,10 +58,23 @@
         <service
             android:name=".service.LinkService"
             android:exported="false"
-            android:foregroundServiceType="remoteMessaging" />
+            android:foregroundServiceType="remoteMessaging|dataSync" />
         <receiver
             android:name=".notify.ReplyReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".notify.TransferReceiver"
+            android:exported="false" />
+        <!-- Opens files received on Android 8–9 (file paths) in other apps. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <receiver
             android:name=".service.BootReceiver"
             android:exported="false">

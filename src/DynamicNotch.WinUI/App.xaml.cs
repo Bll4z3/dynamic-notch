@@ -284,6 +284,15 @@ public partial class App : Application
             activity.Show(new Activity(ActivityKind.PhoneMessage, name, Level: phoneBurst, Subtitle: PhoneViewModel.Preview(m),
                 Key: "phone-message", OnClick: () => _window?.OpenFeature(PageId.Phone)));
         };
+        // A file from the phone was saved to Downloads\Notch Link: it goes on the Shelf too, and (thread not on screen) a pill says so.
+        vm.Phone.FileReceived += (t, name, onScreen) =>
+        {
+            if (t.Path != null) vm.Shelf.AddPaths(new[] { t.Path });
+            if (onScreen) return;
+            phoneBurst = activity.Current is { Kind: ActivityKind.PhoneMessage } ? phoneBurst + 1 : 1;
+            activity.Show(new Activity(ActivityKind.PhoneMessage, name, Level: phoneBurst, Subtitle: "Received " + t.Name,
+                Key: "phone-message", OnClick: () => _window?.OpenFeature(PageId.Phone)));
+        };
         vm.Phone.OpenSettingsRequested += () => { settingsVm.SelectNotchLink(); Views.SettingsWindow.ShowSingle(settingsVm); };
         // Pages switched off in Settings stop their listeners; switching them back on restarts them.
         clipboard.SetListening(pages.IsEnabled(PageId.Clipboard));

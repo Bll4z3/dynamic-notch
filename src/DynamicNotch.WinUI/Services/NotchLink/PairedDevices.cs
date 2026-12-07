@@ -76,6 +76,21 @@ public sealed class PairedDevices
         return ok;
     }
 
+    /// <summary>
+    /// The device a token belongs to, or null (file requests carry only the Bearer token, protocol.md §8). Compares the
+    /// hash against every paired phone in constant time; doesn't touch last seen or the file.
+    /// </summary>
+    public string? Resolve(string? token)
+    {
+        if (string.IsNullOrEmpty(token) || token.Length > 256) return null;
+        var given = Convert.FromHexString(Hash(token));
+        string? found = null;
+        lock (_gate)
+            foreach (var d in _devices)
+                if (CryptographicOperations.FixedTimeEquals(given, Convert.FromHexString(d.TokenHash))) found = d.DeviceId;
+        return found;
+    }
+
     public bool IsPaired(string deviceId)
     {
         lock (_gate) return _devices.Any(d => d.DeviceId == deviceId);

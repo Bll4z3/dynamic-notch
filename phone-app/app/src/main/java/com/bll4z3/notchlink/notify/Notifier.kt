@@ -21,6 +21,10 @@ import com.bll4z3.notchlink.data.RowKinds
 import com.bll4z3.notchlink.link.LinkRepository
 import com.bll4z3.notchlink.link.LinkState
 import com.bll4z3.notchlink.link.MessageNotifier
+import com.bll4z3.notchlink.data.TransferEntity
+import com.bll4z3.notchlink.link.FileTransfers
+import com.bll4z3.notchlink.link.TransferNotifier
+import com.bll4z3.notchlink.link.TransferSummary
 
 /**
  * Notch Link's notifications: one conversation notification for messages from the PC (MessagingStyle, with an inline
@@ -30,7 +34,7 @@ class Notifier(
     private val context: Context,
     private val link: LinkRepository,
     private val dao: ChatDao,
-) : MessageNotifier {
+) : MessageNotifier, TransferNotifier {
     private val nm = NotificationManagerCompat.from(context)
     private val me = Person.Builder().setName("You").build()
 
@@ -47,6 +51,11 @@ class Notifier(
             NotificationChannelCompat.Builder(CHANNEL_CONNECTION, NotificationManagerCompat.IMPORTANCE_MIN)
                 .setName("Connection")
                 .setDescription("The small notification shown while Notch Link stays connected in the background.")
+                .setShowBadge(false)
+                .build(),
+            NotificationChannelCompat.Builder(CHANNEL_TRANSFERS, NotificationManagerCompat.IMPORTANCE_LOW)
+                .setName("File transfers")
+                .setDescription("Progress while files move to or from your PC, and files received from it.")
                 .setShowBadge(false)
                 .build(),
         ))
@@ -149,6 +158,57 @@ class Notifier(
             .build()
     }
 
+    // ---- File transfers ---------------------------------------------------------------------------------------
+
+    /** The service's notification while files move: what, how far, and Cancel. */
+    fun transferNotification(s: TransferSummary): Notification {
+        val title = when {
+            s.count > 1 -> "${s.count} files · ${if (s.sending && s.receiving) "sending and receiving" else if (s.sending) "sending" else "receiving"}"
+            s.sending -> "Sending ${s.name}"
+            else -> "Receiving ${s.name}"
+        }
+        val percent = if (s.size > 0) (s.bytes * 100 / s.size).toInt().coerceIn(0, 100) else 0
+        val sizes = android.text.format.Formatter.formatShortFileSize(context, s.bytes) + " of " +
+            android.text.format.Formatter.formatShortFileSize(context, s.size)
+        val cancel = NotificationCompat.Action.Builder(R.drawable.ic_close, "Cancel", TransferReceiver.cancelAllIntent(context)).build()
+        return NotificationCompat.Builder(context, CHANNEL_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_stat_link)
+            .setContentTitle(title)
+            .setContentText(sizes)
+            .setProgress(100, percent, s.bytes == 0L)
+            .setContentIntent(openApp())
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .addAction(cancel)
+            .build()
+    }
+
+    /** A file from the PC was saved: tap opens it. Quiet (the message itself already notified). */
+    override fun fileReceived(t: TransferEntity) {
+        if (!canPost()) return
+        val open = (context.applicationContext as com.bll4z3.notchlink.NotchLinkApp).transfers.openIntent(t)
+        val tap = open?.let {
+            PendingIntent.getActivity(context, t.fileId.hashCode(), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        } ?: openApp()
+        val n = NotificationCompat.Builder(context, CHANNEL_TRANSFERS)
+            .setSmallIcon(R.drawable.ic_stat_link)
+            .setContentTitle("Received ${t.name}")
+            .setContentText("Saved to Downloads/${FileTransfers.FOLDER}")
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+        try {
+            nm.notify(ID_RECEIVED, n)
+        } catch (e: SecurityException) {
+        }
+    }
+
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         context, 0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -158,8 +218,10 @@ class Notifier(
     companion object {
         const val CHANNEL_MESSAGES = "messages"
         const val CHANNEL_CONNECTION = "connection"
+        const val CHANNEL_TRANSFERS = "transfers"
         const val ID_MESSAGES = 1
         const val ID_CONNECTION = 2
+        const val ID_RECEIVED = 3
         private const val MAX_LINES = 25
 
         /** How a message reads in a notification or a preview. */

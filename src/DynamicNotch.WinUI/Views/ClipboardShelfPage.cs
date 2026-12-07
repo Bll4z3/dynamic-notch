@@ -34,6 +34,7 @@ public sealed class ClipboardShelfPage : Grid
     private readonly Dictionary<ClipItemViewModel, ClipTile> _clipTiles = new();
     private readonly Dictionary<ShelfItemViewModel, FrameworkElement> _shelfTiles = new();
     private readonly DropZone _drop;
+    private readonly SendStrip _send;
     private readonly DispatcherQueueTimer _previewDelay, _previewGrace;
     private (ClipItemViewModel item, FrameworkElement tile)? _pendingPreview;
     private bool _previewOpen, _pressing;
@@ -76,6 +77,9 @@ public sealed class ClipboardShelfPage : Grid
         _shelfGrid.ItemHeight = Theme.ShelfTileHeight + Theme.ClipTileMargin.Top + Theme.ClipTileMargin.Bottom;
         shelfBody.Children.Add(_drop);
         shelfBody.Children.Add(scroll);
+        _send = new SendStrip(this);
+        Canvas.SetZIndex(_send, 2);
+        shelfBody.Children.Add(_send);
         _clearAll.SetContent(null, "Clear all");
         _clearAll.Command = _shelf.ClearAllCommand;
         _clearAll.HorizontalAlignment = HorizontalAlignment.Right;
@@ -113,6 +117,11 @@ public sealed class ClipboardShelfPage : Grid
 
     /// <summary>Raised while an outgoing drag is running (the window keeps the notch open).</summary>
     public event Action<bool>? OutgoingDrag;
+
+    /// <summary>The phone a Shelf file can be dropped onto ("Send to …"), or null when there's none (Notch Link).</summary>
+    public Func<string?>? PhoneTarget { get; set; }
+    /// <summary>Sends dropped files to that phone; returns how many went.</summary>
+    public Func<IReadOnlyList<IStorageItem>, Task<int>>? SendToPhone { get; set; }
     /// <summary>Show / move the preview card for this tile (the window positions and animates it).</summary>
     public event Action<ClipItemViewModel, FrameworkElement>? PreviewRequested;
     /// <summary>Hide the preview card.</summary>
@@ -432,6 +441,7 @@ public sealed class ClipboardShelfPage : Grid
             item.Refresh();
             if (!item.Exists) { args.Cancel = true; return; }
             OutgoingDrag?.Invoke(true);
+            if (!item.IsDirectory && PhoneTarget?.Invoke() is { } phone) _send.Show(phone);
             var deferral = args.GetDeferral();
             try
             {
@@ -441,10 +451,10 @@ public sealed class ClipboardShelfPage : Grid
                 args.Data.SetStorageItems(new[] { storage });
                 args.Data.RequestedOperation = DataPackageOperation.Copy | DataPackageOperation.Link | DataPackageOperation.Move;
             }
-            catch { args.Cancel = true; OutgoingDrag?.Invoke(false); }
+            catch { args.Cancel = true; OutgoingDrag?.Invoke(false); _send.Hide(); }
             finally { deferral.Complete(); }
         };
-        tile.DropCompleted += (_, _) => OutgoingDrag?.Invoke(false);
+        tile.DropCompleted += (_, _) => { OutgoingDrag?.Invoke(false); _send.Hide(); };
 
         async void Refresh()
         {
@@ -573,6 +583,128 @@ public sealed class ClipboardShelfPage : Grid
                 _outline.StartAnimation("StrokeDashOffset", a);
             }
             else _outline.StopAnimation("StrokeDashOffset");
+        }
+    }
+
+    // =========================================================================================
+    // Send to phone
+    // =========================================================================================
+    /// <summary>
+    /// "Send to &lt;phone&gt;": a strip that springs up at the bottom of the Shelf while a Shelf file is dragged (only
+    /// with a paired phone). Dropping the file on it sends it to the phone (Notch Link); the strip says "Sent" for a
+    /// beat, then slides away. It handles its own drag events, so the notch's own drop rules (which ignore drags that
+    /// start inside it) don't apply here.
+    /// </summary>
+    private sealed class SendStrip : Grid
+    {
+        private readonly ClipboardShelfPage _page;
+        private readonly Border _back = new();
+        private readonly VectorIcon _icon = new();
+        private readonly TextBlock _label = new();
+        private readonly CompositionPropertySet _p;
+        private readonly CompSpring _shown, _hot;
+        private readonly DispatcherQueueTimer _linger;
+        private string _phone = "";
+        private bool _visible, _dropping;
+
+        public SendStrip(ClipboardShelfPage page)
+        {
+            _page = page;
+            Height = Theme.PillButtonHeight + Theme.S3;
+            VerticalAlignment = VerticalAlignment.Bottom;
+            Margin = new Thickness(Theme.S1, 0, Theme.S1, Theme.S1);
+            AllowDrop = true;
+            Visibility = Visibility.Collapsed;
+            _back.CornerRadius = Theme.Radius;
+            _back.Background = Theme.AccentGradientBrush;
+            _back.BorderBrush = Theme.AccentBorderBrush;
+            _back.BorderThickness = new Thickness(1);
+            Children.Add(_back);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            _icon.Data = Icons.Phone;
+            _icon.Size = Theme.IconSmall;
+            _icon.Foreground = Theme.OnAccentBrush;
+            _icon.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(_icon);
+            _label.FontFamily = Theme.FontSemiBold;
+            _label.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            _label.FontSize = Theme.FontBody;
+            _label.Foreground = Theme.OnAccentBrush;
+            _label.Margin = Theme.GapLeftS2;
+            _label.VerticalAlignment = VerticalAlignment.Center;
+            _label.TextTrimming = TextTrimming.CharacterEllipsis;
+            row.Children.Add(_label);
+            Children.Add(row);
+
+            // Rises from below and fades in; grows a touch while a file hovers over it.
+            var v = Anim.VisualOf(this, translation: true);
+            var c = v.Compositor;
+            _p = c.CreatePropertySet();
+            _shown = new CompSpring(_p, "s", PhoneMotion.Arrive, 0);
+            _hot = new CompSpring(_p, "h", Motion.Hover, 0);
+            v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.s, 0, 1)", ("p", _p)));
+            v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.s) * 16, 0)", ("p", _p)));
+            v.StartAnimation("Scale", Anim.Expr(c, "Vector3(1 + 0.03 * p.h, 1 + 0.03 * p.h, 1)", ("p", _p)));
+            SizeChanged += (_, e) => v.CenterPoint = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
+
+            _linger = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _linger.IsRepeating = false;
+            _linger.Interval = TimeSpan.FromMilliseconds(1100);
+            _linger.Tick += (_, _) => { _linger.Stop(); Hide(); };
+
+            DragEnter += (_, e) => { Accept(e); _hot.SetTarget(1, Motion.Hover); };
+            DragOver += (_, e) => Accept(e);
+            DragLeave += (_, e) => { _hot.SetTarget(0, Motion.Hover); e.Handled = true; };
+            Drop += OnDrop;
+        }
+
+        public void Show(string phone)
+        {
+            _linger.Stop();
+            _phone = phone;
+            _icon.Data = Icons.Phone;
+            _label.Text = $"Send to {phone}";
+            _visible = true;
+            Visibility = Visibility.Visible;
+            if (PhoneMotion.Plain) _shown.Snap(1); else { _shown.Snap(0); _shown.SetTarget(1, PhoneMotion.Arrive); }
+        }
+
+        /// <summary>Slides away (unless it's still showing "Sent", which hides it itself).</summary>
+        public void Hide()
+        {
+            if (!_visible || _linger.IsRunning || _dropping) return;
+            _visible = false;
+            _hot.SetTarget(0, Motion.Hover);
+            if (PhoneMotion.Plain) { _shown.Snap(0); Visibility = Visibility.Collapsed; return; }
+            _shown.SetTarget(0, Motion.FadeOut);
+            var hide = DispatcherQueue.CreateTimer();
+            hide.IsRepeating = false;
+            hide.Interval = PhoneMotion.Ms(PhoneMotion.GlideMs);
+            hide.Tick += (_, _) => { hide.Stop(); if (!_visible) Visibility = Visibility.Collapsed; };
+            hide.Start();
+        }
+
+        private static void Accept(DragEventArgs e)
+        {
+            e.AcceptedOperation = e.DataView.Contains(StandardDataFormats.StorageItems) ? DataPackageOperation.Copy : DataPackageOperation.None;
+            e.DragUIOverride.IsCaptionVisible = false;
+            e.Handled = true;
+        }
+
+        private async void OnDrop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            _hot.SetTarget(0, Motion.Hover);
+            if (_page.SendToPhone is not { } send || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            _dropping = true; // the drag source finishing meanwhile mustn't hide the strip before it says "Sent"
+            var deferral = e.GetDeferral();
+            int sent = 0;
+            try { sent = await send((await e.DataView.GetStorageItemsAsync()).ToList()); }
+            catch (Exception ex) { App.LogError(ex); }
+            finally { deferral.Complete(); _dropping = false; }
+            _icon.Data = sent > 0 ? Icons.Check : Icons.Alert;
+            _label.Text = sent > 0 ? $"Sent to {_phone}" : "Couldn't send";
+            _linger.Start();
         }
     }
 }

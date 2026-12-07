@@ -52,8 +52,8 @@ public sealed partial class NotchWindow
     private bool _pickingFiles;
 
     /// <summary>
-    /// The + in the Phone page's message bar: the Windows file picker (several files at once), each queued like a
-    /// dropped file (pending until Phase 7 sends it).
+    /// The + in the Phone page's message bar: the Windows file picker (several files at once), each sent like a
+    /// dropped file.
     /// </summary>
     private async Task PickFilesAsync()
     {
@@ -70,13 +70,7 @@ public sealed partial class NotchWindow
             picker.FileTypeFilter.Add("*");
             WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
             var files = await picker.PickMultipleFilesAsync();
-            foreach (var file in files)
-            {
-                if (string.IsNullOrEmpty(file.Path)) continue;
-                var props = await file.GetBasicPropertiesAsync();
-                string mime = string.IsNullOrEmpty(file.ContentType) ? "application/octet-stream" : file.ContentType;
-                await Vm.Phone.QueueFileAsync(file.Path, (long)props.Size, mime);
-            }
+            await SendFilesToPhoneAsync(files);
         }
         catch (Exception ex) { App.LogError(ex); }
         finally
@@ -88,22 +82,25 @@ public sealed partial class NotchWindow
         }
     }
 
-    /// <summary>Queues the dropped files on the Phone page as pending file messages (Phase 7 sends them). Folders are skipped.</summary>
+    /// <summary>Sends the files dropped on the Phone page to the phone. Folders are skipped.</summary>
     private async Task DropOnPhoneAsync(DragEventArgs e)
     {
         var deferral = e.GetDeferral();
-        try
-        {
-            var items = await e.DataView.GetStorageItemsAsync();
-            foreach (var file in items.OfType<StorageFile>())
-            {
-                if (string.IsNullOrEmpty(file.Path)) continue;
-                var props = await file.GetBasicPropertiesAsync();
-                string mime = string.IsNullOrEmpty(file.ContentType) ? "application/octet-stream" : file.ContentType;
-                await Vm.Phone.QueueFileAsync(file.Path, (long)props.Size, mime);
-            }
-        }
+        try { await SendFilesToPhoneAsync(await e.DataView.GetStorageItemsAsync()); }
         catch (Exception ex) { App.LogError(ex); }
         finally { deferral.Complete(); }
+    }
+
+    /// <summary>Sends files (not folders) to the Phone page's phone. Returns how many went.</summary>
+    private async Task<int> SendFilesToPhoneAsync(IEnumerable<IStorageItem> items)
+    {
+        int sent = 0;
+        foreach (var file in items.OfType<StorageFile>())
+        {
+            if (string.IsNullOrEmpty(file.Path)) continue;
+            string mime = string.IsNullOrEmpty(file.ContentType) ? "application/octet-stream" : file.ContentType;
+            if (await Vm.Phone.QueueFileAsync(file.Path, mime)) sent++;
+        }
+        return sent;
     }
 }

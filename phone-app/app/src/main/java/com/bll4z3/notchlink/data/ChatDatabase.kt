@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
@@ -13,6 +14,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -76,11 +79,77 @@ data class SeenIdEntity(
     val at: Long,
 )
 
+/**
+ * Where a file transfer stands (Phase 7). Mine: preparing (hashing, making the preview) → offered (waiting for the PC's
+ * accepted) → transferring → done. The PC's: transferring (accepted, downloading) → done. Either may end failed or
+ * cancelled.
+ */
+object TransferStates {
+    const val PREPARING = "preparing"
+    const val OFFERED = "offered"
+    const val TRANSFERRING = "transferring"
+    const val DONE = "done"
+    const val FAILED = "failed"
+    const val CANCELLED = "cancelled"
+
+    fun isFinal(state: String) = state == DONE || state == FAILED || state == CANCELLED
+}
+
+/**
+ * A file going to or coming from the PC (protocol.md §8). Live progress isn't written here on every chunk (that would
+ * reload the thread's pages): it lives in memory ([com.bll4z3.notchlink.link.FileTransfers.live]); [bytes] is a
+ * checkpoint.
+ */
+@Entity(tableName = "transfers", primaryKeys = ["fileId", "fromMe"])
+data class TransferEntity(
+    val fileId: String,
+    val fromMe: Boolean,
+    /** The file_offer envelope's id and ts (resent unchanged; the PC's de-duplication key). */
+    val offerId: String,
+    val offerTs: Long,
+    val name: String,
+    val size: Long,
+    val mime: String? = null,
+    val sha256: String? = null,
+    /** JPEG preview (≤ 32 KiB): made here for my files, sent by the PC for its own. */
+    val thumb: ByteArray? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMs: Long? = null,
+    /** Mine: the picked file (content URI). */
+    val sourceUri: String? = null,
+    /** The PC's: where it's saved (a MediaStore Downloads URI, or a file path on Android 8–9). */
+    val destUri: String? = null,
+    val bytes: Long = 0,
+    val state: String,
+    val reason: String? = null,
+    val createdAt: Long,
+) {
+    val active get() = !TransferStates.isFinal(state)
+    override fun equals(other: Any?) = other is TransferEntity && other.fileId == fileId && other.fromMe == fromMe &&
+        other.state == state && other.bytes == bytes && other.destUri == destUri && other.size == size &&
+        other.reason == reason && (other.thumb?.size ?: -1) == (thumb?.size ?: -1) && other.sha256 == sha256
+    override fun hashCode() = fileId.hashCode() * 31 + state.hashCode()
+}
+
+/** A row of the thread: the message, and its file's transfer if it has one. */
+data class ThreadRow(
+    @Embedded val m: MessageEntity,
+    @Embedded(prefix = "t_") val t: TransferEntity?,
+)
+
 @Dao
 interface ChatDao {
     // ---- Messages ----
-    @Query("SELECT * FROM messages ORDER BY sortAt DESC, rowid DESC")
-    fun pages(): PagingSource<Int, MessageEntity>
+    @Query(
+        "SELECT m.*, t.fileId AS t_fileId, t.fromMe AS t_fromMe, t.offerId AS t_offerId, t.offerTs AS t_offerTs, " +
+            "t.name AS t_name, t.size AS t_size, t.mime AS t_mime, t.sha256 AS t_sha256, t.thumb AS t_thumb, " +
+            "t.width AS t_width, t.height AS t_height, t.durationMs AS t_durationMs, t.sourceUri AS t_sourceUri, " +
+            "t.destUri AS t_destUri, t.bytes AS t_bytes, t.state AS t_state, t.reason AS t_reason, t.createdAt AS t_createdAt " +
+            "FROM messages m LEFT JOIN transfers t ON t.fileId = m.fileId AND t.fromMe = m.fromMe " +
+            "ORDER BY m.sortAt DESC, m.rowid DESC",
+    )
+    fun pages(): PagingSource<Int, ThreadRow>
 
     @Query("SELECT * FROM messages WHERE id = :id")
     suspend fun message(id: String): MessageEntity?
@@ -121,12 +190,12 @@ interface ChatDao {
     @Query("DELETE FROM outbox WHERE seq = :seq")
     suspend fun dequeue(seq: Long)
 
-    /** Messages leave the queue when their delivered (or read) ack arrives. */
-    @Query("DELETE FROM outbox WHERE type = 'message' AND envelopeId IN (:ids)")
+    /** Messages and file offers leave the queue when their delivered (or read) ack arrives. */
+    @Query("DELETE FROM outbox WHERE type IN ('message', 'file_offer') AND envelopeId IN (:ids)")
     suspend fun delivered(ids: List<String>)
 
-    /** A message deleted while still queued is not sent. */
-    @Query("DELETE FROM outbox WHERE type = 'message' AND envelopeId = :id")
+    /** A message (or file offer) deleted or cancelled while still queued is not sent. */
+    @Query("DELETE FROM outbox WHERE type IN ('message', 'file_offer') AND envelopeId = :id")
     suspend fun unqueue(id: String)
 
     @Query("DELETE FROM outbox")
@@ -145,6 +214,43 @@ interface ChatDao {
 
     @Query("DELETE FROM seen_ids")
     suspend fun clearSeen()
+
+    // ---- Transfers (Phase 7) ----
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTransfer(t: TransferEntity): Long
+
+    @androidx.room.Update
+    suspend fun updateTransfer(t: TransferEntity)
+
+    @Query("SELECT * FROM transfers WHERE fileId = :fileId AND fromMe = :fromMe")
+    suspend fun transfer(fileId: String, fromMe: Boolean): TransferEntity?
+
+    @Query("SELECT * FROM messages WHERE fileId = :fileId AND fromMe = :fromMe LIMIT 1")
+    suspend fun messageForFile(fileId: String, fromMe: Boolean): MessageEntity?
+
+    @Query("SELECT * FROM transfers WHERE fromMe = 0 AND offerId = :offerId")
+    suspend fun incomingOffer(offerId: String): TransferEntity?
+
+    @Query("SELECT * FROM transfers WHERE state NOT IN ('done', 'failed', 'cancelled') ORDER BY createdAt")
+    suspend fun activeTransfers(): List<TransferEntity>
+
+    @Query("DELETE FROM transfers")
+    suspend fun clearTransfers()
+
+    /** A file of mine is ready: its transfer moves to offered, and the offer then the message join the queue, in order. */
+    @Transaction
+    suspend fun offerReady(t: TransferEntity, offer: OutboxEntity, message: OutboxEntity) {
+        updateTransfer(t)
+        enqueue(offer)
+        enqueue(message)
+    }
+
+    /** A picked file shows at once (preparing); it's queued once hashed ([offerReady]). */
+    @Transaction
+    suspend fun insertOutgoingFile(m: MessageEntity, t: TransferEntity) {
+        insertTransfer(t)
+        insertMessage(m)
+    }
 
     /** A new message from this phone: shown at once and queued, in one step (so a crash can't lose either). */
     @Transaction
@@ -177,17 +283,35 @@ interface ChatDao {
         deleteAllMessages()
         clearOutbox()
         clearSeen()
+        clearTransfers()
     }
 }
 
-@Database(entities = [MessageEntity::class, OutboxEntity::class, SeenIdEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [MessageEntity::class, OutboxEntity::class, SeenIdEntity::class, TransferEntity::class],
+    version = 2,
+    exportSchema = false,
+)
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun chat(): ChatDao
 
     companion object {
         const val FILE_NAME = "notch-link-chat.db"
 
+        /** Phase 7: file transfers. */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `transfers` (`fileId` TEXT NOT NULL, `fromMe` INTEGER NOT NULL, " +
+                        "`offerId` TEXT NOT NULL, `offerTs` INTEGER NOT NULL, `name` TEXT NOT NULL, `size` INTEGER NOT NULL, " +
+                        "`mime` TEXT, `sha256` TEXT, `thumb` BLOB, `width` INTEGER, `height` INTEGER, `durationMs` INTEGER, " +
+                        "`sourceUri` TEXT, `destUri` TEXT, `bytes` INTEGER NOT NULL, `state` TEXT NOT NULL, `reason` TEXT, " +
+                        "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`fileId`, `fromMe`))",
+                )
+            }
+        }
+
         fun open(context: Context): ChatDatabase =
-            Room.databaseBuilder(context, ChatDatabase::class.java, FILE_NAME).build()
+            Room.databaseBuilder(context, ChatDatabase::class.java, FILE_NAME).addMigrations(MIGRATION_1_2).build()
     }
 }

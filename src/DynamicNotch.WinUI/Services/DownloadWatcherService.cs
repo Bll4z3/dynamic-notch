@@ -163,7 +163,8 @@ public sealed class DownloadWatcherService : IDisposable
     // ---- Known folder ------------------------------------------------------------------------------
     private static readonly Guid DownloadsId = new("374DE290-123F-4565-9164-39C4925E467B");
 
-    private static string? KnownDownloadsFolder()
+    /// <summary>The user's Downloads folder (wherever it was moved to), or null. Also used by Notch Link for received files.</summary>
+    internal static string? KnownDownloadsFolder()
     {
         try
         {

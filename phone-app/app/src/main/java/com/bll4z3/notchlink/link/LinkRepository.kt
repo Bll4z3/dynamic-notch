@@ -62,7 +62,7 @@ sealed interface LinkState {
 interface LinkListener {
     /** hello_ok arrived on connection [connection]: send the offline queue (protocol.md §9). */
     fun onAuthenticated(connection: Int)
-    /** A `message`, `ack` or `typing` from the PC, in the order they arrived. */
+    /** A `message`, `ack`, `typing`, `file_offer`, `file_progress` (or a file error) from the PC, in arrival order. */
     fun onEnvelope(e: Envelope)
     /** A new pairing was stored. */
     fun onPaired(pc: PairedPc)
@@ -120,6 +120,7 @@ class LinkRepository(
     @Volatile private var authenticated = false
     private var address = ""
     private var host = ""
+    private var port = ProtocolInfo.PORT
 
     /** Wakes the reconnect loop early: the network changed, so try again now instead of waiting out the backoff. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -272,6 +273,35 @@ class LinkRepository(
     fun liveConnection(): Int? = synchronized(lock) { if (authenticated && socket != null) generation else null }
 
     /**
+     * `https://<pc>:<port>` of the live, authenticated connection (file bytes go there, protocol.md §8), or null when
+     * not connected.
+     */
+    fun liveBaseUrl(): String? = synchronized(lock) {
+        if (!authenticated || socket == null) return null
+        val hostPart = if (host.contains(':')) "[$host]" else host
+        "https://$hostPart:$port"
+    }
+
+    private val fileClients = mutableMapOf<String, OkHttpClient>()
+
+    /**
+     * An HTTPS client for file requests to the paired PC: the same pinned certificate as the WebSocket, with read and
+     * write timeouts (a stalled transfer fails and is resumed instead of hanging). Null when not paired.
+     */
+    fun fileClient(): OkHttpClient? {
+        val pc = _paired.value ?: return null
+        return synchronized(fileClients) {
+            fileClients.getOrPut(pc.fingerprint) {
+                val pinned = synchronized(clients) { clients.getOrPut(pc.fingerprint) { PinnedTls.client(baseClient, pc.fingerprint) } }
+                pinned.newBuilder().readTimeout(30, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).build()
+            }
+        }
+    }
+
+    /** The device token for file requests (Bearer), or null when not paired. */
+    fun token(): String? = _paired.value?.token
+
+    /**
      * Sends [e] on connection [connection] (from [liveConnection]) if it is still the live, authenticated one.
      * True when it was handed to the socket.
      */
@@ -367,6 +397,7 @@ class LinkRepository(
                 gen = generation
                 address = "$h:$port"
                 host = h
+                this.port = port
                 this.mode = mode
                 authenticated = false
                 probeSince = 0L
@@ -518,11 +549,17 @@ class LinkRepository(
                 }
                 MessageTypes.PING -> send(Envelope.create(MessageTypes.PONG, PongPayload(re = e.id)))
                 MessageTypes.PONG -> Unit
-                MessageTypes.MESSAGE, MessageTypes.ACK, MessageTypes.TYPING ->
+                MessageTypes.MESSAGE, MessageTypes.ACK, MessageTypes.TYPING, MessageTypes.FILE_OFFER, MessageTypes.FILE_PROGRESS ->
                     if (authenticated) listener?.onEnvelope(e)
-                MessageTypes.ERROR -> receiveError(e.payloadAs())
+                MessageTypes.ERROR -> {
+                    val err = e.payloadAs<ErrorPayload>()
+                    // A refused file (file_rejected) is the chat's business; anything else is the connection's.
+                    if (err.code == ErrorCodes.FILE_REJECTED || err.code == ErrorCodes.FILE_NOT_FOUND) {
+                        if (authenticated) listener?.onEnvelope(e)
+                    } else receiveError(err)
+                }
                 MessageTypes.UNPAIR -> Unit // the PC closes with 4000 right after (handled in closed())
-                MessageTypes.STATUS, MessageTypes.FILE_OFFER, MessageTypes.FILE_PROGRESS -> Unit // later phases
+                MessageTypes.STATUS -> Unit // phone → PC only
                 else -> send(Envelope.create(MessageTypes.ERROR, ErrorPayload(re = e.id, code = ErrorCodes.UNKNOWN_TYPE, message = "Unknown type \"${e.type}\"")))
             }
         } catch (ex: Exception) {

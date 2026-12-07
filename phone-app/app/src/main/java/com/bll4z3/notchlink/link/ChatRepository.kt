@@ -10,12 +10,14 @@ import com.bll4z3.notchlink.data.Delivery
 import com.bll4z3.notchlink.data.MessageEntity
 import com.bll4z3.notchlink.data.OutboxEntity
 import com.bll4z3.notchlink.data.RowKinds
+import com.bll4z3.notchlink.data.ThreadRow
 import com.bll4z3.notchlink.protocol.AckPayload
 import com.bll4z3.notchlink.protocol.AckStates
 import com.bll4z3.notchlink.protocol.ChatMessagePayload
 import com.bll4z3.notchlink.protocol.Envelope
 import com.bll4z3.notchlink.protocol.ErrorCodes
 import com.bll4z3.notchlink.protocol.ErrorPayload
+import com.bll4z3.notchlink.protocol.FileProgressPayload
 import com.bll4z3.notchlink.protocol.MessageKinds
 import com.bll4z3.notchlink.protocol.MessageTypes
 import com.bll4z3.notchlink.protocol.TypingPayload
@@ -50,6 +52,8 @@ class ChatRepository(
     private val settings: AppSettings,
     private val notifier: MessageNotifier,
     private val scope: CoroutineScope,
+    /** File transfers (Phase 7): offers and progress go there; it uses this chat's queue. */
+    val transfers: FileTransfers,
 ) : LinkListener {
     private val _pcTyping = MutableStateFlow(false)
     private val _chatVisible = MutableStateFlow(false)
@@ -83,16 +87,26 @@ class ChatRepository(
             }
         }
         scope.launch { prune() }
+        transfers.host = object : TransferHost {
+            override suspend fun flush() = this@ChatRepository.flush()
+            override fun nextSortAt() = this@ChatRepository.nextSortAt()
+            override fun sendNow(e: Envelope) = this@ChatRepository.sendNow(e)
+            override val chatVisible get() = _chatVisible.value
+        }
+        transfers.start()
     }
 
     /** The thread, newest first, in pages for scroll-back. */
-    fun pages(): Flow<PagingData<MessageEntity>> =
+    fun pages(): Flow<PagingData<ThreadRow>> =
         Pager(PagingConfig(pageSize = 40, prefetchDistance = 20, enablePlaceholders = false)) { dao.pages() }.flow
 
     // ---- LinkListener -----------------------------------------------------------------------------------------
 
     override fun onAuthenticated(connection: Int) {
-        scope.launch { flush() }
+        scope.launch {
+            flush()
+            transfers.onConnected() // unfinished files carry on (protocol.md §8)
+        }
     }
 
     override fun onEnvelope(e: Envelope) {
@@ -104,6 +118,7 @@ class ChatRepository(
             flushLock.withLock {
                 // A different PC starts a fresh thread; re-pairing with the same PC keeps the history.
                 if (settings.historyPcId != pc.pcId) {
+                    transfers.stopAll()
                     dao.wipe()
                     settings.historyPcId = pc.pcId
                 }
@@ -114,6 +129,7 @@ class ChatRepository(
     override fun onForgotten() {
         _pcTyping.value = false
         notifier.clear()
+        transfers.stopAll()
         // The token is gone: nothing queued can be sent any more. The thread itself stays until a different PC is paired.
         scope.launch { flushLock.withLock { dao.clearOutbox() } }
     }
@@ -194,13 +210,20 @@ class ChatRepository(
         sendRead(ids)
     }
 
-    suspend fun delete(id: String) = dao.delete(id)
+    /** Deletes a message here; a file still moving is cancelled first (a received file stays in Downloads). */
+    suspend fun delete(id: String) {
+        val m = dao.message(id)
+        if (m?.kind == RowKinds.FILE && m.fileId != null) transfers.cancel(m.fileId, m.fromMe)
+        dao.delete(id)
+    }
 
     /** Deletes the whole thread on this phone (and anything still queued). Seen ids stay, so nothing comes back. */
     suspend fun clearHistory() {
+        transfers.cancelAll()
         flushLock.withLock {
             dao.deleteAllMessages()
             dao.clearOutbox()
+            dao.clearTransfers()
         }
         notifier.clear()
     }
@@ -224,6 +247,9 @@ class ChatRepository(
                 }
             }
             MessageTypes.TYPING -> setPcTyping(e.payloadAs<TypingPayload>().active)
+            MessageTypes.FILE_OFFER -> transfers.onOffer(e)
+            MessageTypes.FILE_PROGRESS -> transfers.onProgress(e.payloadAs<FileProgressPayload>())
+            MessageTypes.ERROR -> Log.w(TAG, "PC refused a file: ${e.payloadAs<ErrorPayload>().message}")
         }
     }
 
@@ -288,7 +314,7 @@ class ChatRepository(
         }
     }
 
-    private fun sendNow(e: Envelope): Boolean {
+    fun sendNow(e: Envelope): Boolean {
         val connection = link.liveConnection() ?: return false
         return link.sendOn(connection, e)
     }
@@ -297,7 +323,7 @@ class ChatRepository(
 
     /** This phone's clock, but never at or before the previous row, so the order is stable within a session. */
     @Synchronized
-    private fun nextSortAt(): Long {
+    fun nextSortAt(): Long {
         lastSortAt = maxOf(System.currentTimeMillis(), lastSortAt + 1)
         return lastSortAt
     }

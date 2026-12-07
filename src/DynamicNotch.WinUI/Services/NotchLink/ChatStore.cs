@@ -4,7 +4,10 @@ using Microsoft.Data.Sqlite;
 
 namespace DynamicNotch.NotchLink;
 
-/// <summary>Where a chat item stands. Outgoing: queued → sent → delivered → read (pending_file until Phase 7). Incoming: received → read.</summary>
+/// <summary>
+/// Where a chat item stands. Outgoing: queued → sent → delivered → read; a file waits as pending_file while it's being
+/// prepared (hashed, previewed), then becomes queued. Incoming: received → read.
+/// </summary>
 public static class ChatStates
 {
     public const string Queued = "queued", Sent = "sent", Delivered = "delivered", Read = "read";
@@ -34,11 +37,13 @@ public sealed class ChatMessage
     public string? FileName { get; init; }
     public long? FileSize { get; init; }
     public string? Mime { get; init; }
-    /// <summary>Local path of a file dropped on the Phone page, waiting for Phase 7 to send it.</summary>
+    /// <summary>Outgoing file: the local path it's sent from.</summary>
     public string? FilePath { get; init; }
     /// <summary>The sender's clock (envelope ts), Unix ms. For display.</summary>
     public long Ts { get; init; }
     public string State { get; set; } = ChatStates.Received;
+    /// <summary>A file's transfer (progress, saved path, preview), or null if there is none (text, or an old file message).</summary>
+    public TransferInfo? Transfer { get; set; }
 
     public ChatMessagePayload ToPayload() => new()
     {
@@ -74,7 +79,7 @@ public sealed class ChatMessage
         return new ChatMessage { Id = id, DeviceId = deviceId, Outgoing = true, Kind = MessageKinds.Text, Text = text, Ts = ts, State = ChatStates.Queued };
     }
 
-    /// <summary>A file dropped on the Phone page: shown as pending until Phase 7 sends it.</summary>
+    /// <summary>A file to send (dropped on the Phone page or picked): pending_file while it's prepared.</summary>
     public static ChatMessage ComposeFile(string deviceId, string path, long size, string mime) => new()
     {
         Id = Guid.NewGuid().ToString(), DeviceId = deviceId, Outgoing = true, Kind = MessageKinds.File,
@@ -95,8 +100,15 @@ public sealed class ChatMessage
 public sealed class ChatStore : IDisposable
 {
     public const string FileName = "notch-link-chat.db";
-    private const int SchemaVersion = 1;
-    private const string Columns = "rowid, id, deviceId, outgoing, kind, text, url, title, fileId, fileName, fileSize, mime, filePath, ts, state";
+    private const int SchemaVersion = 2;
+    // A message plus its file's transfer, if any (LEFT JOIN on the same phone, direction and fileId).
+    private const string Columns =
+        "m.rowid, m.id, m.deviceId, m.outgoing, m.kind, m.text, m.url, m.title, m.fileId, m.fileName, m.fileSize, m.mime, m.filePath, m.ts, m.state, " +
+        "t.state, t.bytes, t.size, t.reason, t.path, t.thumb, t.width, t.height, t.durationMs";
+    private const string FromMessages =
+        "FROM messages m LEFT JOIN transfers t ON t.deviceId = m.deviceId AND t.outgoing = m.outgoing AND t.fileId = m.fileId";
+    private const string TransferColumns =
+        "fileId, offerId, offerTs, deviceId, outgoing, name, size, mime, sha256, thumb, width, height, durationMs, path, stamp, bytes, state, reason, createdAt, offerDelivered";
 
     private readonly object _gate = new();
     private readonly SqliteConnection _db;
@@ -129,8 +141,33 @@ public sealed class ChatStore : IDisposable
                 );
                 CREATE INDEX IF NOT EXISTS messages_thread ON messages (deviceId, deleted);
                 """);
-            Exec($"PRAGMA user_version = {SchemaVersion}");
         }
+        if (version < 2)
+        {
+            // Phase 7: file transfers, either way. Keyed per phone and direction, so a phone can't collide with the PC's ids.
+            Exec("""
+                CREATE TABLE IF NOT EXISTS transfers (
+                    deviceId       TEXT NOT NULL,
+                    outgoing       INTEGER NOT NULL,
+                    fileId         TEXT NOT NULL,
+                    offerId        TEXT NOT NULL,
+                    offerTs        INTEGER NOT NULL,
+                    name           TEXT NOT NULL,
+                    size           INTEGER NOT NULL,
+                    mime           TEXT, sha256 TEXT, thumb BLOB, width INTEGER, height INTEGER, durationMs INTEGER,
+                    path           TEXT, stamp INTEGER,
+                    bytes          INTEGER NOT NULL DEFAULT 0,
+                    state          TEXT NOT NULL,
+                    reason         TEXT,
+                    createdAt      INTEGER NOT NULL,
+                    offerDelivered INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (deviceId, outgoing, fileId)
+                );
+                CREATE INDEX IF NOT EXISTS transfers_offer ON transfers (deviceId, outgoing, offerId);
+                CREATE INDEX IF NOT EXISTS transfers_state ON transfers (state);
+                """);
+        }
+        if (version < SchemaVersion) Exec($"PRAGMA user_version = {SchemaVersion}");
     }
 
     /// <summary>Stores a message from the phone. False if this id was already stored (a resend): don't show it again.</summary>
@@ -147,9 +184,146 @@ public sealed class ChatStore : IDisposable
                 ("$d", deviceId), ("$id", e.Id)) as string ?? "";
             if (existingState.Length > 0) return false;
             message = InsertLocked(message);
+            if (p.Kind == MessageKinds.File && p.FileId != null) message.Transfer = GetTransferLocked(deviceId, false, p.FileId)?.ToInfo();
             return true;
         }
     }
+
+    /// <summary>Stores a file to send: its message (pending_file) and its transfer (preparing), together.</summary>
+    public ChatMessage InsertOutgoingFile(ChatMessage m, FileTransfer t)
+    {
+        ChatMessage stored = m;
+        InTransaction(() =>
+        {
+            InsertTransferLocked(t);
+            stored = InsertLocked(m);
+        });
+        stored.Transfer = t.ToInfo();
+        return stored;
+    }
+
+    // ── Transfers (Phase 7) ───────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Adds a transfer. False if this phone already has one with this fileId and direction.</summary>
+    public bool InsertTransfer(FileTransfer t)
+    {
+        lock (_gate)
+        {
+            if (Scalar("SELECT 1 FROM transfers WHERE deviceId = $d AND outgoing = $o AND fileId = $f",
+                    ("$d", t.DeviceId), ("$o", t.Outgoing ? 1 : 0), ("$f", t.FileId)) != null) return false;
+            InsertTransferLocked(t);
+            return true;
+        }
+    }
+
+    private void InsertTransferLocked(FileTransfer t) =>
+        Exec($"INSERT INTO transfers ({TransferColumns}) VALUES ($f, $oid, $ots, $d, $o, $n, $s, $m, $h, $th, $w, $hh, $dur, $p, $st, $b, $state, $r, $c, $od)",
+            TransferArgs(t));
+
+    private static (string, object?)[] TransferArgs(FileTransfer t) => new (string, object?)[]
+    {
+        ("$f", t.FileId), ("$oid", t.OfferId), ("$ots", t.OfferTs), ("$d", t.DeviceId), ("$o", t.Outgoing ? 1 : 0), ("$n", t.Name),
+        ("$s", t.Size), ("$m", t.Mime), ("$h", t.Sha256), ("$th", t.Thumb), ("$w", t.Width), ("$hh", t.Height), ("$dur", t.DurationMs),
+        ("$p", t.Path), ("$st", t.Stamp), ("$b", t.Bytes), ("$state", t.State), ("$r", t.Reason), ("$c", t.CreatedAt), ("$od", t.OfferDelivered ? 1 : 0),
+    };
+
+    /// <summary>Writes every changing field of a transfer back (size, hash, preview, path, bytes, state…).</summary>
+    public void UpdateTransfer(FileTransfer t)
+    {
+        lock (_gate)
+            Exec("""
+                UPDATE transfers SET size = $s, sha256 = $h, thumb = $th, width = $w, height = $hh, durationMs = $dur, path = $p,
+                    stamp = $st, bytes = $b, state = $state, reason = $r, offerDelivered = $od
+                WHERE deviceId = $d AND outgoing = $o AND fileId = $f
+                """, TransferArgs(t));
+    }
+
+    public FileTransfer? GetTransfer(string deviceId, bool outgoing, string fileId)
+    {
+        lock (_gate) return GetTransferLocked(deviceId, outgoing, fileId);
+    }
+
+    private FileTransfer? GetTransferLocked(string deviceId, bool outgoing, string fileId) =>
+        QueryTransfers($"SELECT {TransferColumns} FROM transfers WHERE deviceId = $d AND outgoing = $o AND fileId = $f",
+            ("$d", deviceId), ("$o", outgoing ? 1 : 0), ("$f", fileId)).FirstOrDefault();
+
+    /// <summary>An incoming offer already stored under this envelope id (a resend).</summary>
+    public FileTransfer? FindIncomingOffer(string deviceId, string offerId)
+    {
+        lock (_gate)
+            return QueryTransfers($"SELECT {TransferColumns} FROM transfers WHERE deviceId = $d AND outgoing = 0 AND offerId = $id",
+                ("$d", deviceId), ("$id", offerId)).FirstOrDefault();
+    }
+
+    /// <summary>Every transfer that isn't finished (any phone, either way), oldest first.</summary>
+    public List<FileTransfer> ActiveTransfers()
+    {
+        lock (_gate)
+            return QueryTransfers($"SELECT {TransferColumns} FROM transfers WHERE state NOT IN ('{TransferStates.Done}', '{TransferStates.Failed}', '{TransferStates.Cancelled}') ORDER BY createdAt");
+    }
+
+    /// <summary>Marks outgoing offers whose delivered ack arrived, so they aren't resent. Ids that aren't offers are ignored.</summary>
+    public void MarkOffersDelivered(string deviceId, IEnumerable<string> ids)
+    {
+        InTransaction(() =>
+        {
+            foreach (var id in ids)
+                Exec("UPDATE transfers SET offerDelivered = 1 WHERE deviceId = $d AND outgoing = 1 AND offerId = $id AND offerDelivered = 0",
+                    ("$d", deviceId), ("$id", id));
+        });
+    }
+
+    /// <summary>Sets an outgoing message's state as is (pending_file → queued once its file is prepared).</summary>
+    public void SetOutgoingState(string deviceId, string id, string state)
+    {
+        lock (_gate)
+            Exec("UPDATE messages SET state = $s WHERE deviceId = $d AND outgoing = 1 AND id = $id", ("$s", state), ("$d", deviceId), ("$id", id));
+    }
+
+    /// <summary>Corrects the size an outgoing file message shows (the file changed between the drop and the hash).</summary>
+    public void SetOutgoingFileSize(string deviceId, string id, long size)
+    {
+        lock (_gate)
+            Exec("UPDATE messages SET fileSize = $s WHERE deviceId = $d AND outgoing = 1 AND id = $id", ("$s", size), ("$d", deviceId), ("$id", id));
+    }
+
+    /// <summary>Outgoing file messages still waiting to be prepared (an interrupted prepare, or Phase 5's pending files).</summary>
+    public List<ChatMessage> PendingFiles()
+    {
+        lock (_gate)
+            return Query($"SELECT {Columns} {FromMessages} WHERE m.outgoing = 1 AND m.deleted = 0 AND m.state = '{ChatStates.PendingFile}' ORDER BY m.rowid");
+    }
+
+    /// <summary>The outgoing message that carries this file.</summary>
+    public ChatMessage? OutgoingFileMessage(string deviceId, string fileId)
+    {
+        lock (_gate)
+            return Query($"SELECT {Columns} {FromMessages} WHERE m.deviceId = $d AND m.outgoing = 1 AND m.fileId = $f LIMIT 1",
+                ("$d", deviceId), ("$f", fileId)).FirstOrDefault();
+    }
+
+    private List<FileTransfer> QueryTransfers(string sql, params (string, object?)[] args)
+    {
+        using var cmd = NewCommand();
+        cmd.CommandText = sql;
+        Bind(cmd, args);
+        var list = new List<FileTransfer>();
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(new FileTransfer
+            {
+                FileId = r.GetString(0), OfferId = r.GetString(1), OfferTs = r.GetInt64(2), DeviceId = r.GetString(3), Outgoing = r.GetInt64(4) != 0,
+                Name = r.GetString(5), Size = r.GetInt64(6), Mime = Str(r, 7), Sha256 = Str(r, 8), Thumb = r.IsDBNull(9) ? null : (byte[])r[9],
+                Width = IntOrNull(r, 10), Height = IntOrNull(r, 11), DurationMs = r.IsDBNull(12) ? null : r.GetInt64(12), Path = Str(r, 13),
+                Stamp = r.IsDBNull(14) ? null : r.GetInt64(14), Bytes = r.GetInt64(15), State = r.GetString(16), Reason = Str(r, 17),
+                CreatedAt = r.GetInt64(18), OfferDelivered = r.GetInt64(19) != 0,
+            });
+        }
+        return list;
+    }
+
+    private static int? IntOrNull(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : (int)r.GetInt64(i);
 
     /// <summary>Stores a message typed on the PC (state queued, or pending_file for a dropped file).</summary>
     public ChatMessage InsertOutgoing(ChatMessage m)
@@ -182,18 +356,22 @@ public sealed class ChatStore : IDisposable
     {
         lock (_gate)
         {
-            var list = Query($"SELECT {Columns} FROM messages WHERE deviceId = $d AND deleted = 0 AND rowid < $before ORDER BY rowid DESC LIMIT $n",
+            var list = Query($"SELECT {Columns} {FromMessages} WHERE m.deviceId = $d AND m.deleted = 0 AND m.rowid < $before ORDER BY m.rowid DESC LIMIT $n",
                 ("$d", deviceId), ("$before", beforeSeq ?? long.MaxValue), ("$n", limit));
             list.Reverse();
             return list;
         }
     }
 
-    /// <summary>The offline queue for a phone: outgoing messages without a delivered ack yet, oldest first.</summary>
+    /// <summary>
+    /// The offline queue for a phone: outgoing messages without a delivered ack yet, oldest first. A file whose transfer
+    /// was cancelled or failed before the phone got it stays out (there's nothing to fetch any more).
+    /// </summary>
     public List<ChatMessage> Queued(string deviceId)
     {
         lock (_gate)
-            return Query($"SELECT {Columns} FROM messages WHERE deviceId = $d AND outgoing = 1 AND state IN ('{ChatStates.Queued}', '{ChatStates.Sent}') ORDER BY rowid",
+            return Query($"SELECT {Columns} {FromMessages} WHERE m.deviceId = $d AND m.outgoing = 1 AND m.state IN ('{ChatStates.Queued}', '{ChatStates.Sent}') " +
+                         $"AND (t.state IS NULL OR t.state NOT IN ('{TransferStates.Cancelled}', '{TransferStates.Failed}')) ORDER BY m.rowid",
                 ("$d", deviceId));
     }
 
@@ -298,6 +476,10 @@ public sealed class ChatStore : IDisposable
                 Text = Str(r, 5), Url = Str(r, 6), Title = Str(r, 7), FileId = Str(r, 8), FileName = Str(r, 9),
                 FileSize = r.IsDBNull(10) ? null : r.GetInt64(10), Mime = Str(r, 11), FilePath = Str(r, 12), Ts = r.GetInt64(13),
                 State = r.GetString(14),
+                Transfer = r.FieldCount > 15 && !r.IsDBNull(15)
+                    ? new TransferInfo(r.GetString(15), r.GetInt64(16), r.GetInt64(17), Str(r, 18), Str(r, 19), r.IsDBNull(20) ? null : (byte[])r[20],
+                        IntOrNull(r, 21), IntOrNull(r, 22), r.IsDBNull(23) ? null : r.GetInt64(23))
+                    : null,
             });
         }
         return list;

@@ -199,6 +199,21 @@ Pairing failures are reported in `pair_result`, not `error`.
 ```
 `fileId` is a UUID v4 chosen by the sender. `sha256` is lowercase hex of the whole file. See section 8.
 
+Optional preview fields (additive, since Phase 7), so the receiver can show a picture before the bytes arrive:
+
+| Field | Meaning |
+|---|---|
+| `thumb` | Base64 (standard, padded) JPEG preview. Longest side ≤ 256 px, ≤ 32 KiB decoded. Only for images and videos. |
+| `width`, `height` | Pixel size of the original image or video, so the bubble has the right shape. |
+| `durationMs` | Video length in milliseconds. |
+
+```json
+{ "v": 1, "type": "file_offer", "id": "6dfc...", "ts": 1764950412000,
+  "payload": { "fileId": "9d4c...", "name": "VID_0311.mp4", "size": 1288490188, "mime": "video/mp4",
+               "sha256": "…", "thumb": "/9j/4AAQSkZJRg…", "width": 1920, "height": 1080, "durationMs": 63400 } }
+```
+A receiver that gets a bad or oversized `thumb` ignores it.
+
 ### `file_progress` (both)
 
 ```json
@@ -211,8 +226,15 @@ Pairing failures are reported in `pair_result`, not `error`.
 | `accepted` | receiver | Ready. `bytes` = how much it already has (0, or more when resuming). |
 | `transferring` | receiver | Bytes stored so far. At most every 500 ms. |
 | `done` | receiver | All bytes stored and SHA-256 matched. |
-| `failed` | either | Gave up. `reason`: `hash_mismatch`, `no_space`, `io_error`, `expired`. |
+| `failed` | either | Gave up. `reason`: see below. |
 | `cancelled` | either | The user cancelled. Both sides delete partial data. |
+
+| `reason` | Meaning |
+|---|---|
+| `hash_mismatch` | All bytes arrived but the SHA-256 didn't match. The partial file is deleted. |
+| `no_space` | Not enough free space on the receiver. |
+| `io_error` | Reading or writing failed, or the sender's file changed or went away since the offer. |
+| `expired` | Not finished within 24 h of the offer. |
 
 ### `unpair` (both)
 
@@ -302,14 +324,15 @@ Bytes never go over the WebSocket. The phone is always the HTTP client, so the d
 
 ### Flow
 
-1. Sender sends `file_offer`, then a `message` of kind `file` with the same `fileId` (so it shows in the chat at once).
-2. Receiver stores both, acks `delivered`, and sends `file_progress` `accepted` with `bytes` (0, or what it already has from an earlier try). It may refuse with `error` `file_rejected` (re = the offer id).
+1. Sender sends `file_offer`, then a `message` of kind `file` with the same `fileId` (so it shows in the chat at once). Both go into the offline queue (section 9) and are resent together, the offer first, with their original `id` and `ts`.
+2. Receiver stores both, acks `delivered`, and sends `file_progress` `accepted` with `bytes` (0, or what it already has from an earlier try). Files are accepted automatically; the receiver refuses only when it can't take the file (e.g. not enough space), with `error` `file_rejected` (re = the offer id) followed by `file_progress` `failed` `no_space`.
 3. The phone moves the bytes over HTTPS, starting at `bytes`.
 4. The receiver sends `file_progress` `transferring` while bytes arrive, checks the SHA-256 at the end, then sends `done` (or `failed` `hash_mismatch`, after which the partial file is deleted and the sender may offer again with a new `fileId`).
+5. Either side may send `cancelled` at any time; from then on the PC answers that `fileId` with HTTP `410`, and both delete partial data.
 
 ### HTTP API
 
-Every request carries `Authorization: Bearer <device token>`.
+Every request carries `Authorization: Bearer <device token>`. The token alone identifies the phone: the PC hashes it and looks it up among its paired devices (constant-time compare). A `fileId` only answers to the phone it was offered to or by.
 
 | Request | Purpose | Success |
 |---|---|---|
@@ -331,6 +354,7 @@ Every request carries `Authorization: Bearer <device token>`.
 ### Resume and limits
 
 - After a dropped connection the phone reconnects, then asks `HEAD` (upload) or uses `Range: bytes=<what it has>-` (download), and carries on from there. Partial data is kept until done, cancelled or expired.
+- After `hello_ok`, the **receiver re-sends `file_progress` `accepted`** (with its current `bytes`) for every unfinished transfer coming from that peer, so an `accepted` lost in a drop can't leave a transfer stuck. Receiving `accepted` again for a transfer already running is harmless.
 - An offer expires **24 h** after its `file_offer` if not finished; partial data is deleted.
 - Both sides stream files to and from disk; neither loads a whole file into memory.
 

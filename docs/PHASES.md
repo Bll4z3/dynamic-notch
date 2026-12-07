@@ -238,12 +238,16 @@ Be battery-friendly. Explain any battery-optimisation settings I should change o
 **Goal:** Send any file both ways with progress, and phone files land in the Shelf.
 
 **Done when:**
-- [ ] Files send PC → phone and phone → PC using file_offer + HTTPS
-- [ ] Progress bars, cancel, resume after a dropped connection
-- [ ] Image/video thumbnails in both chat threads
-- [ ] Received files on PC go to `Downloads\Notch Link` **and** appear in the Shelf
-- [ ] Received files on phone go to `Downloads/Notch Link` (MediaStore)
-- [ ] Drag a file from the Shelf onto the Phone page to send it
+- [x] Files send PC → phone and phone → PC using file_offer + HTTPS
+- [x] Progress bars, cancel, resume after a dropped connection
+- [x] Image/video thumbnails in both chat threads
+- [x] Received files on PC go to `Downloads\Notch Link` **and** appear in the Shelf
+- [x] Received files on phone go to `Downloads/Notch Link` (MediaStore)
+- [x] Drag a file from the Shelf onto the Phone page to send it (a "Send to <phone>" strip on the Shelf while dragging)
+
+> Verified with `scripts/notchlink-test.ps1` against the dev server: `-Check` file cases, and a 1 GB file both ways
+> with the connection cut at 50% (resumed at the exact byte, SHA-256 matched). The phone app builds; its first run on a
+> real phone, and the notch's new bubbles and Shelf strip, still need a hands-on check.
 
 **Prompt:**
 ```

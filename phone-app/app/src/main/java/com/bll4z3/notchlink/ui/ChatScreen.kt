@@ -106,6 +106,11 @@ import com.bll4z3.notchlink.R
 import com.bll4z3.notchlink.data.Delivery
 import com.bll4z3.notchlink.data.MessageEntity
 import com.bll4z3.notchlink.data.RowKinds
+import com.bll4z3.notchlink.data.ThreadRow
+import com.bll4z3.notchlink.data.TransferEntity
+import com.bll4z3.notchlink.data.TransferStates
+import com.bll4z3.notchlink.link.FileTransfers
+import androidx.activity.result.PickVisualMediaRequest
 import com.bll4z3.notchlink.link.LinkState
 import com.bll4z3.notchlink.link.PairedPc
 import com.bll4z3.notchlink.ui.theme.Notch
@@ -132,6 +137,16 @@ fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
     val listState = rememberLazyListState()
     var showStatus by remember { mutableStateOf(false) }
     val arrivals = remember { Arrivals() }
+    val live by vm.transferLive.collectAsStateWithLifecycle()
+    fun toast(text: String) { scope.launch { snackbar.showSnackbar(text) } }
+    val fileActions = remember(vm) {
+        FileActions(
+            open = { t -> vm.openFile(t)?.let(::toast) },
+            cancel = vm::cancelTransfer,
+            sendAgain = { t -> vm.sendAgain(t) { n -> if (n == 0) toast("The file can't be read any more. Pick it again.") } },
+            previewUri = vm::previewUri,
+        )
+    }
 
     // On screen: messages are read (and the PC told) as they arrive, and no notifications pop up.
     LifecycleResumeEffect(Unit) {
@@ -139,9 +154,10 @@ fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
         onPauseOrDispose { vm.setChatVisible(false) }
     }
     AskForNotificationsOnce(vm)
+    AskForStorageOnce(vm)
 
     // A new message at the bottom: follow it if the user is at (or near) the bottom; otherwise offer the pill.
-    val newest = if (messages.itemCount > 0) messages.peek(0) else null
+    val newest = if (messages.itemCount > 0) messages.peek(0)?.m else null
     var unseenBelow by remember { mutableStateOf(false) }
     val atBottom by remember { derivedStateOf { listState.firstVisibleItemIndex <= 1 } }
     LaunchedEffect(newest?.id, typing) {
@@ -165,7 +181,7 @@ fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
             ConnectionBanner(vm, state)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Thread(
-                    messages, typing, listState, arrivals,
+                    messages, typing, listState, arrivals, live, fileActions,
                     onCopyDone = { scope.launch { snackbar.showSnackbar("Copied") } },
                     onDelete = vm::delete,
                 )
@@ -195,6 +211,10 @@ fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
                 connected = state is LinkState.Connected,
                 pcName = pc.pcName,
                 onChanged = vm::composerChanged,
+                onAttach = { uris ->
+                    vm.sendFiles(uris) { n -> if (n < uris.size) toast(if (n == 0) "Couldn't read that file." else "Some files couldn't be read.") }
+                    scope.launch { listState.animateScrollToItem(0) }
+                },
                 onSend = { text ->
                     vm.send(text) { error -> scope.launch { snackbar.showSnackbar(error) } }
                     scope.launch { listState.animateScrollToItem(0) }
@@ -287,10 +307,12 @@ private class Arrivals {
 
 @Composable
 private fun Thread(
-    messages: LazyPagingItems<MessageEntity>,
+    messages: LazyPagingItems<ThreadRow>,
     typing: Boolean,
     listState: LazyListState,
     arrivals: Arrivals,
+    live: Map<String, Long>,
+    fileActions: FileActions,
     onCopyDone: () -> Unit,
     onDelete: (String) -> Unit,
 ) {
@@ -308,10 +330,12 @@ private fun Thread(
         if (typing) item(key = "typing") {
             TypingBubble(Modifier.animateItem(fadeInSpec = null, placementSpec = tween(NotchMotion.GlideMs, easing = FastOutSlowInEasing), fadeOutSpec = tween(NotchMotion.TypingOutMs)))
         }
-        items(count = messages.itemCount, key = { i -> messages.peek(i)?.id ?: "placeholder-$i" }) { i ->
-            val m = messages[i] ?: return@items
-            val newer = if (i > 0) messages.peek(i - 1) else null
-            val older = if (i + 1 < messages.itemCount) messages.peek(i + 1) else null
+        items(count = messages.itemCount, key = { i -> messages.peek(i)?.m?.id ?: "placeholder-$i" }) { i ->
+            val row = messages[i] ?: return@items
+            val m = row.m
+            val t = row.t
+            val newer = if (i > 0) messages.peek(i - 1)?.m else null
+            val older = if (i + 1 < messages.itemCount) messages.peek(i + 1)?.m else null
             val joinsOlder = older != null && older.fromMe == m.fromMe && m.sortAt - older.sortAt < GROUP_MS && sameDay(older.sortAt, m.sortAt)
             val joinsNewer = newer != null && newer.fromMe == m.fromMe && newer.sortAt - m.sortAt < GROUP_MS && sameDay(newer.sortAt, m.sortAt)
             Column(
@@ -323,7 +347,10 @@ private fun Thread(
             ) {
                 // A day separator above the first message of each day (only the order of items is reversed).
                 if (older == null || !sameDay(older.sortAt, m.sortAt)) DaySeparator(m.sortAt)
-                MessageRow(m, joinsOlder, joinsNewer, arrivals, onCopyDone, onDelete = { onDelete(m.id) })
+                MessageRow(
+                    m, t, t?.let { live[FileTransfers.key(it)] }, fileActions, joinsOlder, joinsNewer, arrivals, onCopyDone,
+                    onDelete = { onDelete(m.id) },
+                )
             }
         }
     }
@@ -369,6 +396,9 @@ private fun DaySeparator(time: Long) {
 @Composable
 private fun MessageRow(
     m: MessageEntity,
+    t: TransferEntity?,
+    liveBytes: Long?,
+    fileActions: FileActions,
     joinsOlder: Boolean,
     joinsNewer: Boolean,
     arrivals: Arrivals,
@@ -426,12 +456,13 @@ private fun MessageRow(
                     .clip(shape)
                     .background(container)
                     .combinedClickable(
-                        onClick = {},
+                        onClick = { if (t != null && (t.fromMe || t.state == TransferStates.DONE) && !t.active) fileActions.open(t) },
                         onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
                         onLongClickLabel = "Message options",
                     ),
             ) {
-                MessageBody(m, content, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                if (m.kind == RowKinds.FILE) FileBody(m, t, liveBytes, content, fileActions, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                else MessageBody(m, content, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
             }
             DropdownMenu(
                 expanded = menu,
@@ -446,6 +477,8 @@ private fun MessageRow(
                         if (Build.VERSION.SDK_INT < 33) onCopyDone() // Android 13+ confirms copies itself
                     }
                 })
+                if (t != null && t.active) DropdownMenuItem(text = { Text("Cancel") }, onClick = { menu = false; fileActions.cancel(t) })
+                if (t != null && !t.active && (t.fromMe || t.state == TransferStates.DONE)) DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; fileActions.open(t) })
                 DropdownMenuItem(text = { Text("Delete", color = Notch.Danger) }, onClick = { menu = false; confirmDelete = true })
             }
         }
@@ -466,8 +499,12 @@ private fun MessageRow(
             title = { Text("Delete this message?") },
             text = {
                 Text(
-                    if (mine && m.delivery == Delivery.QUEUED) "It's deleted from this phone and won't be sent."
-                    else "It's deleted from this phone only. The PC keeps its copy.",
+                    when {
+                        t != null && t.active -> "The file stops moving and the message is deleted from this phone."
+                        mine && m.delivery == Delivery.QUEUED -> "It's deleted from this phone and won't be sent."
+                        m.kind == RowKinds.FILE && !mine -> "The message is deleted from this phone. A saved file stays in Downloads."
+                        else -> "It's deleted from this phone only. The PC keeps its copy."
+                    },
                     color = Notch.SecondaryText,
                 )
             },
@@ -492,22 +529,6 @@ private fun MessageBody(m: MessageEntity, color: Color, modifier: Modifier) {
                 )
             }
             m.text?.takeIf { it.isNotBlank() }?.let { Text(linkify(it, linkStyle), style = body) }
-        }
-        RowKinds.FILE -> {
-            val context = LocalContext.current
-            Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_file), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
-                }
-                Column {
-                    Text(m.fileName ?: "File", style = MaterialTheme.typography.titleSmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val size = m.fileSize?.let { Formatter.formatShortFileSize(context, it) }
-                    Text(
-                        listOfNotNull(size, "Pending").joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = color.copy(alpha = 0.75f),
-                    )
-                }
-            }
         }
         else -> Text(
             "Unsupported message, update the app",
@@ -586,8 +607,11 @@ private fun TypingBubble(modifier: Modifier = Modifier) {
 
 /** The notch's message box: a capsule input, and a send button that lights up in the accent when there's text. */
 @Composable
-private fun Composer(connected: Boolean, pcName: String, onChanged: (String) -> Unit, onSend: (String) -> Unit) {
+private fun Composer(connected: Boolean, pcName: String, onChanged: (String) -> Unit, onAttach: (List<android.net.Uri>) -> Unit, onSend: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
+    var attachMenu by remember { mutableStateOf(false) }
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK)) { uris -> onAttach(uris) }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> onAttach(uris) }
     val canSend = text.isNotBlank()
     fun send() {
         if (!canSend) return
@@ -599,6 +623,27 @@ private fun Composer(connected: Boolean, pcName: String, onChanged: (String) -> 
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(Notch.S2),
     ) {
+        // The notch's + : photos and videos (the system photo picker, no permission) or any files.
+        Box {
+            TileIconButton(R.drawable.ic_attach, "Send files", { attachMenu = true }, size = 48.dp)
+            DropdownMenu(
+                expanded = attachMenu,
+                onDismissRequest = { attachMenu = false },
+                containerColor = Notch.Tile,
+                shape = RoundedCornerShape(Notch.RadiusSmall),
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Photos & videos") },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_image), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    onClick = { attachMenu = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+                )
+                DropdownMenuItem(
+                    text = { Text("Files") },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_file), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    onClick = { attachMenu = false; pickFiles.launch(arrayOf("*/*")) },
+                )
+            }
+        }
         NotchTextField(
             value = text,
             onValueChange = { text = it; onChanged(it) },
@@ -630,6 +675,26 @@ private fun Composer(connected: Boolean, pcName: String, onChanged: (String) -> 
 }
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
+
+/** At most this many photos and videos per pick. */
+private const val MAX_PICK = 50
+
+/**
+ * Android 8–9: asks once for the storage permission, so files from the PC go to Download/Notch Link (Android 10+ needs
+ * none). Without it they're kept in the app's own Downloads folder.
+ */
+@Composable
+private fun AskForStorageOnce(vm: LinkViewModel) {
+    if (Build.VERSION.SDK_INT >= 29) return
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (!vm.askedStoragePermission) {
+            vm.askedStoragePermission = true
+            @Suppress("DEPRECATION")
+            launcher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+}
 
 /** Asks for the notification permission (Android 13+) the first time the chat opens; after that it's in Settings. */
 @Composable
