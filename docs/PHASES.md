@@ -211,12 +211,12 @@ Match the notch's existing styling exactly: accent, fonts, radius, animations, g
 **Goal:** The phone app feels like a real messages app and stays connected in the background.
 
 **Done when:**
-- [ ] Polished chat thread (Material 3, dynamic colour), same features as the notch page
-- [ ] History saved in Room
-- [ ] Foreground service keeps the connection alive, with a small persistent notification
-- [ ] Notifications for incoming PC messages, with an inline reply action
-- [ ] Offline queue: messages sent while disconnected are delivered on reconnect
-- [ ] Reconnects automatically when back on home Wi-Fi
+- [x] Polished chat thread (Material 3, dynamic colour), same features as the notch page
+- [x] History saved in Room
+- [x] Foreground service keeps the connection alive, with a small persistent notification
+- [x] Notifications for incoming PC messages, with an inline reply action
+- [x] Offline queue: messages sent while disconnected are delivered on reconnect
+- [x] Reconnects automatically when back on home Wi-Fi
 
 **Prompt:**
 ```

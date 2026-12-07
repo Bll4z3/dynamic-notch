@@ -36,8 +36,11 @@
   `Views/ChatThreadView.cs` (virtualising ItemsRepeater, scrolling, typing bubble) + `Views/ChatBubbleView.cs`; every
   motion value is in `Views/PhoneMotion.cs`. `DynamicNotch.exe --open phone --phone-demo [typing|burst|all]` plays fake
   incoming messages (not stored); `notchlink-test.ps1 -Burst 8` / `-Typing` do it over the real protocol.
-- Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery, LinkRepository:
-  the connection, kept free of UI for the Phase 6 foreground service), `ui/` (screens). Command-line builds need
+- Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery; LinkRepository:
+  the socket, pairing, heartbeat, backoff; ChatRepository: messages, acks, typing, offline queue, de-dup; NetworkMonitor;
+  ConnectionKeeper: who keeps the link up), `data/` (Room `notch-link-chat.db`: messages, outbox, seen ids; AppSettings),
+  `service/` (LinkService, the `remoteMessaging` foreground service, and BootReceiver), `notify/` (message notification
+  with inline reply), `ui/` (Pair, Chat, Settings screens). Command-line builds need
   Android Studio's JDK (`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`); the repo sits in OneDrive,
   which can lock `phone-app\app\build`, so CLI builds may need the build directory moved outside OneDrive with a
   Gradle init script.

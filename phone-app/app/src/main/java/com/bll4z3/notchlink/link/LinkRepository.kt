@@ -1,10 +1,8 @@
 package com.bll4z3.notchlink.link
 
+import android.os.SystemClock
 import android.util.Log
 import com.bll4z3.notchlink.BuildConfig
-import com.bll4z3.notchlink.protocol.AckPayload
-import com.bll4z3.notchlink.protocol.AckStates
-import com.bll4z3.notchlink.protocol.ChatMessagePayload
 import com.bll4z3.notchlink.protocol.CloseCodes
 import com.bll4z3.notchlink.protocol.EmptyPayload
 import com.bll4z3.notchlink.protocol.Envelope
@@ -12,7 +10,6 @@ import com.bll4z3.notchlink.protocol.ErrorCodes
 import com.bll4z3.notchlink.protocol.ErrorPayload
 import com.bll4z3.notchlink.protocol.HelloOkPayload
 import com.bll4z3.notchlink.protocol.HelloPayload
-import com.bll4z3.notchlink.protocol.MessageKinds
 import com.bll4z3.notchlink.protocol.MessageTypes
 import com.bll4z3.notchlink.protocol.PairFailReasons
 import com.bll4z3.notchlink.protocol.PairRequestPayload
@@ -23,6 +20,7 @@ import com.bll4z3.notchlink.protocol.UnpairPayload
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,25 +58,26 @@ sealed interface LinkState {
     data class Disconnected(val reason: String, val final: Boolean = false, val revoked: Boolean = false) : LinkState
 }
 
-enum class Delivery { Sending, Sent, Delivered, Read, Failed }
-
-/** One line in the thread: a message either way, or a system note ([system]). */
-data class ChatItem(
-    val id: String,
-    val fromMe: Boolean,
-    val text: String,
-    val time: Long,
-    val delivery: Delivery = Delivery.Sent,
-    val system: Boolean = false,
-)
+/** What the chat side ([ChatRepository]) hears from the connection. Called on OkHttp's threads: return quickly. */
+interface LinkListener {
+    /** hello_ok arrived on connection [connection]: send the offline queue (protocol.md §9). */
+    fun onAuthenticated(connection: Int)
+    /** A `message`, `ack` or `typing` from the PC, in the order they arrived. */
+    fun onEnvelope(e: Envelope)
+    /** A new pairing was stored. */
+    fun onPaired(pc: PairedPc)
+    /** The pairing was deleted (unpaired on either side, or forgotten). */
+    fun onForgotten()
+}
 
 /**
  * The phone's side of Notch Link: pairing (QR link → pair_request → token), then the paired connection: an OkHttp
  * WebSocket to `wss://<pc>:<port>/ws` that trusts only the PC's pinned certificate ([PinnedTls]), hello with the
- * device token, the heartbeat, acks and errors (docs/protocol.md). While [startAutoConnect] is on it keeps reconnecting
+ * device token, the heartbeat and errors (docs/protocol.md). While [startAutoConnect] is on it keeps reconnecting
  * to the paired PC with the protocol's backoff, trying the address mDNS reports for its pcId, then the last address
- * that worked, then the QR code's addresses. It holds no UI and no Activity, so it can move into a foreground service
- * in Phase 6 (which also adds the offline queue and network-change reconnects).
+ * that worked, then the QR code's addresses; a network change ([onNetworkChanged]) retries at once. Chat (messages,
+ * acks, typing, the offline queue) lives in [ChatRepository], which hears about traffic through [listener]. It holds no
+ * UI and no Activity: [com.bll4z3.notchlink.service.LinkService] keeps it running in the background.
  */
 class LinkRepository(
     private val identity: DeviceIdentity,
@@ -94,12 +93,13 @@ class LinkRepository(
     private val clients = mutableMapOf<String, OkHttpClient>()
 
     private val _state = MutableStateFlow<LinkState>(LinkState.Idle)
-    private val _items = MutableStateFlow<List<ChatItem>>(emptyList())
     private val _paired = MutableStateFlow<PairedPc?>(null)
     private val _loaded = MutableStateFlow(false)
     private val _notice = MutableStateFlow<String?>(null)
     val state: StateFlow<LinkState> = _state.asStateFlow()
-    val items: StateFlow<List<ChatItem>> = _items.asStateFlow()
+
+    /** Set once at start-up (see NotchLinkApp). */
+    var listener: LinkListener? = null
     /** The paired PC, or null when this phone isn't paired. */
     val paired: StateFlow<PairedPc?> = _paired.asStateFlow()
     /** False until the pairing record has been read at start-up. */
@@ -115,10 +115,17 @@ class LinkRepository(
     private var autoJob: Job? = null
     @Volatile private var lastReceived = 0L
     @Volatile private var lastSent = 0L
+    /** When a network change sent a probe ping (elapsedRealtime), or 0. */
+    @Volatile private var probeSince = 0L
     @Volatile private var authenticated = false
     private var address = ""
     private var host = ""
-    private val seenIds = LinkedHashSet<String>() // de-duplication of incoming messages (protocol.md §9)
+
+    /** Wakes the reconnect loop early: the network changed, so try again now instead of waiting out the backoff. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    /** Whether the phone has a network at all, and whether it's one the PC can be on (Wi-Fi / Ethernet). */
+    @Volatile private var networkUp = true
+    @Volatile private var onLocalNetwork = true
 
     /** What the current connection is for. */
     private sealed interface Mode {
@@ -179,13 +186,13 @@ class LinkRepository(
         _paired.value = null
         _notice.value = notice
         _state.value = LinkState.Idle
-        _items.value = emptyList()
+        listener?.onForgotten()
         scope.launch { storeLock.withLock { store.clear() } }
     }
 
     // ---- Paired connection ------------------------------------------------------------------------------------
 
-    /** Keep connected to the paired PC, retrying with backoff (while the app is open; the service takes over in Phase 6). */
+    /** Keep connected to the paired PC, retrying with backoff (see ConnectionKeeper for who turns this on). */
     fun startAutoConnect() {
         if (autoJob?.isActive == true) return
         autoJob = scope.launch {
@@ -204,7 +211,8 @@ class LinkRepository(
                     is LinkState.Disconnected -> if (s.final) return@launch
                     else -> Unit
                 }
-                if (failures > 0) delay(backoffMs(failures))
+                if (waitBeforeTry(failures)) failures = 0 // the network changed: start the backoff again
+                if (_paired.value == null) return@launch
                 val failure = openFirst(hostsFor(pc), pc.port, pc.fingerprint, Mode.Hello(pc))
                 if (failure != null) {
                     failures++
@@ -257,14 +265,69 @@ class LinkRepository(
         _state.value = LinkState.Idle
     }
 
-    /** Sends a text message. False if not connected (the offline queue arrives in Phase 6). */
-    fun sendText(text: String): Boolean {
-        if (_state.value !is LinkState.Connected || text.isBlank()) return false
-        val e = Envelope.create(MessageTypes.MESSAGE, ChatMessagePayload(kind = MessageKinds.TEXT, text = text))
-        _items.update { it + ChatItem(e.id, fromMe = true, text = text, time = e.ts, delivery = Delivery.Sending) }
-        val ok = send(e)
-        setDelivery(listOf(e.id), if (ok) Delivery.Sent else Delivery.Failed)
-        return ok
+    /**
+     * The id of the live, authenticated connection, or null when there is none. [ChatRepository] uses it to tell
+     * connections apart when it resends its queue.
+     */
+    fun liveConnection(): Int? = synchronized(lock) { if (authenticated && socket != null) generation else null }
+
+    /**
+     * Sends [e] on connection [connection] (from [liveConnection]) if it is still the live, authenticated one.
+     * True when it was handed to the socket.
+     */
+    fun sendOn(connection: Int, e: Envelope): Boolean {
+        if (synchronized(lock) { connection != generation || !authenticated }) return false
+        return send(e)
+    }
+
+    /**
+     * The network changed (Android's default network appeared, switched or went away). [available]: there is a network
+     * at all; [local]: it's Wi-Fi or Ethernet, where the PC can be. Retries at once with the backoff reset (protocol.md
+     * §9), and drops a connection whose network has gone instead of waiting 60 s for the heartbeat to notice.
+     */
+    fun onNetworkChanged(available: Boolean, local: Boolean) {
+        networkUp = available
+        onLocalNetwork = local
+        if (!available) {
+            val wasUp = synchronized(lock) {
+                val up = socket != null
+                if (up) { generation++; socket?.cancel(); socket = null }
+                up
+            }
+            if (wasUp) {
+                heartbeat?.cancel()
+                authenticated = false
+                _state.value = LinkState.Disconnected("No network. Reconnecting when Wi-Fi is back.")
+            }
+            return
+        }
+        if (_state.value is LinkState.Connected) {
+            // Same PC, maybe a new path: a ping tells quickly whether the connection survived.
+            if (authenticated) {
+                probeSince = SystemClock.elapsedRealtime()
+                send(Envelope.create(MessageTypes.PING, EmptyPayload()))
+            }
+            return
+        }
+        wake.trySend(Unit)
+    }
+
+    /**
+     * Waits before connection attempt number [failures] + 1: the backoff (none for the first try). With no network, or
+     * after 5 failures on a network that isn't Wi-Fi, waits for a network change instead (protocol.md §9). True when a
+     * network change ended the wait.
+     */
+    private suspend fun waitBeforeTry(failures: Int): Boolean {
+        while (wake.tryReceive().isSuccess) Unit // stale wake-ups from before this wait
+        if (!networkUp || (failures >= 5 && !onLocalNetwork)) {
+            if (!networkUp && _state.value !is LinkState.Disconnected) {
+                _state.value = LinkState.Disconnected("No network. Reconnecting when Wi-Fi is back.")
+            }
+            wake.receive()
+            return true
+        }
+        if (failures == 0) return false
+        return withTimeoutOrNull(backoffMs(failures)) { wake.receive() } != null
     }
 
     /** mDNS address for this pcId (fresh), then the last address that worked, then the QR code's. */
@@ -306,7 +369,7 @@ class LinkRepository(
                 host = h
                 this.mode = mode
                 authenticated = false
-                seenIds.clear()
+                probeSince = 0L
             }
             if (mode is Mode.Hello) _state.value = LinkState.Connecting("$h:$port")
             Log.i(TAG, "Connecting to wss://$hostPart:$port/ws (${if (mode is Mode.Pair) "pairing" else "paired"})")
@@ -343,7 +406,7 @@ class LinkRepository(
     private fun send(e: Envelope): Boolean {
         val ws = synchronized(lock) { socket } ?: return false
         val ok = ws.send(e.toJson())
-        if (ok) lastSent = System.currentTimeMillis()
+        if (ok) lastSent = SystemClock.elapsedRealtime()
         if (e.type != MessageTypes.PING && e.type != MessageTypes.PONG) Log.d(TAG, "→ ${e.type} ${e.id}")
         return ok
     }
@@ -353,7 +416,7 @@ class LinkRepository(
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             if (!current()) return
-            lastReceived = System.currentTimeMillis()
+            lastReceived = SystemClock.elapsedRealtime()
             when (val m = mode) {
                 is Mode.Pair -> {
                     send(Envelope.create(MessageTypes.PAIR_REQUEST, PairRequestPayload(
@@ -374,7 +437,7 @@ class LinkRepository(
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             if (!current()) return
-            lastReceived = System.currentTimeMillis()
+            lastReceived = SystemClock.elapsedRealtime()
             handle(text)
         }
 
@@ -448,20 +511,18 @@ class LinkRepository(
                 MessageTypes.PAIR_RESULT -> receivePairResult(e.payloadAs())
                 MessageTypes.HELLO_OK -> {
                     val ok = e.payloadAs<HelloOkPayload>()
-                    authenticated = true
+                    val connection = synchronized(lock) { authenticated = true; generation }
                     _state.value = LinkState.Connected(ok.pcName.ifBlank { "PC" }, ok.pcId, address, ok.v)
                     rememberWorkingHost(ok.pcName)
+                    listener?.onAuthenticated(connection)
                 }
                 MessageTypes.PING -> send(Envelope.create(MessageTypes.PONG, PongPayload(re = e.id)))
                 MessageTypes.PONG -> Unit
-                MessageTypes.MESSAGE -> receiveMessage(e)
-                MessageTypes.ACK -> {
-                    val ack = e.payloadAs<AckPayload>()
-                    setDelivery(ack.ids, if (ack.state == AckStates.READ) Delivery.Read else Delivery.Delivered)
-                }
+                MessageTypes.MESSAGE, MessageTypes.ACK, MessageTypes.TYPING ->
+                    if (authenticated) listener?.onEnvelope(e)
                 MessageTypes.ERROR -> receiveError(e.payloadAs())
                 MessageTypes.UNPAIR -> Unit // the PC closes with 4000 right after (handled in closed())
-                MessageTypes.STATUS, MessageTypes.FILE_OFFER, MessageTypes.FILE_PROGRESS, MessageTypes.TYPING -> Unit // later phases
+                MessageTypes.STATUS, MessageTypes.FILE_OFFER, MessageTypes.FILE_PROGRESS -> Unit // later phases
                 else -> send(Envelope.create(MessageTypes.ERROR, ErrorPayload(re = e.id, code = ErrorCodes.UNKNOWN_TYPE, message = "Unknown type \"${e.type}\"")))
             }
         } catch (ex: Exception) {
@@ -493,7 +554,7 @@ class LinkRepository(
             token = r.token,
         )
         _paired.value = pc
-        _items.value = emptyList()
+        listener?.onPaired(pc)
         scope.launch { storeLock.withLock { store.save(pc) } }
         mode = Mode.Hello(pc)
         sendHello(pc.token) // on the same connection (protocol.md §6)
@@ -506,24 +567,6 @@ class LinkRepository(
         if (updated == pc) return
         _paired.value = updated
         scope.launch { storeLock.withLock { store.save(updated) } }
-    }
-
-    private fun receiveMessage(e: Envelope) {
-        val m = e.payloadAs<ChatMessagePayload>()
-        val isNew = synchronized(lock) {
-            seenIds.add(e.id).also { if (seenIds.size > 5000) seenIds.remove(seenIds.first()) }
-        }
-        if (isNew) {
-            val shown = when (m.kind) {
-                MessageKinds.TEXT -> m.text.orEmpty()
-                MessageKinds.LINK -> listOfNotNull(m.text, m.url).joinToString("\n")
-                MessageKinds.FILE -> "📎 ${m.name ?: "file"} (files arrive in a later version)"
-                else -> "Unsupported message, update the app"
-            }
-            _items.update { it + ChatItem(e.id, fromMe = false, text = shown, time = e.ts) }
-        }
-        // Acked even when it's a repeat, so the PC can stop resending (protocol.md §9).
-        send(Envelope.create(MessageTypes.ACK, AckPayload(state = AckStates.DELIVERED, ids = listOf(e.id))))
     }
 
     private fun receiveError(err: ErrorPayload) {
@@ -541,7 +584,7 @@ class LinkRepository(
             ErrorCodes.HANDSHAKE_TIMEOUT -> "The PC gave up waiting for this phone."
             else -> "PC error (${err.code}): ${err.message ?: ""}".trimEnd(' ', ':')
         }
-        note(text)
+        Log.w(TAG, "PC error ${err.code} (re ${err.re}): ${err.message}")
         if (err.fatal) _state.value = LinkState.Disconnected(text, final = err.code == ErrorCodes.UNSUPPORTED_VERSION || err.code == ErrorCodes.UNAUTHORIZED)
     }
 
@@ -551,33 +594,28 @@ class LinkRepository(
             while (isActive) {
                 delay(1_000)
                 if (synchronized(lock) { gen != generation }) return@launch
-                val now = System.currentTimeMillis()
+                val now = SystemClock.elapsedRealtime()
                 // While the notch asks the user to allow this phone (up to 60 s), the PC sends nothing: allow a bit more.
                 val deadAfter = if (authenticated) ProtocolInfo.DEAD_AFTER_MS else 75_000L
-                if (now - lastReceived > deadAfter) {
-                    Log.w(TAG, "Nothing from the PC for ${deadAfter / 1000} s, giving up")
+                // After a network switch: no answer to the probe ping within 5 s means the connection died with the old network.
+                val probe = probeSince
+                val probeFailed = probe > 0 && lastReceived < probe && now - probe > PROBE_MS
+                if (now - lastReceived > deadAfter || probeFailed) {
+                    val why = if (probeFailed) "the network changed" else "no answer for ${deadAfter / 1000} s"
+                    Log.w(TAG, "Lost the PC: $why")
                     synchronized(lock) { if (gen == generation) { socket?.cancel(); socket = null; generation++ } }
-                    _state.value = LinkState.Disconnected("Lost the PC: no answer for ${deadAfter / 1000} seconds.")
+                    authenticated = false
+                    probeSince = 0L
+                    _state.value = LinkState.Disconnected(
+                        if (probeFailed) "The network changed. Reconnecting…" else "Lost the PC: no answer for ${deadAfter / 1000} seconds.",
+                    )
                     return@launch
                 }
+                if (probe > 0 && lastReceived >= probe) probeSince = 0L
                 // Pings only once connected: before hello_ok only hello / pair_request may be sent (protocol.md §5).
                 if (authenticated && now - lastSent >= ProtocolInfo.HEARTBEAT_MS) send(Envelope.create(MessageTypes.PING, EmptyPayload()))
             }
         }
-    }
-
-    private fun setDelivery(ids: List<String>, delivery: Delivery) {
-        val set = ids.toSet()
-        _items.update { list ->
-            // Only ever moves forward: Sending → Sent → Delivered → Read (Failed only replaces Sending).
-            list.map { item ->
-                if (item.fromMe && item.id in set && item.delivery.ordinal < delivery.ordinal) item.copy(delivery = delivery) else item
-            }
-        }
-    }
-
-    private fun note(text: String) {
-        _items.update { it + ChatItem(id = "note-${System.nanoTime()}", fromMe = false, text = text, time = System.currentTimeMillis(), system = true) }
     }
 
     private fun describeClose(code: Int, reason: String): String = when (code) {
@@ -608,5 +646,6 @@ class LinkRepository(
 
     private companion object {
         const val TAG = "NotchLink.Link"
+        const val PROBE_MS = 5_000L
     }
 }

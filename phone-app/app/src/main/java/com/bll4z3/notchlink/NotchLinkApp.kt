@@ -1,22 +1,38 @@
 package com.bll4z3.notchlink
 
 import android.app.Application
+import com.bll4z3.notchlink.data.AppSettings
+import com.bll4z3.notchlink.data.ChatDatabase
+import com.bll4z3.notchlink.link.ChatRepository
+import com.bll4z3.notchlink.link.ConnectionKeeper
 import com.bll4z3.notchlink.link.DeviceIdentity
 import com.bll4z3.notchlink.link.LinkRepository
+import com.bll4z3.notchlink.link.NetworkMonitor
 import com.bll4z3.notchlink.link.PcDiscovery
 import com.bll4z3.notchlink.link.SecureStore
+import com.bll4z3.notchlink.notify.Notifier
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * Holds the app-wide Notch Link objects, so the connection outlives the screen (rotation, leaving the app). In Phase 6
- * a foreground service takes over [link] so it also survives the app being in the background.
+ * Holds the app-wide Notch Link objects, so the connection outlives the screen (rotation, leaving the app); the
+ * foreground service ([com.bll4z3.notchlink.service.LinkService]) keeps them working in the background.
  */
 class NotchLinkApp : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val identity by lazy { DeviceIdentity(this) }
+    val settings by lazy { AppSettings(this) }
     val discovery by lazy { PcDiscovery(this) }
     val store by lazy { SecureStore(this) }
+    val database by lazy { ChatDatabase.open(this) }
     val link by lazy { LinkRepository(identity, store, discovery, appScope) }
+    val notifier by lazy { Notifier(this, link, database.chat()) }
+    val chat by lazy { ChatRepository(database.chat(), link, settings, notifier, appScope).also { link.listener = it } }
+    val keeper by lazy { ConnectionKeeper(link, discovery, NetworkMonitor(this, link), appScope) }
+
+    override fun onCreate() {
+        super.onCreate()
+        chat // wires itself up as the link's listener before anything connects
+    }
 }

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,16 +16,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +36,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.bll4z3.notchlink.ui.DebugScreen
+import com.bll4z3.notchlink.ui.ChatScreen
+import com.bll4z3.notchlink.ui.SettingsScreen
 import com.bll4z3.notchlink.ui.LinkViewModel
 import com.bll4z3.notchlink.ui.PairScreen
 import com.bll4z3.notchlink.ui.theme.NotchLinkTheme
@@ -44,25 +48,34 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             NotchLinkTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    LocalNetworkGate(Modifier.padding(innerPadding)) { gateModifier ->
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    LocalNetworkGate(Modifier.safeDrawingPadding()) { gateModifier ->
                         val vm: LinkViewModel = viewModel()
-                        // Search and reconnect only while the screen is in front (mDNS costs battery); Phase 6's
-                        // foreground service keeps the link up in the background.
+                        // Keep connected while the app is on screen; the foreground service (if turned on) keeps the
+                        // link up in the background.
                         LifecycleResumeEffect(Unit) {
                             vm.resume()
                             onPauseOrDispose { vm.pause() }
                         }
                         val loaded by vm.loaded.collectAsStateWithLifecycle()
                         val paired by vm.paired.collectAsStateWithLifecycle()
+                        var settingsOpen by rememberSaveable { mutableStateOf(false) }
                         val pc = paired
                         when {
                             !loaded -> Unit // reading the pairing (a moment at start-up)
-                            pc == null -> PairScreen(vm, gateModifier)
+                            pc == null -> {
+                                settingsOpen = false
+                                PairScreen(vm, gateModifier)
+                            }
                             else -> {
-                                // Just paired (or re-paired): start keeping the link up.
-                                LaunchedEffect(pc.pcId, pc.token) { vm.resume() }
-                                DebugScreen(vm, pc, gateModifier)
+                                // Just paired (or the pairing finished loading): start the background connection.
+                                LaunchedEffect(pc.pcId, pc.token) { vm.pairedChanged() }
+                                if (settingsOpen) {
+                                    BackHandler { settingsOpen = false }
+                                    SettingsScreen(vm, pc, onBack = { settingsOpen = false })
+                                } else {
+                                    ChatScreen(vm, pc, onSettings = { settingsOpen = true })
+                                }
                             }
                         }
                     }

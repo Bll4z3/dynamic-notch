@@ -2,30 +2,46 @@ package com.bll4z3.notchlink.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.paging.cachedIn
 import com.bll4z3.notchlink.NotchLinkApp
 import com.bll4z3.notchlink.link.PairingLink
+import com.bll4z3.notchlink.service.LinkService
+import kotlinx.coroutines.launch
 
-/** The screens' view model: a thin layer over the app-wide pairing, discovery and connection (see [NotchLinkApp]). */
+/** The screens' view model: a thin layer over the app-wide pairing, connection and chat (see [NotchLinkApp]). */
 class LinkViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as NotchLinkApp
 
     val state = app.link.state
-    val items = app.link.items
     val paired = app.link.paired
     val loaded = app.link.loaded
     val notice = app.link.notice
+    val pcTyping = app.chat.pcTyping
+    val messageCount = app.chat.messageCount
+    val background = app.settings.background
+    val notifications = app.settings.notifications
+
+    /** The thread, newest first, paged for scroll-back. */
+    val messages = app.chat.pages().cachedIn(viewModelScope)
 
     val lastManualAddress: String get() = app.identity.lastManualAddress
+    val canPostNotifications: Boolean get() = app.notifier.canPost()
+    var askedNotificationPermission: Boolean
+        get() = app.settings.askedNotificationPermission
+        set(value) { app.settings.askedNotificationPermission = value }
 
-    /** While the screen is in front: look for the PC on the network and keep connected to it. */
+    /** The app is on screen: keep connected (and start the background service, if it's wanted). */
     fun resume() {
-        app.discovery.start()
-        app.link.startAutoConnect()
+        app.keeper.hold(HOLDER)
+        LinkService.startIfWanted(app)
     }
 
+    /** Just paired, or the pairing finished loading: start the background service if it's wanted. */
+    fun pairedChanged() = LinkService.startIfWanted(app)
+
     fun pause() {
-        app.discovery.stop()
-        app.link.stopAutoConnect() // an open connection stays up; retries stop (the service takes over in Phase 6)
+        app.keeper.release(HOLDER) // the service, if running, keeps the link up
     }
 
     /** A scanned or pasted pairing link. Returns an error message, or null when pairing started. */
@@ -38,9 +54,32 @@ class LinkViewModel(application: Application) : AndroidViewModel(application) {
 
     fun unpair() = app.link.unpair()
     fun forget() = app.link.forget()
-    fun retry() = app.link.retry()
     fun disconnect() = app.link.disconnect()
-    fun send(text: String): Boolean = app.link.sendText(text)
+
+    fun retry() {
+        app.link.retry()
+        LinkService.startIfWanted(app)
+    }
+
+    /** Sends (or queues) a message. [onError] gets a reason if it couldn't even be stored (e.g. too long). */
+    fun send(text: String, onError: (String) -> Unit) {
+        viewModelScope.launch { app.chat.sendText(text)?.let(onError) }
+    }
+
+    fun composerChanged(text: String) = app.chat.composerChanged(text)
+    fun setChatVisible(visible: Boolean) = app.chat.setChatVisible(visible)
+    fun delete(id: String) { viewModelScope.launch { app.chat.delete(id) } }
+    fun clearHistory() { viewModelScope.launch { app.chat.clearHistory() } }
+
+    fun setBackground(on: Boolean) {
+        app.settings.setBackground(on)
+        if (on) LinkService.startIfWanted(app) else LinkService.stop(app)
+    }
+
+    fun setNotifications(on: Boolean) {
+        app.settings.setNotifications(on)
+        if (!on) app.notifier.clear()
+    }
 
     /** "192.168.1.20", "192.168.1.20:52525" or "[fe80::1]:52525". Returns an error message, or null when it started. */
     fun connectManual(input: String): String? {
@@ -67,4 +106,8 @@ class LinkViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun looksLikeHost(s: String) = s.isNotEmpty() && s.all { it.isLetterOrDigit() || it == '.' || it == '-' }
+
+    private companion object {
+        const val HOLDER = "ui"
+    }
 }

@@ -2,6 +2,11 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+}
+
+ksp {
+    arg("room.generateKotlin", "true")
 }
 
 android {
@@ -54,6 +59,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.datastore.preferences) // pairing record, encrypted with an Android Keystore key (link/SecureStore.kt)
     implementation(libs.play.services.code.scanner) // Google code scanner: QR pairing without the camera permission
+    implementation(libs.androidx.room.runtime) // chat history, offline queue and seen ids (data/ChatDatabase.kt)
+    implementation(libs.androidx.room.ktx)
+    implementation(libs.androidx.room.paging)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.paging.runtime)
+    implementation(libs.androidx.paging.compose) // scroll-back in the chat thread
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
