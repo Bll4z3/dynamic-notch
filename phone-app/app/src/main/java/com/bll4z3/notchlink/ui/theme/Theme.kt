@@ -1,58 +1,42 @@
 package com.bll4z3.notchlink.ui.theme
 
-import android.app.Activity
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+/** The notch's palette as a Material colour scheme, so Material components (dialogs, menus, snackbars) match. */
+private val NotchColors = darkColorScheme(
+    primary = Notch.Accent,
+    onPrimary = Notch.OnAccent,
+    primaryContainer = Notch.Accent,
+    onPrimaryContainer = Notch.OnAccent,
+    secondary = Notch.PillButton,
+    onSecondary = Notch.PillButtonText,
+    tertiary = Notch.AccentReadable,
+    background = Notch.Black,
+    onBackground = Notch.PrimaryText,
+    surface = Notch.Black,
+    onSurface = Notch.PrimaryText,
+    surfaceVariant = Notch.Tile,
+    onSurfaceVariant = Notch.SecondaryText,
+    surfaceContainerLowest = Notch.Black,
+    surfaceContainerLow = Notch.Card,
+    surfaceContainer = Notch.Card,
+    surfaceContainerHigh = Notch.Tile,
+    surfaceContainerHighest = Notch.QuietPill,
+    inverseSurface = Notch.PillButton,
+    inverseOnSurface = Notch.PillButtonText,
+    outline = Notch.TertiaryText,
+    outlineVariant = Notch.TileBorder,
+    error = Notch.Danger,
+    onError = Notch.OnAccent,
+    errorContainer = Notch.Danger.copy(alpha = 0.16f),
+    onErrorContainer = Notch.PrimaryText,
+    scrim = Notch.OverlayDim,
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
-)
-
+/** Always dark, like the notch (it's black on every PC theme). */
 @Composable
-fun NotchLinkTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
-) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+fun NotchLinkTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = NotchColors, typography = Typography, content = content)
 }

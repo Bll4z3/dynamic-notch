@@ -40,7 +40,10 @@
   the socket, pairing, heartbeat, backoff; ChatRepository: messages, acks, typing, offline queue, de-dup; NetworkMonitor;
   ConnectionKeeper: who keeps the link up), `data/` (Room `notch-link-chat.db`: messages, outbox, seen ids; AppSettings),
   `service/` (LinkService, the `remoteMessaging` foreground service, and BootReceiver), `notify/` (message notification
-  with inline reply), `ui/` (Pair, Chat, Settings screens). Command-line builds need
+  with inline reply), `ui/` (Pair, Chat, Settings screens; `NotchComponents.kt` island header, glow, cards, pills,
+  switch). The phone copies the notch's look: `ui/theme/Notch.kt` mirrors `Theme/Theme.cs` (colours, radii, spacing)
+  and `Views/PhoneMotion.cs` (springs, stagger, corners), always dark, Inter bundled in `res/font`; change both sides
+  together. Command-line builds need
   Android Studio's JDK (`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`); the repo sits in OneDrive,
   which can lock `phone-app\app\build`, so CLI builds may need the build directory moved outside OneDrive with a
   Gradle init script.

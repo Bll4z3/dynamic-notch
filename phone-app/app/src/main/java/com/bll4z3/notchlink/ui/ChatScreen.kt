@@ -7,55 +7,61 @@ import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -67,14 +73,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -82,6 +92,8 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -96,6 +108,8 @@ import com.bll4z3.notchlink.data.MessageEntity
 import com.bll4z3.notchlink.data.RowKinds
 import com.bll4z3.notchlink.link.LinkState
 import com.bll4z3.notchlink.link.PairedPc
+import com.bll4z3.notchlink.ui.theme.Notch
+import com.bll4z3.notchlink.ui.theme.NotchMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.DateFormat
@@ -103,11 +117,11 @@ import java.util.Calendar
 import java.util.Date
 
 /**
- * The paired screen: a messages-style thread with the PC. Bubbles grouped by sender, day separators, delivered/read
- * ticks, clickable links, long-press Copy / Delete, the PC's typing bubble, and a composer that always works (messages
- * wait in the offline queue while the PC is away). The top bar shows the PC and the connection; Settings is one tap.
+ * The paired screen, in the notch's style: black, the accent glow, an island at the top with the PC and the connection,
+ * and a thread whose bubbles move like the notch's Phone page (new ones spring in from their own side, neighbours glide
+ * aside, groups reshape their corners, the PC's typing dots pulse). Long-press a bubble for Copy / Delete. The composer
+ * always works: messages wait in the offline queue while the PC is away.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -117,7 +131,7 @@ fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     var showStatus by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val arrivals = remember { Arrivals() }
 
     // On screen: messages are read (and the PC told) as they arrive, and no notifications pop up.
     LifecycleResumeEffect(Unit) {
@@ -126,41 +140,55 @@ fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
     }
     AskForNotificationsOnce(vm)
 
-    // A new message at the bottom: follow it if the user is already at (or near) the bottom.
-    val newestId = if (messages.itemCount > 0) messages.peek(0)?.id else null
-    LaunchedEffect(newestId, typing) {
-        if (listState.firstVisibleItemIndex <= 2) listState.animateScrollToItem(0)
+    // A new message at the bottom: follow it if the user is at (or near) the bottom; otherwise offer the pill.
+    val newest = if (messages.itemCount > 0) messages.peek(0) else null
+    var unseenBelow by remember { mutableStateOf(false) }
+    val atBottom by remember { derivedStateOf { listState.firstVisibleItemIndex <= 1 } }
+    LaunchedEffect(newest?.id, typing) {
+        if (newest == null) return@LaunchedEffect
+        if (atBottom) listState.animateScrollToItem(0) else if (!newest.fromMe) unseenBelow = true
     }
+    LaunchedEffect(atBottom) { if (atBottom) unseenBelow = false }
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-            TopAppBar(
-                title = { ChatTitle(pc, state, onClick = { showStatus = true }) },
-                actions = {
-                    IconButton(onClick = onSettings) {
-                        Icon(painterResource(R.drawable.ic_settings), contentDescription = "Settings")
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+    Box(Modifier.fillMaxSize().background(Notch.Black)) {
+        GlowBackdrop(active = state is LinkState.Connected)
+        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = Notch.S4, end = Notch.S4, top = Notch.S2, bottom = Notch.S2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    IslandHeader(pc.pcName, state, onClick = { showStatus = true })
+                }
+                TileIconButton(R.drawable.ic_settings, "Settings", onSettings, Modifier.padding(start = Notch.S3))
+            }
             ConnectionBanner(vm, state)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                Thread(messages, typing, listState, onCopyDone = { scope.launch { snackbar.showSnackbar("Copied") } }, onDelete = vm::delete)
-                val showJump by remember { derivedStateOf { listState.firstVisibleItemIndex > 3 } }
+                Thread(
+                    messages, typing, listState, arrivals,
+                    onCopyDone = { scope.launch { snackbar.showSnackbar("Copied") } },
+                    onDelete = vm::delete,
+                )
+                // "New message ↓": pops in when one arrives while the user has scrolled up.
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = showJump,
-                    enter = fadeIn() + scaleIn(),
-                    exit = fadeOut() + scaleOut(),
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                    visible = unseenBelow,
+                    enter = scaleIn(NotchMotion.pop(), initialScale = 0.6f) + fadeIn(tween(120)),
+                    exit = scaleOut(tween(140), targetScale = 0.8f) + fadeOut(tween(140)),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = Notch.S3),
                 ) {
-                    SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
-                        Icon(painterResource(R.drawable.ic_arrow_down), contentDescription = "Newest messages")
-                    }
+                    PillButton(
+                        "New message", icon = R.drawable.ic_arrow_down, style = PillStyle.Accent,
+                        onClick = { scope.launch { listState.animateScrollToItem(0) } },
+                    )
+                }
+                val far by remember { derivedStateOf { listState.firstVisibleItemIndex > 4 } }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = far && !unseenBelow,
+                    enter = scaleIn(NotchMotion.pop(), initialScale = 0.6f) + fadeIn(tween(120)),
+                    exit = scaleOut(tween(140), targetScale = 0.8f) + fadeOut(tween(140)),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(Notch.S4),
+                ) {
+                    TileIconButton(R.drawable.ic_arrow_down, "Newest messages", { scope.launch { listState.animateScrollToItem(0) } })
                 }
             }
             Composer(
@@ -173,36 +201,13 @@ fun ChatScreen(vm: LinkViewModel, pc: PairedPc, onSettings: () -> Unit) {
                 },
             )
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
     }
 
     if (showStatus) StatusDialog(pc, state, onRetry = { showStatus = false; vm.retry() }, onDismiss = { showStatus = false })
 }
 
-// ---- Top bar ------------------------------------------------------------------------------------------------------
-
-/** Short connection label and its dot colour. */
-@Composable
-private fun statusLabel(state: LinkState): Pair<String, Color> = when (state) {
-    is LinkState.Connected -> "Connected" to MaterialTheme.colorScheme.primary
-    is LinkState.Connecting, LinkState.Idle, is LinkState.Pairing -> "Connecting…" to MaterialTheme.colorScheme.outline
-    is LinkState.Disconnected -> if (state.final) "Not connected" to MaterialTheme.colorScheme.error
-    else "Reconnecting…" to MaterialTheme.colorScheme.outline
-    is LinkState.PairFailed -> "Not connected" to MaterialTheme.colorScheme.error
-}
-
-@Composable
-private fun ChatTitle(pc: PairedPc, state: LinkState, onClick: () -> Unit) {
-    val (label, color) = statusLabel(state)
-    val dot by animateColorAsState(color, label = "status dot")
-    Column(Modifier.clickable(onClick = onClick, onClickLabel = "Connection details")) {
-        Text(pc.pcName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).background(dot, CircleShape))
-            Spacer(Modifier.width(6.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
+// ---- Status --------------------------------------------------------------------------------------------------------
 
 @Composable
 private fun StatusDialog(pc: PairedPc, state: LinkState, onRetry: () -> Unit, onDismiss: () -> Unit) {
@@ -216,88 +221,132 @@ private fun StatusDialog(pc: PairedPc, state: LinkState, onRetry: () -> Unit, on
     }
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Notch.Card,
+        shape = RoundedCornerShape(Notch.Radius),
         title = { Text(pc.pcName) },
-        text = { Text(text) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
-        dismissButton = if (state !is LinkState.Connected) ({ TextButton(onClick = onRetry) { Text("Try now") } }) else null,
+        text = { Text(text, color = Notch.SecondaryText) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("OK", color = Notch.PrimaryText) } },
+        dismissButton = if (state !is LinkState.Connected) ({ TextButton(onClick = onRetry) { Text("Try now", color = Notch.AccentReadable) } }) else null,
     )
 }
 
-/** Shown only when the user must act: the PC dropped this pairing, or it stopped for good (e.g. replaced). */
+/** Shown only when the user must act: the PC dropped this pairing, or it stopped for good. Slides down from the island. */
 @Composable
 private fun ConnectionBanner(vm: LinkViewModel, state: LinkState) {
-    val s = state as? LinkState.Disconnected ?: return
-    if (!s.final) return
+    val s = state as? LinkState.Disconnected
     val context = LocalContext.current
     var scanError by remember { mutableStateOf<String?>(null) }
-    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(s.reason, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (s.revoked) {
-                    Button(onClick = { scanPairingCode(context, onResult = { scanError = vm.pair(it) }, onError = { scanError = it }) }) {
-                        Text("Pair again")
-                    }
-                    OutlinedButton(onClick = vm::forget) { Text("Forget this PC") }
+    AnimatedVisibility(
+        visible = s != null && s.final,
+        enter = expandVertically(NotchMotion.morph()) + fadeIn(tween(200)),
+        exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+    ) {
+        val shown = s ?: return@AnimatedVisibility
+        NotchCard(Modifier.fillMaxWidth().padding(horizontal = Notch.S4, vertical = Notch.S1)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(Notch.Danger, breathing = true)
+                Text(shown.reason, style = MaterialTheme.typography.bodyMedium, color = Notch.PrimaryText, modifier = Modifier.padding(start = 10.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Notch.S2), modifier = Modifier.padding(top = Notch.S3)) {
+                if (shown.revoked) {
+                    PillButton("Pair again", onClick = { scanPairingCode(context, onResult = { scanError = vm.pair(it) }, onError = { scanError = it }) })
+                    PillButton("Forget this PC", onClick = vm::forget, style = PillStyle.Quiet)
                 } else {
-                    Button(onClick = vm::retry) { Text("Reconnect") }
+                    PillButton("Reconnect", onClick = vm::retry)
                 }
             }
-            scanError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            scanError?.let { Text(it, color = Notch.Danger, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = Notch.S2)) }
         }
     }
 }
 
-// ---- Thread -------------------------------------------------------------------------------------------------------
+// ---- Thread --------------------------------------------------------------------------------------------------------
 
-/** Messages closer together than this (same sender) form one group: tighter spacing, one time stamp. */
-private const val GROUP_MS = 2 * 60 * 1000L
+/**
+ * Which bubbles still have to play their entrance. Only messages that arrive (or are sent) while the screen is open
+ * spring in; history and older pages just appear. Several within a moment of each other form a burst and are
+ * staggered (PhoneMotion.StaggerMs, capped at StaggerCapMs).
+ */
+private class Arrivals {
+    val openedAt = System.currentTimeMillis()
+    private val played = HashSet<String>()
+    private var lastAt = 0L
+    private var burst = 0
+
+    fun shouldPlay(m: MessageEntity) = m.sortAt > openedAt && m.id !in played
+
+    /** Marks [id] as played and returns how long it waits (ms) in its burst. */
+    fun claim(id: String): Long {
+        played += id
+        val now = System.currentTimeMillis()
+        burst = if (now - lastAt < 120) burst + 1 else 0
+        lastAt = now
+        return minOf(burst * NotchMotion.StaggerMs, NotchMotion.StaggerCapMs)
+    }
+}
 
 @Composable
 private fun Thread(
     messages: LazyPagingItems<MessageEntity>,
     typing: Boolean,
-    listState: androidx.compose.foundation.lazy.LazyListState,
+    listState: LazyListState,
+    arrivals: Arrivals,
     onCopyDone: () -> Unit,
     onDelete: (String) -> Unit,
 ) {
     if (messages.itemCount == 0 && !typing) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text(
-                "No messages yet.\nAnything you send appears on your PC's notch.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
+        EmptyThread()
         return
     }
-    // Newest at the bottom: index 0 is the newest message, and the list grows upwards as older pages load.
+    // Newest at the bottom: index 0 is the newest message; the list grows upwards as older pages load.
     LazyColumn(
         state = listState,
         reverseLayout = true,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = Notch.S3, vertical = Notch.S2),
+        modifier = Modifier.fillMaxSize().fadeTopEdge(),
     ) {
-        if (typing) item(key = "typing") { TypingBubble(Modifier.animateItem()) }
+        if (typing) item(key = "typing") {
+            TypingBubble(Modifier.animateItem(fadeInSpec = null, placementSpec = tween(NotchMotion.GlideMs, easing = FastOutSlowInEasing), fadeOutSpec = tween(NotchMotion.TypingOutMs)))
+        }
         items(count = messages.itemCount, key = { i -> messages.peek(i)?.id ?: "placeholder-$i" }) { i ->
             val m = messages[i] ?: return@items
             val newer = if (i > 0) messages.peek(i - 1) else null
             val older = if (i + 1 < messages.itemCount) messages.peek(i + 1) else null
             val joinsOlder = older != null && older.fromMe == m.fromMe && m.sortAt - older.sortAt < GROUP_MS && sameDay(older.sortAt, m.sortAt)
             val joinsNewer = newer != null && newer.fromMe == m.fromMe && newer.sortAt - m.sortAt < GROUP_MS && sameDay(newer.sortAt, m.sortAt)
-            Column(Modifier.animateItem()) {
+            Column(
+                Modifier.animateItem(
+                    fadeInSpec = null, // the bubble plays its own entrance
+                    placementSpec = tween(NotchMotion.GlideMs, easing = FastOutSlowInEasing),
+                    fadeOutSpec = tween(160),
+                ),
+            ) {
                 // A day separator above the first message of each day (only the order of items is reversed).
                 if (older == null || !sameDay(older.sortAt, m.sortAt)) DaySeparator(m.sortAt)
-                MessageRow(
-                    m = m,
-                    joinsOlder = joinsOlder,
-                    joinsNewer = joinsNewer,
-                    onCopyDone = onCopyDone,
-                    onDelete = { onDelete(m.id) },
-                )
+                MessageRow(m, joinsOlder, joinsNewer, arrivals, onCopyDone, onDelete = { onDelete(m.id) })
             }
         }
+    }
+}
+
+/** Messages closer together than this (same sender) form one group: tighter spacing, one time stamp. */
+private const val GROUP_MS = 2 * 60 * 1000L
+
+@Composable
+private fun EmptyThread() {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        LinkIllustration(active = true)
+        Gap(Notch.S5)
+        Text("No messages yet", style = MaterialTheme.typography.titleMedium, color = Notch.PrimaryText)
+        Gap(Notch.S1)
+        Text(
+            "Anything you send shows up on your PC's notch, and its replies land here.",
+            style = MaterialTheme.typography.bodyMedium, color = Notch.SecondaryText, textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -308,198 +357,279 @@ private fun DaySeparator(time: Long) {
         DateUtils.isToday(time + DateUtils.DAY_IN_MILLIS) -> "Yesterday"
         else -> DateUtils.formatDateTime(null, time, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_ALL)
     }
-    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.fillMaxWidth().padding(vertical = Notch.S3), contentAlignment = Alignment.Center) {
+        Text(
+            label, style = MaterialTheme.typography.labelSmall, color = Notch.SecondaryText,
+            modifier = Modifier.clip(CircleShape).background(Notch.Tile).padding(horizontal = 12.dp, vertical = 5.dp),
+        )
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageRow(m: MessageEntity, joinsOlder: Boolean, joinsNewer: Boolean, onCopyDone: () -> Unit, onDelete: () -> Unit) {
+private fun MessageRow(
+    m: MessageEntity,
+    joinsOlder: Boolean,
+    joinsNewer: Boolean,
+    arrivals: Arrivals,
+    onCopyDone: () -> Unit,
+    onDelete: () -> Unit,
+) {
     val mine = m.fromMe
-    val big = 20.dp
-    val small = 6.dp
-    // The sender's side gets small corners where the bubble joins its neighbours in a group.
-    val shape = if (mine) RoundedCornerShape(big, if (joinsOlder) small else big, if (joinsNewer) small else big, big)
-    else RoundedCornerShape(if (joinsOlder) small else big, big, big, if (joinsNewer) small else big)
-    val container = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-    val content = if (mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    // Corners: round outside, small where the group's bubbles meet, a tail on the group's last bubble (notch values).
+    val round = NotchMotion.CornerRound
+    val topInner by animateDpAsState(if (joinsOlder) NotchMotion.CornerJoined else round, tween(NotchMotion.CornerFadeMs), label = "top")
+    val bottomInner by animateDpAsState(if (joinsNewer) NotchMotion.CornerJoined else NotchMotion.CornerTail, tween(NotchMotion.CornerFadeMs), label = "bottom")
+    val shape = if (mine) RoundedCornerShape(round, topInner, bottomInner, round) else RoundedCornerShape(topInner, round, round, bottomInner)
+    val container = if (mine) Notch.Accent else Notch.Bubble
+    val content = if (mine) Notch.OnAccent else Notch.PrimaryText
+
+    // Entrance: from its own side, rising, growing; a spring with a hint of overshoot.
+    val play = remember(m.id) { arrivals.shouldPlay(m) }
+    val progress = remember(m.id) { Animatable(if (play) 0f else 1f) }
+    LaunchedEffect(m.id) {
+        if (play) {
+            delay(arrivals.claim(m.id))
+            progress.animateTo(1f, NotchMotion.arrive())
+        }
+    }
+    val density = LocalDensity.current
+    val slide = with(density) { NotchMotion.ArriveSlideX.toPx() } * if (mine) 1f else -1f
+    val rise = with(density) { NotchMotion.ArriveRiseY.toPx() }
+
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+    val pressed by animateFloatAsState(if (menu) 0.97f else 1f, NotchMotion.pop(), label = "held")
 
     Column(
-        Modifier.fillMaxWidth().padding(top = if (joinsOlder) 2.dp else 8.dp),
+        Modifier.fillMaxWidth().padding(top = if (joinsOlder) NotchMotion.GroupedGap else NotchMotion.GroupGap),
         horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
     ) {
-        Box {
-            Surface(
-                color = container,
-                contentColor = content,
-                shape = shape,
-                modifier = Modifier
+        Box(
+            Modifier.graphicsLayer {
+                val p = progress.value
+                translationX = (1 - p) * slide
+                translationY = (1 - p) * rise
+                val s = (NotchMotion.ArriveStartScale + (1 - NotchMotion.ArriveStartScale) * p) * pressed
+                scaleX = s
+                scaleY = s
+                alpha = p.coerceIn(0f, 1f)
+                transformOrigin = TransformOrigin(if (mine) 1f else 0f, 1f)
+            },
+        ) {
+            Box(
+                Modifier
                     .widthIn(max = 300.dp)
+                    .clip(shape)
+                    .background(container)
                     .combinedClickable(
                         onClick = {},
                         onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
                         onLongClickLabel = "Message options",
                     ),
             ) {
-                MessageBody(m, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+                MessageBody(m, content, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
             }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                containerColor = Notch.Tile,
+                shape = RoundedCornerShape(Notch.RadiusSmall),
+            ) {
                 DropdownMenuItem(text = { Text("Copy") }, onClick = {
                     menu = false
                     scope.launch {
                         clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", copyText(m))))
-                        // Android 13+ shows its own "Copied" confirmation.
-                        if (Build.VERSION.SDK_INT < 33) onCopyDone()
+                        if (Build.VERSION.SDK_INT < 33) onCopyDone() // Android 13+ confirms copies itself
                     }
                 })
-                DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; confirmDelete = true })
+                DropdownMenuItem(text = { Text("Delete", color = Notch.Danger) }, onClick = { menu = false; confirmDelete = true })
             }
         }
-        if (!joinsNewer) MessageMeta(m, Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+        AnimatedVisibility(
+            visible = !joinsNewer,
+            enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+        ) {
+            MessageMeta(m, Modifier.padding(horizontal = 6.dp, vertical = 4.dp))
+        }
     }
 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            containerColor = Notch.Card,
+            shape = RoundedCornerShape(Notch.Radius),
             title = { Text("Delete this message?") },
             text = {
                 Text(
                     if (mine && m.delivery == Delivery.QUEUED) "It's deleted from this phone and won't be sent."
                     else "It's deleted from this phone only. The PC keeps its copy.",
+                    color = Notch.SecondaryText,
                 )
             },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete", color = Notch.Danger) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = Notch.PrimaryText) } },
         )
     }
 }
 
 @Composable
-private fun MessageBody(m: MessageEntity, modifier: Modifier) {
+private fun MessageBody(m: MessageEntity, color: Color, modifier: Modifier) {
     val linkStyle = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium))
+    val body = MaterialTheme.typography.bodyLarge.copy(color = color)
     when (m.kind) {
-        RowKinds.TEXT -> Text(linkify(m.text.orEmpty(), linkStyle), style = MaterialTheme.typography.bodyLarge, modifier = modifier)
+        RowKinds.TEXT -> Text(linkify(m.text.orEmpty(), linkStyle), style = body, modifier = modifier)
         RowKinds.LINK -> Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            m.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+            m.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.titleSmall, color = color) }
             m.url?.let { url ->
                 Text(
                     buildAnnotatedString { withLink(LinkAnnotation.Url(url, linkStyle)) { append(url) } },
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium.copy(color = color), maxLines = 3, overflow = TextOverflow.Ellipsis,
                 )
             }
-            m.text?.takeIf { it.isNotBlank() }?.let { Text(linkify(it, linkStyle), style = MaterialTheme.typography.bodyLarge) }
+            m.text?.takeIf { it.isNotBlank() }?.let { Text(linkify(it, linkStyle), style = body) }
         }
         RowKinds.FILE -> {
             val context = LocalContext.current
             Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(R.drawable.ic_file), contentDescription = null)
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_file), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+                }
                 Column {
-                    Text(m.fileName ?: "File", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(m.fileName ?: "File", style = MaterialTheme.typography.titleSmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val size = m.fileSize?.let { Formatter.formatShortFileSize(context, it) }
                     Text(
-                        listOfNotNull(size, "File transfer arrives in a later version").joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
+                        listOfNotNull(size, "Pending").joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall, color = color.copy(alpha = 0.75f),
                     )
                 }
             }
         }
         else -> Text(
             "Unsupported message, update the app",
-            style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
-            modifier = modifier,
+            style = body.copy(fontStyle = FontStyle.Italic, color = color.copy(alpha = 0.75f)), modifier = modifier,
         )
     }
 }
 
-/** Time, and for my messages a tick: clock = waiting to send, ✓ sent, ✓✓ delivered, ✓✓ coloured = read. */
+/** Time, and for my messages a tick that changes with a little pop: clock = waiting, ✓ sent, ✓✓ delivered, accent ✓✓ read. */
 @Composable
 private fun MessageMeta(m: MessageEntity, modifier: Modifier) {
     val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(timeFormat.format(Date(m.sentAt)), style = MaterialTheme.typography.labelSmall, color = muted)
+        Text(timeFormat.format(Date(m.sentAt)), style = MaterialTheme.typography.labelSmall, color = Notch.TertiaryText)
         if (m.fromMe) {
-            val (icon, label) = when (m.delivery) {
-                Delivery.QUEUED -> R.drawable.ic_clock to "Waiting to send"
-                Delivery.SENT -> R.drawable.ic_tick to "Sent"
-                Delivery.DELIVERED -> R.drawable.ic_double_tick to "Delivered"
-                else -> R.drawable.ic_double_tick to "Read"
+            AnimatedContent(
+                targetState = m.delivery,
+                transitionSpec = { (scaleIn(NotchMotion.pop(), initialScale = 0.5f) + fadeIn(tween(150))) togetherWith fadeOut(tween(100)) },
+                label = "tick",
+            ) { delivery ->
+                val (icon, label) = when (delivery) {
+                    Delivery.QUEUED -> R.drawable.ic_clock to "Waiting to send"
+                    Delivery.SENT -> R.drawable.ic_tick to "Sent"
+                    Delivery.DELIVERED -> R.drawable.ic_double_tick to "Delivered"
+                    else -> R.drawable.ic_double_tick to "Read"
+                }
+                Icon(
+                    painterResource(icon), contentDescription = label,
+                    tint = if (delivery == Delivery.READ) Notch.AccentReadable else Notch.TertiaryText,
+                    modifier = Modifier.size(14.dp),
+                )
             }
+        }
+    }
+}
+
+/** The PC typing: a bubble that springs in and three dots pulsing in turn (the notch's timing). */
+@Composable
+private fun TypingBubble(modifier: Modifier = Modifier) {
+    val scale = remember { Animatable(NotchMotion.TypingStartScale) }
+    LaunchedEffect(Unit) { scale.animateTo(1f, NotchMotion.typingIn()) }
+    val transition = rememberInfiniteTransition(label = "dots")
+    Box(modifier.fillMaxWidth().padding(top = NotchMotion.GroupGap)) {
+        Row(
+            Modifier
+                .graphicsLayer { scaleX = scale.value; scaleY = scale.value; transformOrigin = TransformOrigin(0f, 1f) }
+                .clip(RoundedCornerShape(NotchMotion.CornerRound, NotchMotion.CornerRound, NotchMotion.CornerRound, NotchMotion.CornerTail))
+                .background(Notch.Bubble)
+                .padding(horizontal = 16.dp, vertical = 15.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            repeat(3) { i ->
+                val a by transition.animateFloat(
+                    initialValue = 0.3f, targetValue = 0.3f,
+                    animationSpec = infiniteRepeatable(
+                        keyframes {
+                            durationMillis = NotchMotion.DotPeriodMs
+                            val start = i * NotchMotion.DotStaggerMs
+                            0.3f at start
+                            1f at start + 260
+                            0.3f at start + 560
+                        },
+                    ),
+                    label = "dot $i",
+                )
+                Box(
+                    Modifier.size(7.dp).graphicsLayer { alpha = a; translationY = -(a - 0.3f) * 4f }
+                        .clip(CircleShape).background(Notch.PrimaryText),
+                )
+            }
+        }
+    }
+}
+
+// ---- Composer ------------------------------------------------------------------------------------------------------
+
+/** The notch's message box: a capsule input, and a send button that lights up in the accent when there's text. */
+@Composable
+private fun Composer(connected: Boolean, pcName: String, onChanged: (String) -> Unit, onSend: (String) -> Unit) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val canSend = text.isNotBlank()
+    fun send() {
+        if (!canSend) return
+        onSend(text)
+        text = ""
+    }
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Notch.S3, vertical = Notch.S2),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(Notch.S2),
+    ) {
+        NotchTextField(
+            value = text,
+            onValueChange = { text = it; onChanged(it) },
+            placeholder = if (connected) "Message $pcName" else "Message (sends when connected)",
+            singleLine = false,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            modifier = Modifier.weight(1f),
+        )
+        val bg by animateColorAsState(if (canSend) Notch.Accent else Notch.Tile, tween(200), label = "send bg")
+        val iconScale by animateFloatAsState(if (canSend) 1f else 0.85f, NotchMotion.pop(), label = "send icon")
+        val interaction = remember { MutableInteractionSource() }
+        Box(
+            Modifier
+                .pressScale(interaction, 0.88f)
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(bg)
+                .border(1.dp, if (canSend) Color.Transparent else Notch.TileBorder, CircleShape)
+                .clickable(interaction, indication = null, enabled = canSend, role = Role.Button, onClickLabel = "Send") { send() },
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
-                painterResource(icon),
-                contentDescription = label,
-                tint = if (m.delivery == Delivery.READ) MaterialTheme.colorScheme.primary else muted,
-                modifier = Modifier.size(14.dp),
+                painterResource(R.drawable.ic_send), contentDescription = "Send",
+                tint = if (canSend) Notch.OnAccent else Notch.TertiaryText,
+                modifier = Modifier.size(20.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale },
             )
         }
     }
 }
 
-/** Three dots that pulse in turn while the PC types. */
-@Composable
-private fun TypingBubble(modifier: Modifier = Modifier) {
-    var phase by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(350)
-            phase = (phase + 1) % 3
-        }
-    }
-    Box(modifier.fillMaxWidth().padding(top = 8.dp)) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(20.dp)) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                repeat(3) { i ->
-                    val alpha = if (i == phase) 1f else 0.35f
-                    Box(Modifier.size(7.dp).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha), CircleShape))
-                }
-            }
-        }
-    }
-}
-
-// ---- Composer -----------------------------------------------------------------------------------------------------
-
-@Composable
-private fun Composer(connected: Boolean, pcName: String, onChanged: (String) -> Unit, onSend: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf("") }
-    fun send() {
-        if (text.isBlank()) return
-        onSend(text)
-        text = ""
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TextField(
-            value = text,
-            onValueChange = { text = it; onChanged(it) },
-            placeholder = { Text(if (connected) "Message $pcName" else "Message (sends when connected)") },
-            maxLines = 6,
-            shape = RoundedCornerShape(24.dp),
-            colors = TextFieldDefaults.colors(
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                disabledIndicatorColor = Color.Transparent,
-            ),
-            modifier = Modifier.weight(1f),
-        )
-        FilledIconButton(onClick = ::send, enabled = text.isNotBlank(), modifier = Modifier.size(52.dp)) {
-            Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
-        }
-    }
-}
-
-// ---- Helpers ------------------------------------------------------------------------------------------------------
+// ---- Helpers -------------------------------------------------------------------------------------------------------
 
 /** Asks for the notification permission (Android 13+) the first time the chat opens; after that it's in Settings. */
 @Composable
