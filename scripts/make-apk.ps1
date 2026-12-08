@@ -61,8 +61,14 @@ $sdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 $apksigner = Get-ChildItem (Join-Path $sdk 'build-tools') -Directory | Sort-Object { [version]($_.Name -replace '[^\d.].*$', '') } -Descending |
     ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($apksigner) {
-    $certs = & $apksigner verify --print-certs $apk 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "The APK isn't signed properly:`n$certs" }
+    # apksigner's Java prints warnings on stderr (e.g. "A restricted method in java.lang.System has been called"). With
+    # 'Stop', Windows PowerShell 5.1 turns any stderr line from a native command into a terminating error, so run it with
+    # 'Continue' and judge it by its exit code alone; warning lines are dropped from what's checked.
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $certs = & $apksigner verify --print-certs $apk 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -notmatch '^\s*WARNING' } }
+    finally { $ErrorActionPreference = $prev }
+    if ($LASTEXITCODE -ne 0) { throw "The APK isn't signed properly:`n$($certs -join "`n")" }
     if ($certs -match 'CN=Android Debug') { throw "The APK is signed with the debug key, not the release key." }
     $subject = ($certs | Select-String 'certificate DN' | Select-Object -First 1).Line
     Write-Host "Signed: $subject" -ForegroundColor Green
