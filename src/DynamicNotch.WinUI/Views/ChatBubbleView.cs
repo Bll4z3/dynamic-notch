@@ -28,10 +28,13 @@ internal sealed class ChatBubbleView : StackPanel
     private readonly ChatThreadView _thread;
     private readonly TextBlock _day = new(), _time = new();
     private readonly Grid _body = new(), _bubble = new(), _ticks = new();
-    private readonly Border _bgA = new(), _bgB = new(), _content = new();
+    private readonly Border _bgA = new(), _bgB = new(), _hover = new(), _content = new();
     private readonly StackPanel _meta = new() { Orientation = Orientation.Horizontal }, _actions = new() { Orientation = Orientation.Horizontal };
     private readonly CompositionPropertySet _p;
-    private readonly CompSpring _enter;
+    private readonly CompSpring _enter, _press;
+    private readonly PillButton _copy;
+    private readonly List<Border> _actionSlots = new();
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _copiedClose, _actionsHide;
     private Border _bgShown;
     private ChatItem? _item;
     private ChatFileView? _file;
@@ -52,9 +55,18 @@ internal sealed class ChatBubbleView : StackPanel
         _bgB.Opacity = 0;
         _bubble.Children.Add(_bgA);
         _bubble.Children.Add(_bgB);
+        // A soft lighten that springs in under the pointer: says the bubble answers clicks (right-click, open a file).
+        _hover.IsHitTestVisible = false;
+        _bubble.Children.Add(_hover);
+        Motions.HoverFade(_bubble, _hover);
         _content.Padding = new Thickness(Theme.S3 - 2, Theme.S2 - 1, Theme.S3 - 2, Theme.S2);
         _bubble.Children.Add(_content);
         _bubble.RightTapped += (_, e) => { e.Handled = true; if (_item != null) _thread.ToggleActions(this); };
+        // Pressing (either button) squashes the bubble a touch toward its tail; letting go springs it back with a hint of bounce.
+        _bubble.PointerPressed += (_, _) => { if (!PhoneMotion.Plain) _press.SetTarget(PressScale, Motion.Press); };
+        _bubble.PointerReleased += (_, _) => _press.SetTarget(1, Motion.Pop);
+        _bubble.PointerExited += (_, _) => _press.SetTarget(1, Motion.Pop);
+        _bubble.PointerCaptureLost += (_, _) => _press.SetTarget(1, Motion.Pop);
         _body.Children.Add(_bubble);
         Children.Add(_body);
 
@@ -69,16 +81,28 @@ internal sealed class ChatBubbleView : StackPanel
 
         _actions.Margin = new Thickness(0, Theme.S1, 0, Theme.S1);
         _actions.Visibility = Visibility.Collapsed;
-        var copy = new PillButton(Icons.Copy, "Copy", quiet: true) { Compact = true };
-        copy.Click += () => { if (_item != null) _thread.Copy(_item); };
-        _folder = new PillButton(Icons.Folder, "Show in folder", quiet: true) { Compact = true, Margin = Theme.GapLeftS2 };
+        _copy = new PillButton(Icons.Copy, "Copy", quiet: true) { Compact = true };
+        _copy.Click += Copied;
+        _folder = new PillButton(Icons.Folder, "Show in folder", quiet: true) { Compact = true };
         _folder.Click += () => { if (_file?.OpenablePath() is { } path) _thread.ShowInFolder(path); };
-        var delete = new PillButton(Icons.Delete, "Delete", quiet: true) { Compact = true, Margin = Theme.GapLeftS2 };
+        var delete = new PillButton(Icons.Delete, "Delete", quiet: true) { Compact = true };
         delete.Click += () => { if (_item != null) _thread.Delete(_item); };
-        _actions.Children.Add(copy);
-        _actions.Children.Add(_folder);
-        _actions.Children.Add(delete);
+        // Each button sits in its own slot, so the row can pop them in one after another (the buttons keep their own press squash).
+        foreach (var b in new FrameworkElement[] { _copy, _folder, delete })
+        {
+            var slot = new Border { Child = b, Margin = _actionSlots.Count == 0 ? new Thickness(0) : Theme.GapLeftS2 };
+            _actionSlots.Add(slot);
+            _actions.Children.Add(slot);
+        }
         Children.Add(_actions);
+        var q = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        _copiedClose = q.CreateTimer();
+        _copiedClose.IsRepeating = false;
+        _copiedClose.Interval = TimeSpan.FromMilliseconds(750);
+        _copiedClose.Tick += (_, _) => { _copiedClose.Stop(); _thread.CloseActions(); };
+        _actionsHide = q.CreateTimer();
+        _actionsHide.IsRepeating = false;
+        _actionsHide.Tick += (_, _) => { _actionsHide.Stop(); _actions.Visibility = Visibility.Collapsed; };
 
         // Entrance, on the body's visual: v goes 0 → 1; dx / dy / s0 say where it comes from.
         var visual = Anim.VisualOf(_body, translation: true);
@@ -88,9 +112,10 @@ internal sealed class ChatBubbleView : StackPanel
         _p.InsertScalar("dy", 0);
         _p.InsertScalar("s0", 1);
         _enter = new CompSpring(_p, "v", PhoneMotion.Arrive, 1);
+        _press = new CompSpring(_p, "k", Motion.Press, 1); // the press squash, multiplied into the same scale
         visual.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", _p)));
         visual.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - p.v) * p.dx, (1 - p.v) * p.dy, 0)", ("p", _p)));
-        visual.StartAnimation("Scale", Anim.Expr(c, "Vector3(p.s0 + (1 - p.s0) * p.v, p.s0 + (1 - p.s0) * p.v, 1)", ("p", _p)));
+        visual.StartAnimation("Scale", Anim.Expr(c, "Vector3((p.s0 + (1 - p.s0) * p.v) * p.k, (p.s0 + (1 - p.s0) * p.v) * p.k, 1)", ("p", _p)));
         _body.SizeChanged += (_, _) => UpdateGrowOrigin();
     }
 
@@ -111,8 +136,10 @@ internal sealed class ChatBubbleView : StackPanel
         _body.MaxWidth = columnWidth;
         _time.Text = item.Time.ToString("t");
         _ticks.Visibility = mine ? Visibility.Visible : Visibility.Collapsed;
-        ShowActions(false);
+        _hover.Background = mine ? HoverOnAccent : HoverOnCard;
+        ShowActions(false, animate: false);
         _enter.Snap(1);
+        _press.Snap(1);
         item.PropertyChanged += OnItemChanged;
         Update(all: true, animate: false);
         UpdateGrowOrigin();
@@ -124,14 +151,79 @@ internal sealed class ChatBubbleView : StackPanel
         if (_item != null) _item.PropertyChanged -= OnItemChanged;
         _item = null;
         _file = null;
+        _copiedClose.Stop();
+    }
+
+    private const double PressScale = 0.965;
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush HoverOnAccent = new(Windows.UI.Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF));
+    private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush HoverOnCard = new(Windows.UI.Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF));
+
+    /// <summary>Copy: the text goes to the clipboard and the button says so (a tick that pops in), then the row closes.</summary>
+    private void Copied()
+    {
+        if (_item == null || !_thread.CopyToClipboard(_item)) return;
+        _copy.SetContent(Icons.Check, "Copied");
+        if (!PhoneMotion.Plain) Motions.PopIn(_actionSlots[0]);
+        _copiedClose.Stop();
+        _copiedClose.Start();
+    }
+
+    /// <summary>
+    /// The bubble leaves before it's deleted: it shrinks toward its tail and fades (the rows below then glide up).
+    /// Returns how long to wait before removing it.
+    /// </summary>
+    public TimeSpan PlayLeave()
+    {
+        if (PhoneMotion.Plain) return TimeSpan.Zero;
+        _p.InsertScalar("dx", 0);
+        _p.InsertScalar("dy", 0);
+        _p.InsertScalar("s0", 0.86f);
+        _enter.SetTarget(0, Motion.FadeOut);
+        return PhoneMotion.Ms(170);
     }
 
     public void SetColumnWidth(double width) => _body.MaxWidth = width;
 
-    public void ShowActions(bool show)
+    /// <summary>
+    /// The Copy / Show in folder / Delete row under the bubble. Opening, it drops in and its buttons pop in one after
+    /// another; closing, it fades up and away, then gives its room back (the rows below glide up).
+    /// </summary>
+    public void ShowActions(bool show, bool animate = true)
     {
-        if (show) _folder.Visibility = _file?.OpenablePath() != null ? Visibility.Visible : Visibility.Collapsed;
-        _actions.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        _actionsHide.Stop();
+        var row = Anim.VisualOf(_actions, translation: true);
+        if (show)
+        {
+            _copy.SetContent(Icons.Copy, "Copy");
+            _actionSlots[1].Visibility = _file?.OpenablePath() != null ? Visibility.Visible : Visibility.Collapsed;
+            _actions.Visibility = Visibility.Visible;
+            row.StopAnimation("Opacity");
+            row.StopAnimation("Translation");
+            row.Opacity = 1;
+            row.Properties.InsertVector3("Translation", System.Numerics.Vector3.Zero);
+            if (!animate || PhoneMotion.Plain) return;
+            int i = 0;
+            foreach (var slot in _actionSlots)
+                if (slot.Visibility == Visibility.Visible) Motions.PopIn(slot, i++ * PhoneMotion.Ms(PhoneMotion.StaggerMs * 0.7).TotalSeconds);
+            return;
+        }
+        if (_actions.Visibility != Visibility.Visible) return;
+        if (!animate || PhoneMotion.Plain)
+        {
+            _actions.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var c = row.Compositor;
+        var fade = c.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1, 0, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.4f, 0), new System.Numerics.Vector2(1, 1)));
+        fade.Duration = PhoneMotion.Ms(130);
+        row.StartAnimation("Opacity", fade);
+        var lift = c.CreateVector3KeyFrameAnimation();
+        lift.InsertKeyFrame(1, new System.Numerics.Vector3(0, -5, 0));
+        lift.Duration = PhoneMotion.Ms(130);
+        row.StartAnimation("Translation", lift);
+        _actionsHide.Interval = PhoneMotion.Ms(130);
+        _actionsHide.Start();
     }
 
     public bool IsInActions(DependencyObject? d)
@@ -221,11 +313,13 @@ internal sealed class ChatBubbleView : StackPanel
         {
             _bgShown.CornerRadius = corners;
             hidden.CornerRadius = corners;
+            _hover.CornerRadius = corners;
             SetOpacity(_bgShown, 1);
             SetOpacity(hidden, 0);
             return;
         }
         hidden.CornerRadius = corners;
+        _hover.CornerRadius = corners;
         Fade(hidden, 1);
         Fade(_bgShown, 0);
         _bgShown = hidden;

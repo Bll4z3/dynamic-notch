@@ -89,6 +89,7 @@ internal sealed class ChatThreadView : Grid
                 // Only your own scrolling decides: up = stop following (and maybe load older), back down = follow again.
                 _userScrolling = false;
                 _stick = AtBottom;
+                EndScrollHold();
                 if (_scroll.VerticalOffset < 60) _ = LoadOlderAsync();
                 return;
             }
@@ -96,8 +97,27 @@ internal sealed class ChatThreadView : Grid
         };
         // Your own scrolling (wheel, touchpad, touch) is what may stop the thread following the newest message; the
         // scroller's own layout-driven view changes never do.
-        _scroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, _) => { _userScrolling = true; _smoothScrolling = false; }), handledEventsToo: true);
-        _scroll.DirectManipulationStarted += (_, _) => { _userScrolling = true; _smoothScrolling = false; };
+        // Scrolling up lets go of the newest message at once: otherwise the pin below (on every size change, as scrolling
+        // realises older rows and the list's height estimate moves) pulls the view back down while you scroll.
+        _scroll.AddHandler(PointerWheelChangedEvent, new PointerEventHandler((_, e) =>
+        {
+            int delta = e.GetCurrentPoint(_scroll).Properties.MouseWheelDelta;
+            UserScrollStarted(up: delta > 0);
+        }), handledEventsToo: true);
+        _scroll.DirectManipulationStarted += (_, _) => { _manipulating = true; UserScrollStarted(up: true); }; // touch / touchpad: decided when it ends
+        _scroll.DirectManipulationCompleted += (_, _) => { _manipulating = false; _scrollIdle.Stop(); _scrollIdle.Start(); };
+        // A wheel tick that moves nothing (already at the top) ends no view change: settle after a quiet moment anyway.
+        _scrollIdle = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _scrollIdle.IsRepeating = false;
+        _scrollIdle.Interval = TimeSpan.FromMilliseconds(700);
+        _scrollIdle.Tick += (_, _) =>
+        {
+            _scrollIdle.Stop();
+            if (_manipulating || !_scrollHold) return;
+            _userScrolling = false;
+            _stick = AtBottom;
+            EndScrollHold();
+        };
         _scroll.Loaded += (_, _) => { if (_stick) PinBottom(); };
         // While following the newest message, keep the bottom pinned as the content grows or the list's height estimate
         // firms up (virtualised rows are measured as they're realised), unless a smooth scroll is already heading there.
@@ -259,12 +279,38 @@ internal sealed class ChatThreadView : Grid
 
     private bool _stackHeld;
 
-    /// <summary>After the layout pass: the held rows get their glide back.</summary>
+    /// <summary>
+    /// While you scroll, rows that virtualisation re-lays out (estimated heights firming up) jump to their place instead
+    /// of gliding: a glide there reads as the list dragging behind your finger.
+    /// </summary>
+    private bool _scrollHold, _manipulating;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _scrollIdle;
+
+    private void UserScrollStarted(bool up)
+    {
+        _userScrolling = true;
+        _smoothScrolling = false;
+        if (up) _stick = false;
+        if (!_manipulating) { _scrollIdle.Stop(); _scrollIdle.Start(); }
+        if (_scrollHold) return;
+        _scrollHold = true;
+        HoldAllGlides();
+    }
+
+    private void EndScrollHold()
+    {
+        if (!_scrollHold) return;
+        _scrollHold = false;
+        ReleaseGlides();
+    }
+
+    /// <summary>After the layout pass: the held rows get their glide back (not while you're scrolling).</summary>
     private void ReleaseGlides()
     {
-        if (_glideHeld.Count == 0 && !_stackHeld) return;
+        if (_scrollHold || _glideHeld.Count == 0 && !_stackHeld) return;
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
+            if (_scrollHold) return;
             foreach (var v in _glideHeld) if (_realized.Contains(v)) AddGlide(v);
             _glideHeld.Clear();
             if (_stackHeld) { _stackHeld = false; AddGlide(_repeater); }
@@ -407,9 +453,9 @@ internal sealed class ChatThreadView : Grid
         _actionsOpen = null;
     }
 
-    internal void Copy(ChatItem item)
+    /// <summary>Copies a message to the clipboard (the bubble shows "Copied" and closes its row itself). False if there's nothing to copy.</summary>
+    internal bool CopyToClipboard(ChatItem item)
     {
-        CloseActions();
         var m = item.Message;
         string text = m.Kind switch
         {
@@ -417,20 +463,28 @@ internal sealed class ChatThreadView : Grid
             MessageKinds.File => m.FileName ?? "",
             _ => m.Text ?? "",
         };
-        if (text.Length == 0) return;
+        if (text.Length == 0) return false;
         try
         {
             var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
             package.SetText(text);
             Clipboard.SetContent(package);
+            return true;
         }
-        catch (Exception ex) { App.LogError(ex); }
+        catch (Exception ex) { App.LogError(ex); return false; }
     }
 
+    /// <summary>Delete: the bubble plays its exit (shrinks toward its tail and fades), then it's removed and the rest glides up.</summary>
     internal async void Delete(ChatItem item)
     {
         CloseActions();
-        try { await _vm.DeleteAsync(item); }
+        try
+        {
+            var view = _realized.FirstOrDefault(v => ReferenceEquals(v.Item, item));
+            var wait = view?.PlayLeave() ?? TimeSpan.Zero;
+            if (wait > TimeSpan.Zero) await Task.Delay(wait);
+            await _vm.DeleteAsync(item);
+        }
         catch (Exception ex) { App.LogError(ex); }
     }
 

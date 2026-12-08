@@ -31,6 +31,11 @@ class AppSettings(context: Context) {
         _notifications.value = on
     }
 
+    /** The accent colour's preset id (the notch's ids: pink, red, orange… see ui/theme/Accent.kt). Default pink. */
+    var accentPreset: String
+        get() = prefs.getString(KEY_ACCENT, null) ?: "pink"
+        set(value) = prefs.edit { putString(KEY_ACCENT, value) }
+
     /** The pcId the stored chat history belongs to; pairing with a different PC starts a fresh thread. */
     var historyPcId: String?
         get() = prefs.getString(KEY_HISTORY_PC, null)
@@ -48,6 +53,7 @@ class AppSettings(context: Context) {
 
     private companion object {
         const val KEY_ASKED_STORAGE = "asked_storage_permission"
+        const val KEY_ACCENT = "accent_preset"
         const val KEY_BACKGROUND = "background"
         const val KEY_NOTIFICATIONS = "notifications"
         const val KEY_HISTORY_PC = "history_pc_id"

@@ -54,8 +54,27 @@ import com.bll4z3.notchlink.R
 import com.bll4z3.notchlink.link.LinkState
 import com.bll4z3.notchlink.link.PairedPc
 import com.bll4z3.notchlink.protocol.ProtocolInfo
+import com.bll4z3.notchlink.ui.theme.AccentColors
+import com.bll4z3.notchlink.ui.theme.AccentPresets
 import com.bll4z3.notchlink.ui.theme.Notch
+import com.bll4z3.notchlink.ui.theme.NotchAccent
 import com.bll4z3.notchlink.ui.theme.NotchMotion
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.delay
 
 /**
@@ -178,6 +197,18 @@ fun SettingsScreen(vm: LinkViewModel, pc: PairedPc, onBack: () -> Unit) {
             }
 
             Staggered(3) {
+                SectionLabel("Appearance", Modifier.padding(top = Notch.S5))
+                NotchCard(Modifier.fillMaxWidth()) {
+                    Text("Accent colour", style = MaterialTheme.typography.titleSmall, color = Notch.PrimaryText)
+                    Text(
+                        "Your bubbles, buttons and the glow. The same colours as the notch's Customisation tab.",
+                        style = MaterialTheme.typography.bodySmall, color = Notch.SecondaryText, modifier = Modifier.padding(top = 2.dp),
+                    )
+                    AccentSwatches(NotchAccent.presetId, vm::setAccent, Modifier.padding(top = Notch.S3))
+                }
+            }
+
+            Staggered(4) {
                 SectionLabel("Chat", Modifier.padding(top = Notch.S5))
                 NotchCard(Modifier.fillMaxWidth()) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -193,7 +224,7 @@ fun SettingsScreen(vm: LinkViewModel, pc: PairedPc, onBack: () -> Unit) {
                 }
             }
 
-            Staggered(4) {
+            Staggered(5) {
                 PillButton(
                     "Unpair from ${pc.pcName}", onClick = { confirmUnpair = true }, style = PillStyle.Danger,
                     modifier = Modifier.fillMaxWidth().padding(top = Notch.S5),
@@ -234,6 +265,48 @@ private fun Staggered(index: Int, content: @Composable () -> Unit) {
     }
     val rise = with(LocalDensity.current) { 16.dp.toPx() }
     Column(Modifier.graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationY = (1 - p.value) * rise }) { content() }
+}
+
+/**
+ * The notch's accent presets as round swatches, two rows of five. The picked one wears a ring and a tick and grows a
+ * little (a spring, like the notch's swatches).
+ */
+@Composable
+private fun AccentSwatches(selected: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(Notch.S3)) {
+        AccentPresets.All.chunked(5).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                row.forEach { preset ->
+                    val picked = preset.id == selected
+                    val scale by animateFloatAsState(if (picked) 1.08f else 1f, NotchMotion.pop(), label = "swatch")
+                    val ring by animateColorAsState(if (picked) Notch.PrimaryText else Color.Transparent, tween(180), label = "ring")
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .graphicsLayer { scaleX = scale; scaleY = scale }
+                            .border(2.dp, ring, CircleShape)
+                            .padding(5.dp)
+                            .clip(CircleShape)
+                            .background(preset.color)
+                            .clickable(role = Role.RadioButton, onClickLabel = preset.name) { onPick(preset.id) }
+                            .semantics { contentDescription = preset.name; this.selected = picked },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = picked,
+                            enter = scaleIn(NotchMotion.pop(), initialScale = 0.4f) + fadeIn(tween(120)),
+                            exit = scaleOut(tween(120)) + fadeOut(tween(120)),
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_tick), contentDescription = null,
+                                tint = AccentColors.from(preset.color).onAccent, modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

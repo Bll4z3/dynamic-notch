@@ -57,6 +57,8 @@ import com.bll4z3.notchlink.data.TransferStates
 import com.bll4z3.notchlink.link.MediaPreviews
 import com.bll4z3.notchlink.protocol.FileFailReasons
 import com.bll4z3.notchlink.ui.theme.Notch
+import com.bll4z3.notchlink.ui.theme.NotchMotion
+import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -109,11 +111,15 @@ fun FileBody(m: MessageEntity, t: TransferEntity?, liveBytes: Long?, color: Colo
 
     Column(modifier) {
         preview?.let { img ->
+            // The picture develops in: a quick fade with a slight settle in size.
+            val appear = remember(t?.fileId) { androidx.compose.animation.core.Animatable(0f) }
+            androidx.compose.runtime.LaunchedEffect(img) { appear.animateTo(1f, tween(280)) }
             val w = (t?.width ?: img.width).toFloat()
             val h = (t?.height ?: img.height).toFloat()
             val ratio = (w / h).coerceIn(0.5f, 2f)
             Box(
                 Modifier
+                    .graphicsLayer { alpha = appear.value; val k = 0.96f + 0.04f * appear.value; scaleX = k; scaleY = k }
                     .padding(bottom = Notch.S2)
                     .width(if (ratio >= 1f) 240.dp else (220 * ratio).dp.coerceAtLeast(120.dp))
                     .aspectRatio(ratio)
@@ -151,9 +157,23 @@ fun FileBody(m: MessageEntity, t: TransferEntity?, liveBytes: Long?, color: Colo
                     m.fileName ?: "File", style = MaterialTheme.typography.titleSmall,
                     color = if (ended) color.copy(alpha = 0.7f) else color, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                Text(status, style = MaterialTheme.typography.bodySmall, color = color.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // A new state eases in (the line rises and fades); progress ticks just update the numbers.
+                androidx.compose.animation.AnimatedContent(
+                    targetState = state,
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + androidx.compose.animation.slideInVertically(tween(220)) { it / 2 }) togetherWith fadeOut(tween(110))
+                    },
+                    label = "status",
+                ) { _ ->
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = color.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            if (active && t != null) {
+            AnimatedVisibility(
+                active && t != null,
+                enter = androidx.compose.animation.scaleIn(NotchMotion.pop(), initialScale = 0.5f) + fadeIn(tween(120)),
+                exit = androidx.compose.animation.scaleOut(tween(140), targetScale = 0.6f) + fadeOut(tween(120)),
+            ) {
+                if (t == null) return@AnimatedVisibility
                 Box(
                     Modifier.size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.16f))
                         .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = "Cancel") { actions.cancel(t) },
@@ -167,7 +187,12 @@ fun FileBody(m: MessageEntity, t: TransferEntity?, liveBytes: Long?, color: Colo
             val known = state == TransferStates.TRANSFERRING && bytes > 0 && size > 0
             ProgressTrack(if (known) bytes.toFloat() / size else null, color, Modifier.padding(top = Notch.S2).fillMaxWidth())
         }
-        if (t != null && t.fromMe && (state == TransferStates.FAILED || state == TransferStates.CANCELLED) && t.sourceUri != null) {
+        AnimatedVisibility(
+            t != null && t.fromMe && (state == TransferStates.FAILED || state == TransferStates.CANCELLED) && t.sourceUri != null,
+            enter = fadeIn(tween(180)) + expandVertically(tween(220)) + androidx.compose.animation.scaleIn(NotchMotion.pop(), initialScale = 0.85f),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
+        ) {
+            if (t == null) return@AnimatedVisibility
             Text(
                 "Send again", style = MaterialTheme.typography.labelLarge, color = color,
                 modifier = Modifier.padding(top = Notch.S2).clip(CircleShape).background(color.copy(alpha = 0.16f))

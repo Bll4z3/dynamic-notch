@@ -8,6 +8,7 @@ import com.bll4z3.notchlink.link.ConnectionKeeper
 import com.bll4z3.notchlink.link.DeviceIdentity
 import com.bll4z3.notchlink.link.FileTransfers
 import com.bll4z3.notchlink.service.LinkService
+import com.bll4z3.notchlink.ui.theme.NotchAccent
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ class NotchLinkApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        NotchAccent.apply(settings.accentPreset) // before the first screen draws
         chat // wires itself up as the link's listener before anything connects
         // Files moving keep the service (and so the connection) up, even with "Keep connected in the background" off.
         appScope.launch {

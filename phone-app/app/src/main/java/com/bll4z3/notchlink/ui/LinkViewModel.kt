@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import com.bll4z3.notchlink.data.TransferEntity
+import com.bll4z3.notchlink.ui.theme.NotchAccent
 import androidx.lifecycle.viewModelScope
 import androidx.paging.cachedIn
 import com.bll4z3.notchlink.NotchLinkApp
@@ -78,6 +79,12 @@ class LinkViewModel(application: Application) : AndroidViewModel(application) {
         app.settings.setBackground(on)
         // Off: the service stops by itself once no file is moving.
         if (on) LinkService.startIfWanted(app) else if (app.transfers.summary.value == null) LinkService.stop(app)
+    }
+
+    /** Picks the app's accent colour (a preset id) and keeps it. Every screen recolours at once. */
+    fun setAccent(id: String) {
+        app.settings.accentPreset = id
+        NotchAccent.apply(id)
     }
 
     // ---- Files (Phase 7) ----

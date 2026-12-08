@@ -1,4 +1,5 @@
-﻿using DynamicNotch.Design;
+using DynamicNotch.Animation;
+using DynamicNotch.Design;
 using DynamicNotch.NotchLink;
 using DynamicNotch.Services;
 using DynamicNotch.Services.Palette;
@@ -34,6 +35,9 @@ internal sealed class ChatFileView : StackPanel
     private readonly LevelTrack _track = new(Theme.ActivityTrackHeight - 2);
     private readonly PillButton _again;
     private string? _pictureKey;
+    private readonly Border _cancelSlot = new(), _againSlot = new();
+    private string? _shownState;
+    private bool _wasActive;
 
     public ChatFileView(ChatThreadView thread, ChatItem item)
     {
@@ -103,8 +107,10 @@ internal sealed class ChatFileView : StackPanel
             Backing = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0, 0, 0)),
         };
         _cancel.Click += () => _thread.CancelTransfer(_item);
-        Grid.SetColumn(_cancel, 2);
-        _row.Children.Add(_cancel);
+        _cancelSlot.Child = _cancel; // its own slot: popping in doesn't fight the button's press squash
+        _cancelSlot.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_cancelSlot, 2);
+        _row.Children.Add(_cancelSlot);
         Children.Add(_row);
 
         // Progress, under the row. On my (accent) bubble the fill is the text colour, so it shows against the accent.
@@ -114,7 +120,9 @@ internal sealed class ChatFileView : StackPanel
 
         _again = new PillButton(Icons.Retry, "Send again", quiet: true) { Compact = true, Margin = Theme.GapTopS2, HorizontalAlignment = HorizontalAlignment.Left };
         _again.Click += () => _thread.SendAgain(_item);
-        Children.Add(_again);
+        _againSlot.Child = _again;
+        _againSlot.HorizontalAlignment = HorizontalAlignment.Left;
+        Children.Add(_againSlot);
 
         Tapped += (_, e) =>
         {
@@ -153,7 +161,15 @@ internal sealed class ChatFileView : StackPanel
             TransferStates.Cancelled => "Cancelled",
             _ => FileSize(size),
         };
-        _cancel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        // A new state (not every progress tick) eases in: the status line fades up, buttons pop, the track appears.
+        bool first = _shownState == null;
+        bool changed = !first && state != _shownState;
+        _shownState = state;
+        bool animate = changed && !PhoneMotion.Plain;
+        _cancelSlot.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        if (animate && active && !_wasActive) { Motions.PopIn(_cancelSlot); FadeIn(_track, 220); }
+        if (animate) FadeIn(_status, 200, to: 0.75f);
+        _wasActive = active;
         _track.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         if (active)
         {
@@ -162,7 +178,9 @@ internal sealed class ChatFileView : StackPanel
             if (!unknown) _track.SetValue(t!.Fraction, animate: !PhoneMotion.Plain);
         }
         bool ended = state is TransferStates.Failed or TransferStates.Cancelled;
-        _again.Visibility = _mine && ended && m.FilePath != null && File.Exists(m.FilePath) ? Visibility.Visible : Visibility.Collapsed;
+        bool again = _mine && ended && m.FilePath != null && File.Exists(m.FilePath);
+        if (again && animate && _againSlot.Visibility != Visibility.Visible) Motions.PopIn(_againSlot, 0.06);
+        _againSlot.Visibility = again ? Visibility.Visible : Visibility.Collapsed;
         _name.Opacity = ended ? 0.7 : 1;
 
         bool openable = OpenablePath() != null;
@@ -195,8 +213,38 @@ internal sealed class ChatFileView : StackPanel
         _media.Width = Math.Max(MediaMinSide, Math.Round(w * k));
         _media.Height = Math.Max(MediaMinSide, Math.Round(h * k));
         _pictureFill.ImageSource = source;
+        bool appearing = _media.Visibility != Visibility.Visible;
         _media.Visibility = Visibility.Visible;
         _icon.Visibility = Visibility.Collapsed; // the picture says what it is
+        if (appearing && !PhoneMotion.Plain)
+        {
+            // The picture develops in: a quick fade with a slight settle in size.
+            Motions.CentreOrigin(_media);
+            var v = Anim.VisualOf(_media);
+            var c = v.Compositor;
+            var fade = c.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0, 0);
+            fade.InsertKeyFrame(1, 1, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.8f), new System.Numerics.Vector2(0.3f, 1)));
+            fade.Duration = PhoneMotion.Ms(260);
+            v.StartAnimation("Opacity", fade);
+            var grow = c.CreateVector3KeyFrameAnimation();
+            grow.InsertKeyFrame(0, new System.Numerics.Vector3(0.96f, 0.96f, 1));
+            grow.InsertKeyFrame(1, System.Numerics.Vector3.One, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.9f), new System.Numerics.Vector2(0.3f, 1)));
+            grow.Duration = PhoneMotion.Ms(320);
+            v.StartAnimation("Scale", grow);
+        }
+    }
+
+    /// <summary>Fades an element up from nothing to <paramref name="to"/> (its normal opacity) over <paramref name="ms"/> (at 1x).</summary>
+    private static void FadeIn(UIElement el, double ms, float to = 1)
+    {
+        var v = Anim.VisualOf(el);
+        var c = v.Compositor;
+        var a = c.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(0, 0);
+        a.InsertKeyFrame(1, to, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.8f), new System.Numerics.Vector2(0.3f, 1)));
+        a.Duration = PhoneMotion.Ms(ms);
+        v.StartAnimation("Opacity", a); // ends at the element's usual opacity (the status line is 0.75)
     }
 
     private static string Reason(string? reason) => reason switch

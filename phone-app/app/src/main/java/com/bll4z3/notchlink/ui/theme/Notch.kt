@@ -17,11 +17,12 @@ import kotlin.math.PI
 object Notch {
     // ---- Colours (Theme.cs) ----
     val Black = Color(0xFF000000)
-    /** Default accent (Theme.DefaultAccent). */
-    val Accent = Color(0xFFFF375F)
-    val OnAccent = Color(0xFFFFFFFF)
+    /** The accent picked in Settings (default Theme.DefaultAccent, pink): see [NotchAccent]. */
+    val Accent: Color get() = NotchAccent.colors.base
+    /** Text and icons on the accent: black or white, whichever reads better (AccentPalette.OnAccent). */
+    val OnAccent: Color get() = NotchAccent.colors.onAccent
     /** The accent made lighter for text on black (Theme.AccentReadable). */
-    val AccentReadable = Color(0xFFFF6F8C)
+    val AccentReadable: Color get() = NotchAccent.colors.readable
     val PrimaryText = Color(0xFFF5F5F7)
     val SecondaryText = Color(0xFFA1A1A6)
     val TertiaryText = Color(0xFF6E6E73)

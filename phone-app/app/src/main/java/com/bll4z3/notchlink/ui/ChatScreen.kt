@@ -34,6 +34,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -432,7 +433,14 @@ private fun MessageRow(
     val haptics = LocalHapticFeedback.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val pressed by animateFloatAsState(if (menu) 0.97f else 1f, NotchMotion.pop(), label = "held")
+    // A press squashes the bubble toward its tail (and it stays a little in while its menu is open); letting go springs
+    // back with a hint of bounce. A soft wash lights it while the finger is down.
+    val interaction = remember { MutableInteractionSource() }
+    val down by interaction.collectIsPressedAsState()
+    val pressed by animateFloatAsState(if (down) 0.955f else if (menu) 0.975f else 1f, if (down) tween(90) else NotchMotion.pop(), label = "held")
+    val wash by animateFloatAsState(if (down || menu) 1f else 0f, tween(if (down) 70 else 260), label = "wash")
+    // Deleting: the bubble shrinks toward its tail and fades, then it's removed and the rest glide into place.
+    val leave = remember { Animatable(1f) }
 
     Column(
         Modifier.fillMaxWidth().padding(top = if (joinsOlder) NotchMotion.GroupedGap else NotchMotion.GroupGap),
@@ -443,10 +451,11 @@ private fun MessageRow(
                 val p = progress.value
                 translationX = (1 - p) * slide
                 translationY = (1 - p) * rise
-                val s = (NotchMotion.ArriveStartScale + (1 - NotchMotion.ArriveStartScale) * p) * pressed
+                val l = leave.value
+                val s = (NotchMotion.ArriveStartScale + (1 - NotchMotion.ArriveStartScale) * p) * pressed * (0.86f + 0.14f * l)
                 scaleX = s
                 scaleY = s
-                alpha = p.coerceIn(0f, 1f)
+                alpha = p.coerceIn(0f, 1f) * l
                 transformOrigin = TransformOrigin(if (mine) 1f else 0f, 1f)
             },
         ) {
@@ -455,7 +464,10 @@ private fun MessageRow(
                     .widthIn(max = 300.dp)
                     .clip(shape)
                     .background(container)
+                    .background(Color.White.copy(alpha = (if (mine) 0.14f else 0.07f) * wash))
                     .combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
                         onClick = { if (t != null && (t.fromMe || t.state == TransferStates.DONE) && !t.active) fileActions.open(t) },
                         onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true },
                         onLongClickLabel = "Message options",
@@ -464,23 +476,22 @@ private fun MessageRow(
                 if (m.kind == RowKinds.FILE) FileBody(m, t, liveBytes, content, fileActions, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
                 else MessageBody(m, content, Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
             }
-            DropdownMenu(
+            NotchMenu(
                 expanded = menu,
-                onDismissRequest = { menu = false },
-                containerColor = Notch.Tile,
-                shape = RoundedCornerShape(Notch.RadiusSmall),
-            ) {
-                DropdownMenuItem(text = { Text("Copy") }, onClick = {
-                    menu = false
-                    scope.launch {
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", copyText(m))))
-                        if (Build.VERSION.SDK_INT < 33) onCopyDone() // Android 13+ confirms copies itself
-                    }
-                })
-                if (t != null && t.active) DropdownMenuItem(text = { Text("Cancel") }, onClick = { menu = false; fileActions.cancel(t) })
-                if (t != null && !t.active && (t.fromMe || t.state == TransferStates.DONE)) DropdownMenuItem(text = { Text("Open") }, onClick = { menu = false; fileActions.open(t) })
-                DropdownMenuItem(text = { Text("Delete", color = Notch.Danger) }, onClick = { menu = false; confirmDelete = true })
-            }
+                onDismiss = { menu = false },
+                alignEnd = mine,
+                items = buildList {
+                    add(NotchMenuItem("Copy", R.drawable.ic_copy) {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Message", copyText(m))))
+                            if (Build.VERSION.SDK_INT < 33) onCopyDone() // Android 13+ confirms copies itself
+                        }
+                    })
+                    if (t != null && !t.active && (t.fromMe || t.state == TransferStates.DONE)) add(NotchMenuItem("Open", R.drawable.ic_open) { fileActions.open(t) })
+                    if (t != null && t.active) add(NotchMenuItem("Cancel", R.drawable.ic_close) { fileActions.cancel(t) })
+                    add(NotchMenuItem("Delete", R.drawable.ic_delete, danger = true) { confirmDelete = true })
+                },
+            )
         }
         AnimatedVisibility(
             visible = !joinsNewer,
@@ -508,7 +519,15 @@ private fun MessageRow(
                     color = Notch.SecondaryText,
                 )
             },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete", color = Notch.Danger) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        leave.animateTo(0f, tween(180))
+                        onDelete()
+                    }
+                }) { Text("Delete", color = Notch.Danger) }
+            },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel", color = Notch.PrimaryText) } },
         )
     }
@@ -625,24 +644,20 @@ private fun Composer(connected: Boolean, pcName: String, onChanged: (String) -> 
     ) {
         // The notch's + : photos and videos (the system photo picker, no permission) or any files.
         Box {
-            TileIconButton(R.drawable.ic_attach, "Send files", { attachMenu = true }, size = 48.dp)
-            DropdownMenu(
+            // The + turns into × while its menu is open (a springy quarter-ish turn).
+            val turn by animateFloatAsState(if (attachMenu) 45f else 0f, NotchMotion.pop(), label = "attach turn")
+            TileIconButton(R.drawable.ic_attach, "Send files", { attachMenu = true }, Modifier.graphicsLayer { rotationZ = turn }, size = 48.dp)
+            NotchMenu(
                 expanded = attachMenu,
-                onDismissRequest = { attachMenu = false },
-                containerColor = Notch.Tile,
-                shape = RoundedCornerShape(Notch.RadiusSmall),
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Photos & videos") },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_image), contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    onClick = { attachMenu = false; pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
-                )
-                DropdownMenuItem(
-                    text = { Text("Files") },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_file), contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    onClick = { attachMenu = false; pickFiles.launch(arrayOf("*/*")) },
-                )
-            }
+                onDismiss = { attachMenu = false },
+                preferAbove = true,
+                items = listOf(
+                    NotchMenuItem("Photos & videos", R.drawable.ic_image) {
+                        pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    },
+                    NotchMenuItem("Files", R.drawable.ic_file) { pickFiles.launch(arrayOf("*/*")) },
+                ),
+            )
         }
         NotchTextField(
             value = text,
