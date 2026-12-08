@@ -14,3 +14,21 @@ claude.key
 
 # Local performance measurements (tools/perf)
 tools/perf/results/
+
+# Android (phone-app): Gradle/Kotlin caches, build output, IDE and signing files
+phone-app/.gradle/
+phone-app/.kotlin/
+phone-app/build/
+phone-app/app/build/
+phone-app/**/build/
+phone-app/local.properties
+phone-app/.idea/
+phone-app/captures/
+phone-app/.externalNativeBuild/
+phone-app/.cxx/
+*.iml
+*.apk
+*.aab
+*.jks
+*.keystore
+.DS_Store

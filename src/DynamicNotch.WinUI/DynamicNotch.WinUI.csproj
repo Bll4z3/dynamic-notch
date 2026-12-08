@@ -33,13 +33,20 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Notch Link: the embedded Kestrel WebSocket/HTTP server for the phone app (Services/NotchLink). Every build
+         is published self-contained, so the ASP.NET Core runtime ships inside the app (installer, zip and MSIX). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="MailKit" Version="5.0.0" />
+    <!-- Notch Link chat history (Services/NotchLink/ChatStore.cs). 8.0.x: later versions need .NET 10. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <!-- Win2D: builds the path geometry for the squircle corners (the compositor animates it;
          nothing is drawn by Win2D itself). -->
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.3.2" />
     <!-- Clock / battery listen to SystemEvents (part of the WPF/WinForms framework, separate for WinUI). -->
     <PackageReference Include="Microsoft.Win32.SystemEvents" Version="8.0.0" />
+    <!-- Notch Link pairing QR code (Settings ▸ Notch Link ▸ Pair a phone). -->
+    <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="System.Data.OleDb" Version="8.0.1" />
     <!-- Laptop panel brightness (WMI rootwmi): level, change events and set. -->
     <PackageReference Include="System.Management" Version="8.0.0" />

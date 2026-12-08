@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files received from the PC on Android 8–9, opened with another app through FileProvider (link/FileTransfers.kt). -->
+<paths>
+    <external-path name="downloads" path="Download/Notch Link/" />
+    <external-files-path name="app_downloads" path="Download/Notch Link/" />
+</paths>

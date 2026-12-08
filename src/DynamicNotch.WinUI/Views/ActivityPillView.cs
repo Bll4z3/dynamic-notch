@@ -244,6 +244,8 @@ public sealed class ActivityPillView : Grid
         ActivityKind.Update => Theme.ActivityWidthUpdate,
         ActivityKind.NextSong => Theme.ActivityWidthNextSong,
         ActivityKind.SignInCode => Theme.ActivityWidthSignInCode,
+        ActivityKind.ConnectRequest => Theme.ActivityWidthConnectRequest,
+        ActivityKind.PhoneMessage => Theme.ActivityWidthPhoneMessage,
         _ => Theme.ActivityWidthBattery,
     };
 
@@ -251,7 +253,7 @@ public sealed class ActivityPillView : Grid
     public static double HeightFor(ActivityKind k) => k switch
     {
         ActivityKind.NextSong => Theme.ActivityNextSongHeight,
-        ActivityKind.SignInCode => Theme.ActivitySignInCodeHeight,
+        ActivityKind.SignInCode or ActivityKind.ConnectRequest or ActivityKind.PhoneMessage => Theme.ActivitySignInCodeHeight,
         _ => Theme.ActivityHeight,
     };
 
@@ -303,7 +305,7 @@ public sealed class ActivityPillView : Grid
         _lockGroup.Visibility = caps ? Visibility.Visible : Visibility.Collapsed;
         _capsGlyph.Visibility = caps ? Visibility.Visible : Visibility.Collapsed;
         _actionPill.Visibility = a.Kind == ActivityKind.Update && !_compact ? Visibility.Visible : Visibility.Collapsed;
-        _value.Visibility = caps || a.Kind == ActivityKind.Update ? Visibility.Collapsed : Visibility.Visible;
+        _value.Visibility = caps || a.Kind is ActivityKind.Update or ActivityKind.PhoneMessage ? Visibility.Collapsed : Visibility.Visible;
         _title.Visibility = slider ? Visibility.Collapsed : Visibility.Visible;
         _track.Visibility = slider || a.Kind == ActivityKind.Download && !a.On ? Visibility.Visible : Visibility.Collapsed;
         _track.Interactive = slider && a.OnSet != null;
@@ -462,6 +464,16 @@ public sealed class ActivityPillView : Grid
                 _count.Stop();
                 _value.Text = a.Value;
                 _value.Foreground = Theme.SecondaryText;
+                break;
+            }
+            case ActivityKind.PhoneMessage:
+            {
+                // Only the slim twin in the open notch uses this view for a phone message (closed: PhoneMessageView).
+                accent = Theme.AccentColor;
+                _icon.Data = Icons.Phone;
+                int count = (int)(a.Level ?? 1);
+                _title.Text = string.IsNullOrEmpty(a.Subtitle) ? a.Title : $"{a.Title}: {a.Subtitle}";
+                SetSubtitle(count > 1 ? $"{count} new messages" : null);
                 break;
             }
             case ActivityKind.Update:

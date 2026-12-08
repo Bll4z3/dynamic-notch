@@ -92,6 +92,7 @@ public partial class App : Application
         var notifications = Track(new NotificationService());
         // Sign-in codes from new notifications and (optionally) Gmail; shown as their own activity pill below.
         var signInCodes = Track(new SignInCodeService(settings, SecretStore.Gmail()));
+        var notchLink = Track(new NotchLink.NotchLinkService(settings)); // PC ↔ phone link server (Settings ▸ Notch Link)
         notifications.Codes = signInCodes;
         notifications.Settings = settings;
         var battery = Track(new BatteryService());
@@ -127,6 +128,7 @@ public partial class App : Application
         var settingsVm = new SettingsViewModel(secrets, claude, pages, settings, focus, updates, fonts, theme);
         settingsVm.General.Spotify = spotify;
         settingsVm.Pills.Codes = new SignInCodesViewModel(settings, signInCodes);
+        settingsVm.AddNotchLink(new NotchLinkTabViewModel(settings, notchLink));
         spotifyLike.ConnectRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
         spotifyLibrary.SettingsRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
 
@@ -142,7 +144,7 @@ public partial class App : Application
             new UsageViewModel(new ClaudeUsageService()),
             focus,
             activity,
-            hub) { Screenshots = shots, QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
+            hub) { Screenshots = shots, Phone = new PhoneViewModel(notchLink), QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
 
         foreach (var src in new Action<Action<PillRequest>>[]
                  {
@@ -268,6 +270,30 @@ public partial class App : Application
                 if (DateTime.UtcNow - h.at < AppConfig.SignInCodeFullscreenGrace) ShowCode(h.sender, h.code);
             }
         };
+        // Notch Link pairing: a phone with a valid pairing code waits for "Allow <phone> to connect?" (Deny / Allow) in the
+        // notch. The service gives up after 60 s or when the phone leaves, and takes the prompt away again.
+        notchLink.ApprovalRequested += r => activity.Show(new Activity(ActivityKind.ConnectRequest, r.Device.DeviceName,
+            Subtitle: r.Device.Model, Key: r.Key, OnDecide: r.Answer));
+        notchLink.ApprovalWithdrawn += activity.Withdraw;
+        // Notch Link chat: a message from the phone while its thread isn't on screen gets an activity pill (closed notch: the
+        // pill itself; open on another page: the slim twin in the header). A click opens the Phone page; more update it in place.
+        int phoneBurst = 0;
+        vm.Phone.MessageArrived += (m, name) =>
+        {
+            phoneBurst = activity.Current is { Kind: ActivityKind.PhoneMessage } ? phoneBurst + 1 : 1;
+            activity.Show(new Activity(ActivityKind.PhoneMessage, name, Level: phoneBurst, Subtitle: PhoneViewModel.Preview(m),
+                Key: "phone-message", OnClick: () => _window?.OpenFeature(PageId.Phone)));
+        };
+        // A file from the phone was saved to Downloads\Notch Link: it goes on the Shelf too, and (thread not on screen) a pill says so.
+        vm.Phone.FileReceived += (t, name, onScreen) =>
+        {
+            if (t.Path != null) vm.Shelf.AddPaths(new[] { t.Path });
+            if (onScreen) return;
+            phoneBurst = activity.Current is { Kind: ActivityKind.PhoneMessage } ? phoneBurst + 1 : 1;
+            activity.Show(new Activity(ActivityKind.PhoneMessage, name, Level: phoneBurst, Subtitle: "Received " + t.Name,
+                Key: "phone-message", OnClick: () => _window?.OpenFeature(PageId.Phone)));
+        };
+        vm.Phone.OpenSettingsRequested += () => { settingsVm.SelectNotchLink(); Views.SettingsWindow.ShowSingle(settingsVm); };
         // Pages switched off in Settings stop their listeners; switching them back on restarts them.
         clipboard.SetListening(pages.IsEnabled(PageId.Clipboard));
         pages.Changed += () =>
@@ -368,6 +394,7 @@ public partial class App : Application
         brightnessKeys.FallbackKeyTick = () => keys.LastKeyTick; // PCs whose brightness keys aren't HID buttons
         updates.Start();
         signInCodes.Start(); // Gmail, if it's connected
+        notchLink.Start(); // only listens if Notch Link is turned on
         _ = quick.StartAsync();
         // Portable zip: add itself to the Start menu and keep the Run value on this exe (off the UI thread; never throws).
         _ = Task.Run(StartMenuService.EnsureRegistered);
@@ -415,6 +442,10 @@ public partial class App : Application
             _devTimers.Add(ht); // kept referenced, or it can be collected before it fires
         }
 
+        // Dev: `--phone-demo [burst|typing|all]` plays fake incoming messages into the Phone page's thread (not stored, no
+        // phone needed; the page shows the paired phone's thread): typing then a message, a burst of 6, then one more.
+        int phoneDemo = Array.FindIndex(_args, a => a.Equals("--phone-demo", StringComparison.OrdinalIgnoreCase));
+        if (phoneDemo >= 0) _ = PhoneDemoAsync(vm.Phone, phoneDemo + 1 < _args.Length ? _args[phoneDemo + 1] : "all");
         int open = Array.FindIndex(_args, a => a.Equals("--open", StringComparison.OrdinalIgnoreCase));
         if (open >= 0)
         {
@@ -516,9 +547,14 @@ public partial class App : Application
         if (settingsArg >= 0)
         {
             string tab = settingsArg + 1 < _args.Length ? _args[settingsArg + 1].ToLowerInvariant() : "";
-            int tabIndex = tab switch { "custom" => 1, "layout" => 2, "pages" => 2, "palette" => 3, "pills" => 4, "focus" => 5, "updates" => 6, _ => 0 };
+            object content = tab switch
+            {
+                "custom" => settingsVm.Customisation, "layout" or "pages" => settingsVm.Layout, "palette" => settingsVm.PaletteTab,
+                "pills" => settingsVm.Pills, "focus" => settingsVm.Focus, "updates" => settingsVm.Updates,
+                "notchlink" => (object?)settingsVm.NotchLink ?? settingsVm.General, _ => settingsVm.General,
+            };
             if (tab == "key") settingsVm.SelectApiKey(); // the key lives in General now
-            else settingsVm.SelectedTab = settingsVm.Tabs[tabIndex];
+            else settingsVm.SelectedTab = settingsVm.Tabs.First(t => ReferenceEquals(t.Content, content));
             Views.SettingsWindow.ShowSingle(settingsVm);
         }
         // Dev: `--ask-demo [error|thinking] [focus|select]` opens Ask (pinned; with `focus`, as the hotkey does) and plays a local, canned
@@ -742,6 +778,28 @@ public partial class App : Application
     }
 
     /// <summary>Dev: a usage response in the expected (unofficial) shape, with resets relative to now.</summary>
+    /// <summary>`--phone-demo`: fake incoming Notch Link traffic for checking the Phone page's motion (see the flag's comment).</summary>
+    private static async Task PhoneDemoAsync(PhoneViewModel phone, string which)
+    {
+        bool all = which.Equals("all", StringComparison.OrdinalIgnoreCase);
+        await Task.Delay(3000);
+        if (all || which.Equals("typing", StringComparison.OrdinalIgnoreCase))
+        {
+            phone.DemoTyping(true);
+            await Task.Delay(2200);
+            phone.DemoIncoming("Typed this one, so you saw the dots first");
+            await Task.Delay(2500);
+        }
+        if (all || which.Equals("burst", StringComparison.OrdinalIgnoreCase))
+        {
+            // Back to back, like the phone's queue arriving after it reconnects: the thread staggers them.
+            foreach (var text in new[] { "Burst 1 of 6", "Burst 2: same group, tight spacing", "Burst 3", "Burst 4, a longer one to check how wrapping looks in the middle of a group", "Burst 5", "Burst 6, the last one gets the tail" })
+                phone.DemoIncoming(text);
+            await Task.Delay(3000);
+        }
+        if (all) phone.DemoIncoming("And a single one after a pause");
+    }
+
     private static string DemoUsageJson()
     {
         string At(TimeSpan t) => DateTimeOffset.UtcNow.Add(t).ToString("o", System.Globalization.CultureInfo.InvariantCulture);

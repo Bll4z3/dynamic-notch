@@ -96,19 +96,23 @@ public sealed class SecretStore
 
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr h);
 
-    private byte[]? Protect(byte[] data) => Run(data, protect: true);
-    private byte[]? Unprotect(byte[] data) => Run(data, protect: false);
+    private byte[]? Protect(byte[] data) => Dpapi(data, Entropy, Description, protect: true);
+    private byte[]? Unprotect(byte[] data) => Dpapi(data, Entropy, Description, protect: false);
 
-    private byte[]? Run(byte[] data, bool protect)
+    /// <summary>
+    /// DPAPI current-user encrypt (<paramref name="protect"/>) or decrypt with the given entropy. Null on failure.
+    /// Also used for other per-user blobs, such as the Notch Link certificate.
+    /// </summary>
+    internal static byte[]? Dpapi(byte[] data, byte[] entropyBytes, string? description, bool protect)
     {
         var inHandle = GCHandle.Alloc(data, GCHandleType.Pinned);
-        var entHandle = GCHandle.Alloc(Entropy, GCHandleType.Pinned);
+        var entHandle = GCHandle.Alloc(entropyBytes, GCHandleType.Pinned);
         try
         {
             var input = new DATA_BLOB { cbData = data.Length, pbData = inHandle.AddrOfPinnedObject() };
-            var entropy = new DATA_BLOB { cbData = Entropy.Length, pbData = entHandle.AddrOfPinnedObject() };
+            var entropy = new DATA_BLOB { cbData = entropyBytes.Length, pbData = entHandle.AddrOfPinnedObject() };
             bool ok = protect
-                ? CryptProtectData(ref input, Description, ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var output)
+                ? CryptProtectData(ref input, description, ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out var output)
                 : CryptUnprotectData(ref input, IntPtr.Zero, ref entropy, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out output);
             if (!ok) return null;
             try

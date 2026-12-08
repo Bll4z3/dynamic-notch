@@ -12,6 +12,8 @@ public static class Program
         if (args.Contains("--lyrics-selftest", StringComparer.OrdinalIgnoreCase)) { Services.Lyrics.LyricsSelfTest.Run(args); return; }
         // Dev: headless sign-in code parser check (see OtpSelfTest).
         if (args.Contains("--otp-selftest", StringComparer.OrdinalIgnoreCase)) { Services.OtpSelfTest.Run(args); return; }
+        // Dev: headless Notch Link server + mDNS (see NotchLinkDevHost, scripts/notchlink-test.ps1).
+        if (args.Contains("--notchlink-server", StringComparer.OrdinalIgnoreCase)) { NotchLink.NotchLinkDevHost.Run(args); return; }
 
         // One notch per user session (the same lock the WPF app used, so the two never run together).
         // Checked before XAML starts so a second launch costs nothing.

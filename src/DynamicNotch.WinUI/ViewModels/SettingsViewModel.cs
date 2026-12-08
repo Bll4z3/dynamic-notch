@@ -47,8 +47,21 @@ public sealed class SettingsViewModel : ObservableObject
     public CustomisationTabViewModel Customisation { get; }
     public Views.PaletteTabViewModel PaletteTab { get; }
 
+    /// <summary>The Notch Link tab (set by App once the Notch Link service exists; shown just above Updates).</summary>
+    public NotchLinkTabViewModel? NotchLink { get; private set; }
+
+    public void AddNotchLink(NotchLinkTabViewModel vm)
+    {
+        if (NotchLink != null) return;
+        NotchLink = vm;
+        int updates = Tabs.IndexOf(Tabs.First(t => ReferenceEquals(t.Content, Updates)));
+        Tabs.Insert(updates, new SettingsTab("Notch Link", Icons.Phone, vm));
+    }
+
     /// <summary>Selects the Updates tab (tray "Check for updates…", update pill).</summary>
     public void SelectUpdates() => SelectedTab = Tabs.First(t => ReferenceEquals(t.Content, Updates));
+    /// <summary>Selects the Notch Link tab (the Phone page's "Pair a phone").</summary>
+    public void SelectNotchLink() { if (NotchLink != null) SelectedTab = Tabs.First(t => ReferenceEquals(t.Content, NotchLink)); }
     /// <summary>Ask needs a key: General, with its Claude API key box focused (see <see cref="ApiKeyFocusPending"/>).</summary>
     public void SelectApiKey()
     {

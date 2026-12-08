@@ -1,0 +1,57 @@
+# CLAUDE.md
+
+## Repo layout: two apps
+
+| Path | What | Stack | Build / run |
+|---|---|---|---|
+| `src/DynamicNotch.WinUI/` | The Dynamic Notch PC app | C# / .NET 8 / WinUI 3 (Windows App SDK, self-contained, unpackaged) | `DynamicNotch.sln`, `scripts/run-debug.ps1`; packaging via `scripts/make-installer.ps1` (Inno Setup, `installer/`), `scripts/make-msix.ps1`, or the portable zip. See `README.md` |
+| `phone-app/` | Notch Link Android app | Kotlin + Jetpack Compose (Material 3), package `com.bll4z3.notchlink`, min SDK 26 | Open `phone-app/` in Android Studio, or `phone-app\gradlew.bat assembleDebug` |
+| `docs/` | Shared docs | | |
+| `archive/` | Old WPF version, reference only, not built | | |
+
+### Notch app map
+
+- `NotchWindow.xaml(.cs)` plus `NotchWindow.<Feature>.cs` partials, one per feature (Clipboard, Focus, Lyrics, Spotify, Usage…).
+- `Services/`: background services and state (`SettingsService`, `PageRegistry` for the notch pages, `ShelfService`, `SecretStore` for encrypted secrets, `NotificationService`…).
+- `Views/`: code-built UI (pages, pills, settings tabs in `SettingsWindow.cs` / `*TabView.cs`). `ViewModels/`: view models.
+- Dev builds share the real `settings.json` with the installed app.
+
+## Notch Link (PC ↔ phone link)
+
+- **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.
+- Work on one phase at a time, only the one asked for. Don't break or restyle existing notch features.
+- Protocol changes go into `docs/protocol.md` first, then into both apps.
+- Test the connection on a real phone: the Android emulator can't see the PC over mDNS. The emulator can still reach
+  this PC at `10.0.2.2`: run `DynamicNotch.exe --notchlink-server --loopback --pair --auto-allow` (no firewall rule
+  needed; add `--port 52526` if the notch itself already serves 52525) and paste the link from
+  `%LocalAppData%\DynamicNotch\logs\notch-link-pair.txt` into the debug app's "paste a pairing link" box (it renews
+  every 2 minutes; `adb shell input text` drops characters from long strings, so type it in chunks).
+- Everything is TLS with a pinned self-signed cert plus a device token, in every build (protocol.md §12). PC: the cert
+  is `notch-link-cert.bin`, paired phones `notch-link-devices.json` (token hashes only), both in the data folder.
+  `scripts/notchlink-test.ps1 -Check` runs the protocol and security checks against the dev server (`-CheckQueue`
+  with `--greet "hi"` checks the offline queue; `-Listen` acts as a phone for the Phone page).
+- PC chat (Phase 5): history, offline queue and de-dup live in SQLite, `ChatStore` → `notch-link-chat.db` (the dev
+  server uses `notch-link-chat-dev.db`). The Phone page is `Views/PhonePage.cs` + `ViewModels/PhoneViewModel.cs` +
+  `NotchWindow.Phone.cs`; the message pill is `ActivityKind.PhoneMessage` (`Views/PhoneMessageView.cs`). The thread is
+  `Views/ChatThreadView.cs` (virtualising ItemsRepeater, scrolling, typing bubble) + `Views/ChatBubbleView.cs`; every
+  motion value is in `Views/PhoneMotion.cs`. `DynamicNotch.exe --open phone --phone-demo [typing|burst|all]` plays fake
+  incoming messages (not stored); `notchlink-test.ps1 -Burst 8` / `-Typing` do it over the real protocol.
+- File transfer (Phase 7): PC `Services/NotchLink/FileTransfers.cs` (offers, progress, `/files/{id}` GET/HEAD/PUT
+  handlers, resume, expiry; transfers table in `ChatStore`, schema v2), `FilePreviews.cs` (the ≤ 32 KiB JPEG previews
+  in `file_offer`), bubbles in `Views/ChatFileView.cs`, the Shelf's "Send to <phone>" strip in `ClipboardShelfPage`.
+  Received files: `Downloads\Notch Link` (partials in its hidden `.partial` folder), then added to the Shelf. Phone
+  `link/FileTransfers.kt` (Room `transfers` table, DB v2), `link/MediaPreviews.kt`, `ui/FileBubble.kt`; saves to
+  Download/Notch Link via MediaStore; the service adds type `dataSync` while files move. Test: `notchlink-test.ps1
+  -SendFile <path> [-DropAt 50]` / `-Receive [-DropAt 50]` (with the dev server's `--send-file <path>`); `-Check` has
+  file cases. The dev server saves received files to `notch-link-dev-files` in the data folder.
+- Phone app layout: `protocol/Protocol.kt` (models, must match docs/protocol.md), `link/` (PcDiscovery; LinkRepository:
+  the socket, pairing, heartbeat, backoff; ChatRepository: messages, acks, typing, offline queue, de-dup; NetworkMonitor;
+  ConnectionKeeper: who keeps the link up), `data/` (Room `notch-link-chat.db`: messages, outbox, seen ids; AppSettings),
+  `service/` (LinkService, the `remoteMessaging` foreground service, and BootReceiver), `notify/` (message notification
+  with inline reply), `ui/` (Pair, Chat, Settings screens; `NotchComponents.kt` island header, glow, cards, pills,
+  switch). The phone copies the notch's look: `ui/theme/Notch.kt` mirrors `Theme/Theme.cs` (colours, radii, spacing)
+  and `Views/PhoneMotion.cs` (springs, stagger, corners), always dark, Inter bundled in `res/font`; change both sides
+  together. Command-line builds need
+  Android Studio's JDK (`$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"`); the repo sits in OneDrive,
+  which can lock `phone-app\app\build`, so CLI builds may need the build directory moved outside OneDrive with a
+  Gradle init script.

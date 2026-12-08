@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Dynamic Notch logo (scripts/generate-assets.ps1): a black rounded "notch" pill with a white camera dot at its
+     right end. Pill 60 x 25.2 (height = 0.42 x width), dot 0.36 x the pill's height, centred in the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#000000"
+        android:pathData="M36.6,41.4H71.4A12.6,12.6 0,0 1,71.4 66.6H36.6A12.6,12.6 0,0 1,36.6 41.4Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M66.864,54A4.536,4.536 0,1 0,75.936 54A4.536,4.536 0,1 0,66.864 54Z" />
+</vector>

@@ -315,6 +315,8 @@ public static class Theme
     public static readonly Color NavHighlightColor = Argb(0x24, 0xFF, 0xFF, 0xFF);
     public const double NavIconSize = 16, NavSlot = 30, NavPillHeight = 26, NavPillPadding = 6, NavHighlightSize = 24;
     public const double NavDot = 6, NavDotGap = 6, NavDotActiveExtra = 12;
+    /// <summary>The unread dot on a page's slot (the Phone page).</summary>
+    public const double NavBadgeSize = 6;
     /// <summary>Extra hover area around the navigator so it's easy to hit.</summary>
     public const double NavHitPadding = 12;
 
@@ -354,6 +356,10 @@ public static class Theme
     public const double ActivityNextSongHeight = 64, ActivityWidthNextSong = 340, NextSongArtSize = 44, NextSongArtRadius = 10;
     /// <summary>Sign-in code pill: height, width, the key tile on the left and the code's type size.</summary>
     public const double ActivitySignInCodeHeight = 68, ActivityWidthSignInCode = 360, SignInCodeTileSize = 40, FontSignInCode = 24;
+    /// <summary>Notch Link "Allow … to connect?" pill (same height as the sign-in code pill, wider for two buttons).</summary>
+    public const double ActivityWidthConnectRequest = 440;
+    /// <summary>A Notch Link message from the phone (Views/PhoneMessageView.cs): tile, name and a one-line preview.</summary>
+    public const double ActivityWidthPhoneMessage = 400;
     public const double FontActivityTitle = 13, FontActivityValue = 14, FontActivityGlyph = 20;
     public static readonly Color VolumeColor = Rgb(0xF5, 0xF5, 0xF7);
     public static readonly Color VolumeMutedColor = Argb(0x59, 0xF5, 0xF5, 0xF7);

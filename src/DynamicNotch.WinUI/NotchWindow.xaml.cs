@@ -96,6 +96,7 @@ public sealed partial class NotchWindow : Window
         BuildActivity();
         BuildHub();
         BuildScreenshots();
+        BuildPhone();
         BuildOverlays();
         BuildLyrics();
         BuildUsageRings();
@@ -350,7 +351,7 @@ public sealed partial class NotchWindow : Window
     private NotchState DesiredState()
     {
         if (_hint) return NotchState.Pill;
-        if (_hover || _pinned || _dragIn || _outgoingDrag) return NotchState.Expanded;
+        if (_hover || _pinned || _dragIn || _dragToPhone || _pickingFiles || _outgoingDrag) return NotchState.Expanded;
         if (Vm.Activity.HasActivity) return NotchState.Activity;
         if (Vm.HasPill) return NotchState.Pill;
         return NotchState.Collapsed;
@@ -496,6 +497,7 @@ public sealed partial class NotchWindow : Window
         TrackOpenSettle(immediate);
         Vm.Music.IsVisible = OpenAndSettled && Vm.IsMusicPage;
         Vm.Usage.IsVisible = OpenAndSettled && Vm.CurrentPage == PageId.Usage;
+        UpdatePhoneVisible();
         UpdateCompactTimer();
         _frame.HeaderRing.ShowNumber = _state == NotchState.Expanded; // the % shows while the notch is open
         _frame.Shelf.SetDropActive(_dragIn);
@@ -542,6 +544,8 @@ public sealed partial class NotchWindow : Window
                     _activityContent.SetTarget(1, Motion.Pop);
                     if (IsNextSongActivity) _nextSongView.Enter();
                     else if (IsSignInCodeActivity) _signInCodeView.Enter();
+                    else if (IsConnectRequestActivity) _connectPromptView.Enter();
+                    else if (IsPhoneMessageActivity) _phoneMessageView.Enter();
                     else _activityView.Enter();
                 };
                 break;
@@ -766,7 +770,7 @@ public sealed partial class NotchWindow : Window
 
     private void OnCollapseTimer()
     {
-        if (_pinned || _dragIn || _outgoingDrag || _selecting) return;
+        if (_pinned || _dragIn || _dragToPhone || _pickingFiles || _outgoingDrag || _selecting) return;
         // Typing into Ask, or waiting on an answer: stay open even if the mouse wandered off.
         if (_hasFocus || Vm.Ask.IsBusy) return;
         if (IsPointerOverNotch()) { ScheduleCollapseCheck(); return; } // still there
