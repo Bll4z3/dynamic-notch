@@ -44,6 +44,7 @@ public sealed class ExpandedFrame : Grid
         Width = Theme.ExpandedWidth;
         Height = Theme.ExpandedMaxHeight;
         VerticalAlignment = VerticalAlignment.Top;
+        PageBadges.Attach(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
 
         // Album glow behind the content (clipped by the notch shape like everything else).
         _glowHost.Width = Theme.ExpandedWidth;
@@ -61,7 +62,7 @@ public sealed class ExpandedFrame : Grid
 
         // ---- Header: battery ring + bold time (shared with the collapsed notch) + lighter date · settings ----
         var left = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-        HeaderRing = new BatteryRing { RingSize = Theme.HeaderRingSize, Thickness = Theme.HeaderRingThickness, Margin = Theme.GapRightS2, VerticalAlignment = VerticalAlignment.Center, GreenWhileCharging = true };
+        HeaderRing = new ProgressIndicator { RingSize = Theme.HeaderRingSize, Thickness = Theme.HeaderRingThickness, Margin = Theme.GapRightS2, VerticalAlignment = VerticalAlignment.Center, GreenWhileCharging = true };
         HeaderTime = new CrossfadeText { VerticalAlignment = VerticalAlignment.Center };
         HeaderTime.SetStyle(t => t.Style = (Style)Application.Current.Resources["HeaderTimeText"]);
         _date.SetStyle(t => t.Style = (Style)Application.Current.Resources["HeaderDateText"]);
@@ -70,8 +71,14 @@ public sealed class ExpandedFrame : Grid
         _dateWrap.VerticalAlignment = VerticalAlignment.Center;
         left.Children.Add(HeaderRing);
         // Claude usage rings (Settings ▸ Customisation ▸ Claude usage rings), right of the battery ring, same size.
-        HeaderFiveHour = new UsageRing(UsageRing.Kind.FiveHour, Theme.HeaderRingSize, Theme.HeaderRingThickness) { Margin = Theme.GapRightS2, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
-        HeaderWeekly = new UsageRing(UsageRing.Kind.Weekly, Theme.HeaderRingSize, Theme.HeaderRingThickness) { Margin = Theme.GapRightS2, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        HeaderFiveHour = UsageIndicator.Create(UsageIndicator.Kind.FiveHour, Theme.HeaderRingSize, Theme.HeaderRingThickness);
+        HeaderWeekly = UsageIndicator.Create(UsageIndicator.Kind.Weekly, Theme.HeaderRingSize, Theme.HeaderRingThickness);
+        foreach (var u in new[] { HeaderFiveHour, HeaderWeekly })
+        {
+            u.Margin = Theme.GapRightS2;
+            u.VerticalAlignment = VerticalAlignment.Center;
+            u.Visibility = Visibility.Collapsed;
+        }
         left.Children.Add(HeaderFiveHour);
         left.Children.Add(HeaderWeekly);
         left.Children.Add(HeaderTime);
@@ -139,7 +146,15 @@ public sealed class ExpandedFrame : Grid
         _notify.HorizontalAlignment = HorizontalAlignment.Left;
         _notify.VerticalAlignment = VerticalAlignment.Center;
         _notify.Command = vm.EnableNotificationsCommand;
-        Navigator = new PageNavigator(notch) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        // The bar is taller than the footer row and sits a little low (clear of the pages' content): it overhangs into
+        // the notch's bottom padding, so the row and the pages keep their sizes and nothing is layout-clipped.
+        double overhang = NavigatorTuning.ButtonHeight - Theme.FooterHeight;
+        Navigator = new PageNavigator(notch)
+        {
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            // top + bottom = -overhang (so it still fits the row's 30 DIP); the nudge moves it down without resizing anything.
+            Margin = new Thickness(0, -overhang / 2 + NavigatorTuning.FooterNudgeDown, 0, -overhang / 2 - NavigatorTuning.FooterNudgeDown),
+        };
         Navigator.PageClicked += i => _vm.PageIndex = i;
         var devices = new DevicesRow(vm.Devices) { VerticalAlignment = VerticalAlignment.Center };
         _footerInner.Children.Add(_notify);
@@ -190,6 +205,7 @@ public sealed class ExpandedFrame : Grid
         _pageViews[PageId.Ask] = new Grid();
         _n.InsertScalar("AskOv", 0);
         _n.InsertScalar("PalOv", 0);
+        _overlaysOpen = new CompSpring(_n, "FrameOpen", Motion.FadeOut, 1);
         AddOverlayLayer(_askLayer, Ask, "AskOv", "AskIdx", other: "PalOv");
         Palette = new CommandPaletteView(vm.Palette, notch);
         Palette.CloseRequested += () => OverlayRequested?.Invoke(NotchOverlay.None);
@@ -262,11 +278,18 @@ public sealed class ExpandedFrame : Grid
         OnStatusChanged(null, new PropertyChangedEventArgs(""));
         OnVmChanged(null, new PropertyChangedEventArgs(""));
         SetPages();
+        SelectPage(_vm.PageIndex, animate: false);
+        // A badge for the page you're on clears straight away (posted, so every navigator hears the "on" before the "off").
+        PageBadges.Changed += (id, on) =>
+        {
+            if (on && id == _selectedPage)
+                Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() => { if (id == _selectedPage) PageBadges.SetPageBadge(id, false); });
+        };
     }
 
-    public BatteryRing HeaderRing { get; }
-    public UsageRing HeaderFiveHour { get; }
-    public UsageRing HeaderWeekly { get; }
+    public ProgressIndicator HeaderRing { get; }
+    public ProgressIndicator HeaderFiveHour { get; }
+    public ProgressIndicator HeaderWeekly { get; }
     public CrossfadeText HeaderTime { get; }
     /// <summary>The header / pages / footer content (its opacity hides it under Ask and the palette; the shared clock follows it).</summary>
     public FrameworkElement ContentElement => _content;
@@ -290,7 +313,7 @@ public sealed class ExpandedFrame : Grid
     /// </summary>
     public void SlideHeaderOnce()
     {
-        var els = new UIElement[] { HeaderTime, _dateWrap, HeaderFiveHour, HeaderWeekly };
+        var els = new UIElement[] { HeaderRing, HeaderTime, _dateWrap, HeaderFiveHour, HeaderWeekly };
         foreach (var el in els) Motions.SlideIntoPlace(el, 320);
         if (_slideEnd == null)
         {
@@ -303,6 +326,16 @@ public sealed class ExpandedFrame : Grid
         _slideEnd.Start();
     }
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _slideEnd;
+
+    private CompSpring? _dateHide;
+
+    /// <summary>A header pill is widened (hover): the date steps aside (fades out) so nothing runs into the header icons;
+    /// it comes back once the pill has narrowed again (the window fades the time the same way).</summary>
+    public void SetDateHidden(bool hidden, double delaySeconds)
+    {
+        _dateHide ??= new CompSpring(Anim.VisualOf(_date), "Opacity", Motion.FadeOut, 1);
+        _dateHide.SetTarget(hidden ? 0 : 1, hidden ? Motion.FadeOut : Motion.FadeIn, hidden ? 0 : delaySeconds);
+    }
 
     /// <summary>A header icon was clicked (the window opens the feature as a pop-up or an overlay).</summary>
     public event Action<PageId>? FeatureRequested;
@@ -327,7 +360,36 @@ public sealed class ExpandedFrame : Grid
     {
         bool on = _vm.Phone.UnreadCount > 0;
         _phoneBadgeShow.SetTarget(on ? 1 : 0, Motion.Pop);
-        foreach (var nav in new[] { Navigator, Ask.Dots, Palette.Dots }) nav.SetBadge(PageId.Phone, on);
+        PageBadges.SetPageBadge(PageId.Phone, on); // the dot on the Phone icon in every page navigator
+    }
+
+    // ---- Page navigators ------------------------------------------------------------------------------------------
+    private PageId? _selectedPage;
+
+    /// <summary>
+    /// The page at <paramref name="index"/> is now the current one (the pager slides on the "Page" spring): every page
+    /// navigator's pill jelly-stretches over to it, and that page's "something new" dot clears.
+    /// </summary>
+    public void SelectPage(int index, bool animate = true)
+    {
+        var enabled = _vm.Pages.Enabled;
+        if (enabled.Count == 0) return;
+        index = Math.Clamp(index, 0, enabled.Count - 1);
+        _selectedPage = enabled[index];
+        foreach (var nav in new[] { Navigator, Ask.Dots, Palette.Dots }) nav.SetSelected(index, animate);
+        PageBadges.SetPageBadge(enabled[index], false);
+    }
+
+    /// <summary>Settings ▸ Customisation ▸ Colour ▸ "Tint page navigator".</summary>
+    public void SetNavigatorTint(bool on)
+    {
+        foreach (var nav in new[] { Navigator, Ask.Dots, Palette.Dots }) nav.SetAccentTint(on);
+    }
+
+    /// <summary>The notch scale, monitor or DPI changed: the navigators re-measure and re-place (no animation).</summary>
+    public void RelayoutNavigators()
+    {
+        foreach (var nav in new[] { Navigator, Ask.Dots, Palette.Dots }) nav.Relayout();
     }
 
     /// <summary>A feature in the pop-up came into view: fresh ages, live values, unread cleared.</summary>
@@ -407,7 +469,20 @@ public sealed class ExpandedFrame : Grid
         v.StartAnimation("Translation", Anim.Expr(_n.Compositor,
             $"Vector3(N.{idx} >= 0 ? (N.{idx} - N.Page) * N.Slot : (1 - Clamp(N.{key}, 0, 1)) * {Anim.F(Motion.HeaderPopupSlide)}, 0, 0)", ("N", _n)));
         v.StartAnimation("Opacity", Anim.Expr(_n.Compositor,
-            $"(N.{idx} >= 0 ? 1 : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(N.{other} * 1.6, 0, 1))", ("N", _n)));
+            $"(N.{idx} >= 0 ? 1 : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(N.{other} * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
+    }
+
+    private readonly CompSpring _overlaysOpen;
+
+    /// <summary>
+    /// The Ask / palette layers aren't stagger blocks, so they'd stay drawn when the notch leaves the open state
+    /// and show through a notification pill or activity (they sit above those layers). Closing fades them out with
+    /// the pages; opening shows them at once, as before.
+    /// </summary>
+    public void SetOverlaysOpen(bool open)
+    {
+        if (open) { if (_overlaysOpen.Target < 1) _overlaysOpen.Snap(1); }
+        else _overlaysOpen.SetTarget(0, Motion.FadeOut);
     }
 
     /// <summary>
@@ -559,8 +634,7 @@ public sealed class ExpandedFrame : Grid
         HeaderTime.Text = s.TimeText;
         _date.Text = s.DateText;
         HeaderRing.Percent = s.BatteryPercent;
-        HeaderRing.IsCharging = s.IsCharging;
-        HeaderRing.Visibility = s.HasBattery ? Visibility.Visible : Visibility.Collapsed;
+        HeaderRing.IsCharging = s.ShowsCharging;
     }
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)

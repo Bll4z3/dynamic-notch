@@ -33,6 +33,7 @@ public sealed partial class NotchWindow
     {
         if (hidden == _fullscreenHidden) return;
         _fullscreenHidden = hidden;
+        Views.ProgressAmbient.SetNotchVisible(!hidden); // no indicator animation runs while the notch is hidden
         if (_visibleFade == null)
         {
             var v = Anim.VisualOf(Root);

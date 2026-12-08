@@ -70,7 +70,7 @@ public sealed class DeviceItemViewModel : ObservableObject
         }
     }
 
-    /// <summary>-1 tells the BatteryRing to draw no ring (device doesn't report battery).</summary>
+    /// <summary>-1 tells the ProgressIndicator to show only the glyph (device doesn't report battery).</summary>
     public double RingPercent => _battery ?? -1;
 
     public string Tooltip => _battery is int b ? $"{Name} · {b}%" : $"{Name} · battery not reported";

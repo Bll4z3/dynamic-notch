@@ -123,23 +123,19 @@ public static class Motion
     public const double ExpandedRevealThreshold = 0.25; // ~90 ms into the open at 1x
     /// <summary>Shared (matched) elements fade in across this slice of the morph.</summary>
     public const double MatchedFadeFrom = 0.25, MatchedFadeTo = 0.85;
+    /// <summary>Shared indicators (battery, Claude usage): the open twin takes over from the closed element once the open /
+    /// close progress passes this (both are at the same spot and size there, so the swap is invisible).</summary>
+    public const double MatchedHandover = 0.02;
     /// <summary>Closing: layered blocks leave in reverse order, this far apart (ms), before the art flies home.</summary>
     public const int StaggerHideStepMs = 14;
     /// <summary>The media player's blocks (title, progress, controls) grow in from this scale as they fade and rise.</summary>
     public const double MusicStaggerScale = 1; // no scaling: content is laid out at its final size and only fades and rises
 
     /// <summary>
-    /// The album art's shared-element flight between the closed notch and the media player: its own spring (not the
-    /// height's), so it has momentum without the shape's slight overshoot (no wobble, no snap at the end). A touch
-    /// slower than the shape opening, so the shape always has room ahead of it; closing is quicker.
+    /// The header's shared elements (battery and usage indicators) ride the shell's open / close progress exactly like the
+    /// clock. In performance mode or with Windows animations off they make this quick plain move instead (ms).
     /// </summary>
-    /// <summary>
-    /// The header's shared elements, each on its own spring with a slightly different feel so the open reads as organic:
-    /// the battery ring leads, the clock glides a touch softer, the usage rings sit between. Closing is quicker and settles
-    /// without overshoot (Motion.Tune applies the speed / style settings to all of them).
-    /// </summary>
-    public static readonly SpringPreset RingFlyOpen = SpringPreset.FromResponse(0.56, 1.0), ClockFlyOpen = SpringPreset.FromResponse(0.6, 1.0),
-        UsageFlyOpen = SpringPreset.FromResponse(0.58, 1.0), HeaderFlyClose = SpringPreset.FromResponse(0.4, 1.0);
+    public const int QuickFlyMs = 150;
 
     // ---- Behaviour timings / amounts -------------------------------------------------------
     public const int HoverExpandDelayMs = 60;
@@ -258,8 +254,6 @@ public static class Motion
     public const int CapsReadDelayMs = 30;
     /// <summary>Download-folder changes are coalesced to at most one pill update per this many ms.</summary>
     public const int DownloadThrottleMs = 250;
-    /// <summary>Battery ring colour change by level, and the quicker charging ⇄ level cross-fade (ms).</summary>
-    public const int RingColorMs = 700, ChargeColorMs = 300;
     /// <summary>The charging / unplugged bolt pops in from this scale (with the Pop overshoot).</summary>
     public const double BoltPopFrom = 0.45;
 

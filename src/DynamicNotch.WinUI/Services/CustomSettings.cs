@@ -55,6 +55,8 @@ public sealed class CustomSettings
     /// <summary>album (default) or accent.</summary>
     public string GlowSource { get; set; } = "album";
     public double NotchScale { get; set; } = 1.0;
+    /// <summary>The page navigator's selection pill takes the accent colour (off: a soft white pill).</summary>
+    public bool NavigatorAccentTint { get; set; }
     /// <summary>Collapsed visualiser colour: accent (default) or white.</summary>
     public string VisualizerColor { get; set; } = "accent";
 
@@ -77,8 +79,20 @@ public sealed class CustomSettings
     public bool UsageRingFiveHour { get; set; }
     /// <summary>Where the rings show: closed (the closed notch), open (the open notch's header) or both.</summary>
     public string UsageRingPlace { get; set; } = "both";
-    /// <summary>The rings always show their % (instead of "5h" / "W" until hovered).</summary>
-    public bool UsageRingAlwaysPercent { get; set; }
+    /// <summary>Which limit the closed notch's usage indicator shows: auto (whichever is closer to running out), fivehour
+    /// or weekly. The open notch's header always shows both.</summary>
+    public string UsageClosedShows { get; set; } = "auto";
+    /// <summary>When the battery shows (closed and open notch): always, below50, below20, charginglow (charging or below 20%).</summary>
+    public string BatteryShow { get; set; } = "always";
+    /// <summary>A tiny glyph before the % at amber (•) and red (!) levels, for colour-blind friendliness.</summary>
+    public bool ColorBlindGlyphs { get; set; }
+
+    /// <summary>Claude usage indicators are on (either limit; the closed notch shows one, the header both).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool UsageOn => UsageRingFiveHour || UsageRingWeekly;
+
+    // ---- Progress indicators (battery, Claude usage, devices) ----
+    /// <summary>ring (default) or pill: every progress indicator follows it.</summary>
+    public string ProgressStyle { get; set; } = "ring";
 
     // ---- Collapsed notch ----
     public bool ShowBatteryRing { get; set; } = true;
@@ -132,6 +146,9 @@ public sealed class CustomSettings
         LyricsOffsetMs = (int)C(LyricsOffsetMs, -3000, 3000, 0);
         LyricsGlow = C(LyricsGlow, 0, 2, 1);
         UsageRingPlace = Pick(UsageRingPlace, "both", "closed", "open", "both");
+        ProgressStyle = Pick(ProgressStyle, "ring", "ring", "pill");
+        UsageClosedShows = Pick(UsageClosedShows, "auto", "auto", "fivehour", "weekly");
+        BatteryShow = Pick(BatteryShow, "always", "always", "below50", "below20", "charginglow");
         HoverDelayMs = (int)C(HoverDelayMs, 0, 600, Motion.HoverExpandDelayMs);
         CollapseDelayMs = (int)C(CollapseDelayMs, 150, 2000, Motion.HoverCollapseDelayMs);
         Monitor = Pick(Monitor, "primary", "primary", "mouse");

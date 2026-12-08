@@ -5,7 +5,7 @@
 | Path | What | Stack | Build / run |
 |---|---|---|---|
 | `src/DynamicNotch.WinUI/` | The Dynamic Notch PC app | C# / .NET 8 / WinUI 3 (Windows App SDK, self-contained, unpackaged) | `DynamicNotch.sln`, `scripts/run-debug.ps1`; packaging via `scripts/make-installer.ps1` (Inno Setup, `installer/`), `scripts/make-msix.ps1`, or the portable zip. See `README.md` |
-| `phone-app/` | Notch Link Android app | Kotlin + Jetpack Compose (Material 3), package `com.bll4z3.notchlink`, min SDK 26 | Open `phone-app/` in Android Studio, or `phone-app\gradlew.bat assembleDebug` |
+| `phone-app/` | Notch Link Android app | Kotlin + Jetpack Compose (Material 3), package `com.bll4z3.notchlink`, min SDK 26 | Open `phone-app/` in Android Studio, or `phone-app\gradlew.bat assembleDebug`; releases: `scripts/make-apk.ps1 -Version X.Y.Z [-Upload]` (signed with the key from `scripts/make-signing-key.ps1`) |
 | `docs/` | Shared docs | | |
 | `archive/` | Old WPF version, reference only, not built | | |
 

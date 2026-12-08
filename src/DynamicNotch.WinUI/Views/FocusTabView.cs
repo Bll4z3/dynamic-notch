@@ -311,8 +311,8 @@ internal sealed class FocusTabView : Grid
             _index = index;
             _number.Text = (index + 1).ToString();
             var (a, b) = FocusRoutine.Colors(item.Kind);
-            _chipFill.Color = GradientRing.WithAlpha(a, 0x26);
-            _chipBorder.Color = GradientRing.WithAlpha(a, 0x55);
+            _chipFill.Color = GradientPaint.WithAlpha(a, 0x26);
+            _chipBorder.Color = GradientPaint.WithAlpha(a, 0x55);
             _chipFg.Color = Theme.Lerp(b, Theme.PrimaryTextColor, 0.25);
             _chipText.Text = FocusRoutine.Name(item.Kind);
             _updating = true;

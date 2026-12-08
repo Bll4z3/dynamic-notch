@@ -28,6 +28,8 @@ internal sealed class GradientPaint
     }
 
     public CompositionLinearGradientBrush Brush { get; }
+
+    internal static Color WithAlpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
     public Color A { get; private set; }
     public Color B { get; private set; }
 
@@ -47,111 +49,6 @@ internal sealed class GradientPaint
             stop.StartAnimation("Color", anim);
         }
     }
-}
-
-/// <summary>
-/// A gradient progress ring with a soft glow behind it (usage meters). Fills clockwise from 12 o'clock;
-/// the fill springs to new values, the gradient and glow blend between colours. All compositor.
-/// </summary>
-public sealed class GradientRing : Grid
-{
-    private readonly double _size, _thickness;
-    private readonly Border _glowHost = new() { IsHitTestVisible = false }, _ringHost = new() { IsHitTestVisible = false };
-    private GradientPaint? _paint;
-    private CompositionColorGradientStop? _glowStop;
-    private CompSpring? _fill, _glow;
-    private double _value;
-    private (Color a, Color b) _colors = (Theme.UsageCalmA, Theme.UsageCalmB);
-
-    public GradientRing(double size, double thickness)
-    {
-        _size = size;
-        _thickness = thickness;
-        Width = Height = size;
-        _glowHost.Width = _glowHost.Height = size;
-        Children.Add(_glowHost);
-        Children.Add(_ringHost);
-        Loaded += (_, _) => Build();
-    }
-
-    /// <summary>The centre content (e.g. the percentage).</summary>
-    public UIElement? Center
-    {
-        set { if (Children.Count > 2) Children.RemoveAt(2); if (value != null) Children.Add(value); }
-    }
-
-    private void Build()
-    {
-        if (_fill != null) return;
-        var c = ElementCompositionPreview.GetElementVisual(this).Compositor;
-        float size = (float)_size, th = (float)_thickness, r = (size - th) / 2;
-        var centre = new Vector2(size / 2);
-
-        // Glow: a radial gradient larger than the ring, centred on it (spills softly around the ring).
-        float g = (float)Theme.UsageGlowSize;
-        var radial = c.CreateRadialGradientBrush();
-        _glowStop = c.CreateColorGradientStop(0, WithAlpha(_colors.b, 0xFF));
-        radial.ColorStops.Add(_glowStop);
-        radial.ColorStops.Add(c.CreateColorGradientStop(1, WithAlpha(_colors.b, 0)));
-        var glow = c.CreateSpriteVisual();
-        glow.Size = new Vector2(g);
-        glow.Offset = new Vector3((size - g) / 2, (size - g) / 2, 0);
-        glow.Brush = radial;
-        var props = c.CreatePropertySet();
-        _glow = new CompSpring(props, "g", Motion.RingFill, 0);
-        glow.StartAnimation("Opacity", Anim.Expr(c, $"Clamp(p.g, 0, 1) * {Anim.F(Theme.UsageGlowOpacity)}", ("p", props)));
-        ElementCompositionPreview.SetElementChildVisual(_glowHost, glow);
-
-        var shapes = c.CreateShapeVisual();
-        shapes.Size = new Vector2(size);
-        shapes.CenterPoint = new Vector3(centre, 0);
-        shapes.RotationAngleInDegrees = -90; // ellipse paths start at 3 o'clock; the fill starts at 12
-        var trackGeo = c.CreateEllipseGeometry();
-        trackGeo.Center = centre;
-        trackGeo.Radius = new Vector2(r);
-        var track = c.CreateSpriteShape(trackGeo);
-        track.StrokeBrush = c.CreateColorBrush(Theme.TrackColor);
-        track.StrokeThickness = th;
-        shapes.Shapes.Add(track);
-
-        var arcGeo = c.CreateEllipseGeometry();
-        arcGeo.Center = centre;
-        arcGeo.Radius = new Vector2(r);
-        _paint = new GradientPaint(c, _colors.a, _colors.b);
-        var arc = c.CreateSpriteShape(arcGeo);
-        arc.StrokeBrush = _paint.Brush;
-        arc.StrokeThickness = th;
-        arc.StrokeStartCap = arc.StrokeEndCap = CompositionStrokeCap.Round;
-        shapes.Shapes.Add(arc);
-        _fill = new CompSpring(arcGeo, "TrimEnd", Motion.RingFill, 0, precision: 0.5);
-        ElementCompositionPreview.SetElementChildVisual(_ringHost, shapes);
-        Apply(animate: false);
-        _fill.SetTarget(_value, Motion.RingFill); // springs in from empty the first time
-        _glow.SetTarget(1, Motion.RingFill);
-    }
-
-    /// <summary>0..1 fill with its gradient colours.</summary>
-    public void Set(double value, Color a, Color b)
-    {
-        _value = Math.Clamp(value, 0, 1);
-        _colors = (a, b);
-        if (_fill == null) return;
-        _fill.SetTarget(_value, Motion.RingFill);
-        Apply(animate: true);
-    }
-
-    private void Apply(bool animate)
-    {
-        _paint?.Set(_colors.a, _colors.b, animate);
-        if (_glowStop == null) return;
-        if (!animate || !Anim.Enabled) { _glowStop.Color = WithAlpha(_colors.b, 0xFF); return; }
-        var anim = _glowStop.Compositor.CreateColorKeyFrameAnimation();
-        anim.InsertKeyFrame(1, WithAlpha(_colors.b, 0xFF));
-        anim.Duration = TimeSpan.FromMilliseconds(600);
-        _glowStop.StartAnimation("Color", anim);
-    }
-
-    internal static Color WithAlpha(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 }
 
 /// <summary>
@@ -210,7 +107,7 @@ public sealed class GradientBar : Grid
             var haloBrush = c.CreateRadialGradientBrush();
             HaloStop = c.CreateColorGradientStop(0, Theme.FocusB);
             haloBrush.ColorStops.Add(HaloStop);
-            HaloEdge = c.CreateColorGradientStop(1, GradientRing.WithAlpha(Theme.FocusB, 0));
+            HaloEdge = c.CreateColorGradientStop(1, GradientPaint.WithAlpha(Theme.FocusB, 0));
             haloBrush.ColorStops.Add(HaloEdge);
             _lead.Brush = haloBrush;
             _lead.Size = new Vector2(halo);
@@ -251,7 +148,7 @@ public sealed class GradientBar : Grid
     {
         _paint.Set(a, b, animate);
         if (HaloStop != null) HaloStop.Color = b;
-        if (HaloEdge != null) HaloEdge.Color = GradientRing.WithAlpha(b, 0);
+        if (HaloEdge != null) HaloEdge.Color = GradientPaint.WithAlpha(b, 0);
     }
 
     public void SetTrack(Color c) => _trackBrush.Color = c;

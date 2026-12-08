@@ -28,6 +28,7 @@ public sealed partial class NotchWindow
     private Canvas _clockLayer = null!;
     private CrossfadeText _sharedClock = null!;
     private CompositionPropertySet _clockK = null!;
+    private CompSpring _clockHide = null!;
 
     private void BuildSharedClock()
     {
@@ -46,6 +47,7 @@ public sealed partial class NotchWindow
         k.InsertScalar("act", 1);
         k.InsertScalar("morph", 1);
         k.InsertScalar("cvis", 1);
+        _clockHide = new CompSpring(k, "hh", Motion.FadeOut, 0); // 1 while a header pill is widened: the time steps aside (SetHeaderTextHidden)
 
         // Progress = the shell's: 0 closed .. 1 open (off while a pill / activity has the notch).
         var t = c.CreateExpressionAnimation($"K.act * Clamp((N.H - {Anim.F(Theme.CollapsedHeight)}) / Max(1, N.Full - {Anim.F(Theme.CollapsedHeight)}), 0, 1)");
@@ -66,10 +68,10 @@ public sealed partial class NotchWindow
         v.StartAnimation("Scale", E("Vector3(K.s + (1 - K.s) * K.t, K.s + (1 - K.s) * K.t, 1)"));
         // Visible like the closed clock while closed and like the header clock once opening: the closed layer's fade-out
         // never dims it mid-move (the header side takes over in the first 15% of the open).
-        v.StartAnimation("Opacity", E($"K.morph * Max(L.Opacity * K.cvis, X.Opacity * {Anim.SmoothStep(0, 0.15, "K.t")})"));
+        v.StartAnimation("Opacity", E($"K.morph * Max(L.Opacity * K.cvis, X.Opacity * {Anim.SmoothStep(0, 0.15, "K.t")}) * (1 - Clamp(K.hh, 0, 1) * K.t)"));
         // The two slot clocks only mark positions while the shared one shows.
         Anim.VisualOf(CollapsedTime).StartAnimation("Opacity", E("1 - K.morph"));
-        Anim.VisualOf(_frame.HeaderTime).StartAnimation("Opacity", E("1 - K.morph"));
+        Anim.VisualOf(_frame.HeaderTime).StartAnimation("Opacity", E("(1 - K.morph) * (1 - Clamp(K.hh, 0, 1))"));
         // The mini art doesn't travel: it fades out quickly as the notch starts to open (and back in as it closes).
         Anim.VisualOf(MiniArt).StartAnimation("Opacity", E("1 - Clamp(K.t * 8, 0, 1)"));
 

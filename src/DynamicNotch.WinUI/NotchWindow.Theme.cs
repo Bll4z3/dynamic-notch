@@ -38,6 +38,7 @@ public sealed partial class NotchWindow
         if (parts.HasFlag(ThemeService.Part.Surface))
         {
             _shape.SetSurface(Theme.HighlightColor, Theme.ShadowOpacity);
+            _frame?.SetNavigatorTint(s.NavigatorAccentTint);
         }
         if (parts.HasFlag(ThemeService.Part.Glow) || parts.HasFlag(ThemeService.Part.Accent))
         {
@@ -59,6 +60,7 @@ public sealed partial class NotchWindow
         if (parts.HasFlag(ThemeService.Part.Collapsed))
         {
             NotchRing.Opacity = s.ShowBatteryRing ? 1 : 0;
+            ApplyTargets(); // a pill battery widens the closed notch while it shows
             CollapsedTime.Opacity = s.ShowClock ? 1 : 0;
             SetClosedClockShown(s.ShowClock);
             ClockService.ClockFormat = s.ClockFormat;
@@ -103,5 +105,6 @@ public sealed partial class NotchWindow
     {
         double s = NotchScale;
         Root.RenderTransform = s == 1 ? null : new ScaleTransform { ScaleX = s, ScaleY = s };
+        _frame?.RelayoutNavigators(); // re-measured and re-placed without animating
     }
 }

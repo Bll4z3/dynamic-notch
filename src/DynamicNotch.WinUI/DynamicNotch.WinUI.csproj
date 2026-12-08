@@ -24,10 +24,12 @@
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Debug: no package identity, so dev builds load their own compiled XAML (see app.Debug.manifest). -->
+    <ApplicationManifest Condition="'$(Configuration)' == 'Debug'">app.Debug.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <AssemblyName>DynamicNotch</AssemblyName>
     <RootNamespace>DynamicNotch</RootNamespace>
-    <Version>2.11.1</Version>
+    <Version>2.12.0</Version>
     <!-- Program.cs owns Main (single-instance check before XAML starts). -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>

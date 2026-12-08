@@ -32,3 +32,4 @@ phone-app/.cxx/
 *.jks
 *.keystore
 .DS_Store
+phone-app/keystore.properties

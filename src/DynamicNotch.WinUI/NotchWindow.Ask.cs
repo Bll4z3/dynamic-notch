@@ -38,6 +38,7 @@ public sealed partial class NotchWindow
         Root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) =>
         {
             if (e.Key is VirtualKey.Left or VirtualKey.Right && _hasFocus) { StepPageFromFocus(e); return; }
+            if (_hasFocus && PageNumberKey(e.Key) is int number && number > 0) { PageFromNumberKey(e, number); return; }
             if (e.Key != VirtualKey.Escape || !_hasFocus) return;
             if (EscapeClosesPopover()) { e.Handled = true; return; }
             if (Vm.Overlay != NotchOverlay.None) CloseOverlay(collapse: Vm.IsPaletteOpen);
@@ -70,6 +71,25 @@ public sealed partial class NotchWindow
         int before = Vm.PageIndex;
         Vm.PageIndex += e.Key == VirtualKey.Left ? -1 : 1;
         if (Vm.PageIndex != before) e.Handled = true;
+    }
+
+    private static int PageNumberKey(VirtualKey key) =>
+        key is >= VirtualKey.Number1 and <= VirtualKey.Number9 ? key - VirtualKey.Number0
+        : key is >= VirtualKey.NumberPad1 and <= VirtualKey.NumberPad9 ? key - VirtualKey.NumberPad0 : 0;
+
+    /// <summary>1..N while the notch owns focus: jump to that page, unless a text box has focus (then it's typing).</summary>
+    private void PageFromNumberKey(KeyRoutedEventArgs e, int number)
+    {
+        if (Vm.Overlay != NotchOverlay.None || _state != NotchState.Expanded || Root.XamlRoot == null) return;
+        if (FocusManager.GetFocusedElement(Root.XamlRoot) is Microsoft.UI.Xaml.Controls.TextBox or Microsoft.UI.Xaml.Controls.RichEditBox
+            or Microsoft.UI.Xaml.Controls.PasswordBox or Microsoft.UI.Xaml.Controls.AutoSuggestBox) return;
+        var modifiers = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            | Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+            | Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
+        if (modifiers.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+        if (number > Vm.PageCount) return;
+        Vm.PageIndex = number - 1;
+        e.Handled = true;
     }
 
     // ---- Hotkey ------------------------------------------------------------------------------------

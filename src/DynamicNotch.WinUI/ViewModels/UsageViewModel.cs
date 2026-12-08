@@ -30,6 +30,17 @@ public sealed class UsageViewModel : ObservableObject
     /// <summary>Dev: replace the network call (e.g. canned JSON for `--usage-demo`).</summary>
     public void UseFetcher(Func<CancellationToken, Task<UsageResult>> fetch) => _fetch = fetch;
 
+    private bool _devOverride;
+
+    /// <summary>Dev (the progress debug panel): show these numbers instead of the real ones (null: back to real data).
+    /// Nothing is fetched or stored; real results are ignored while an override is set.</summary>
+    public void DevSetSnapshot(UsageSnapshot? snapshot)
+    {
+        _devOverride = snapshot != null;
+        if (snapshot != null) { UnavailableReason = null; Snapshot = snapshot; }
+        else { _nextDue = DateTimeOffset.MinValue; _ = RefreshAsync(); }
+    }
+
     private UsageSnapshot? _snapshot;
     public UsageSnapshot? Snapshot { get => _snapshot; private set => Set(ref _snapshot, value); }
 
@@ -123,6 +134,7 @@ public sealed class UsageViewModel : ObservableObject
 
     private void Apply(UsageResult r)
     {
+        if (_devOverride) return;
         var poll = TimeSpan.FromSeconds(AppConfig.UsagePollSeconds);
         if (r.Snapshot is { } s)
         {

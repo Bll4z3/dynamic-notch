@@ -3,7 +3,9 @@
   <assemblyIdentity version="1.0.0.0" name="DynamicNotch.WinUI.app"/>
   <!-- Package identity for installed copies: when the setup has registered the identity package
        (Package\Identity\AppxManifest.xml) against this exe's folder, Windows runs the exe with that identity, which
-       unlocks app notifications. Without that registration (zip build, dev runs) this element does nothing.
+       unlocks app notifications. Without that registration (zip build) this element does nothing. While it IS registered,
+       every DynamicNotch.exe with this element runs as that package wherever it lives, so Debug builds use
+       app.Debug.manifest (no identity) to keep loading their own resources.
        Must match the package's Name, Publisher and Application Id. -->
   <msix xmlns="urn:schemas-microsoft-com:msix.v1"
         publisher="CN=Dynamic Notch"

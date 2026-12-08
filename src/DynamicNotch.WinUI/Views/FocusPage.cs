@@ -168,9 +168,9 @@ public sealed class FocusPage : Grid
 
         // Soft glow behind the digits in the phase colour (brighter while running, flashes on phase change).
         var radial = c.CreateRadialGradientBrush();
-        _glowStop = c.CreateColorGradientStop(0, GradientRing.WithAlpha(Theme.FocusB, 0x90));
-        _glowEdge = c.CreateColorGradientStop(1, GradientRing.WithAlpha(Theme.FocusB, 0));
-        _glowMid = c.CreateColorGradientStop(0.45f, GradientRing.WithAlpha(Theme.FocusB, 0x38));
+        _glowStop = c.CreateColorGradientStop(0, GradientPaint.WithAlpha(Theme.FocusB, 0x90));
+        _glowEdge = c.CreateColorGradientStop(1, GradientPaint.WithAlpha(Theme.FocusB, 0));
+        _glowMid = c.CreateColorGradientStop(0.45f, GradientPaint.WithAlpha(Theme.FocusB, 0x38));
         radial.ColorStops.Add(_glowStop);
         radial.ColorStops.Add(_glowMid);
         radial.ColorStops.Add(_glowEdge);
@@ -215,9 +215,9 @@ public sealed class FocusPage : Grid
         _bar.SetColors(a, b);
         if (_glowStop != null)
         {
-            _glowStop.Color = GradientRing.WithAlpha(b, 0x90);
-            _glowMid!.Color = GradientRing.WithAlpha(b, 0x38);
-            _glowEdge!.Color = GradientRing.WithAlpha(b, 0);
+            _glowStop.Color = GradientPaint.WithAlpha(b, 0x90);
+            _glowMid!.Color = GradientPaint.WithAlpha(b, 0x38);
+            _glowEdge!.Color = GradientPaint.WithAlpha(b, 0);
         }
         _glow?.SetTarget(GlowLevel, Motion.GlowDim);
         _label.Text = _vm.PhaseLabel;
@@ -351,7 +351,7 @@ public sealed class FocusPage : Grid
         {
             Width = Height = Theme.TimerLeadDot + 6;
             _halo.Width = _halo.Height = Theme.TimerLeadDot + 6;
-            _halo.Fill = new SolidColorBrush(GradientRing.WithAlpha(Theme.ShortBreakB, 0x60));
+            _halo.Fill = new SolidColorBrush(GradientPaint.WithAlpha(Theme.ShortBreakB, 0x60));
             _halo.Opacity = 0;
             _core.Width = _core.Height = Theme.TimerBreakDot + 1;
             _core.Fill = _coreBrush;

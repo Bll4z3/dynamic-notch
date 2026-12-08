@@ -32,7 +32,7 @@ public sealed class KeyboardHookService : IDisposable
     private readonly bool[] _swallowedDown = new bool[256]; // so the matching key-up is swallowed too
 
     // Written by the UI thread, read by the hook thread.
-    private volatile bool _arrowsActive, _playPauseActive, _escapeActive, _typing;
+    private volatile bool _arrowsActive, _playPauseActive, _escapeActive, _typing, _digitsActive;
     private IntPtr _passThroughWindow; // e.g. the Settings window: never intercept while it is in front
     private volatile int _rectL, _rectT, _rectR, _rectB; // notch bounds in screen pixels (for outside clicks)
     private bool _capsDown;      // hook thread only: ignore auto-repeat while Caps Lock is held
@@ -42,6 +42,8 @@ public sealed class KeyboardHookService : IDisposable
 
     /// <summary>Raised on the UI thread for a swallowed key.</summary>
     public event Action<NotchKey>? KeyPressed;
+    /// <summary>Raised on the UI thread for a swallowed number key (1..9, top row or numpad): the page number.</summary>
+    public event Action<int>? DigitPressed;
     /// <summary>Raised on the UI thread when the user clicks outside the notch while it's pinned.</summary>
     public event Action? OutsideClick;
     /// <summary>Raised on the UI thread after Caps Lock was toggled (true = on). Never at start-up.</summary>
@@ -58,6 +60,8 @@ public sealed class KeyboardHookService : IDisposable
 
     /// <summary>Notch expanded or hovered: ← / → change page.</summary>
     public bool ArrowsActive { get => _arrowsActive; set => _arrowsActive = value; }
+    /// <summary>The open notch is under the pointer: 1..9 jump to that page.</summary>
+    public bool DigitsActive { get => _digitsActive; set => _digitsActive = value; }
     /// <summary>Hovering the music page: Space toggles play/pause.</summary>
     public bool PlayPauseActive { get => _playPauseActive; set => _playPauseActive = value; }
     /// <summary>Notch pinned open: Esc closes it.</summary>
@@ -168,6 +172,14 @@ public sealed class KeyboardHookService : IDisposable
                 {
                     _swallowedDown[vk] = true;
                     _ui.TryEnqueue(DispatcherQueuePriority.High, () => KeyPressed?.Invoke(k));
+                    return (IntPtr)1;
+                }
+                // 1..9 (top row 0x31..0x39, numpad 0x61..0x69): jump to that page.
+                int digit = vk is >= 0x31 and <= 0x39 ? vk - 0x30 : vk is >= 0x61 and <= 0x69 ? vk - 0x60 : 0;
+                if (digit > 0 && _digitsActive)
+                {
+                    _swallowedDown[vk] = true;
+                    _ui.TryEnqueue(DispatcherQueuePriority.High, () => DigitPressed?.Invoke(digit));
                     return (IntPtr)1;
                 }
             }

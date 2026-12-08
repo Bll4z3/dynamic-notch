@@ -9,9 +9,9 @@ using Microsoft.UI.Xaml.Controls;
 namespace DynamicNotch.Views;
 
 /// <summary>
-/// Connected devices (bottom-right of the open notch): one battery ring per device, right-aligned,
-/// newest on the far right. Items pop in, leaving items fade and shrink out in place, and the rest
-/// slide to their new slots with a spring (compositor Translation only, never layout per frame).
+/// Connected devices (bottom-right of the open notch): one battery indicator per device (its icon and %), right-aligned,
+/// newest on the far right. Items pop in, leaving items fade and shrink out in place, and the rest slide to their new
+/// slots with a spring (compositor Translation only, never layout per frame). The slots follow the progress style.
 /// </summary>
 public sealed class DevicesRow : Grid
 {
@@ -20,7 +20,7 @@ public sealed class DevicesRow : Grid
         public required DeviceItemViewModel Vm;
         public required Grid Slot;
         public required Grid Body;
-        public required BatteryRing Ring;
+        public required ProgressIndicator Ring;
         public required CompSpring X;
     }
 
@@ -45,16 +45,22 @@ public sealed class DevicesRow : Grid
                 foreach (DeviceItemViewModel d in e.NewItems) Add(d, animate: true);
             Reflow();
         };
+        Loaded += (_, _) => { ProgressIndicator.GlobalStyleChanged -= OnStyle; ProgressIndicator.GlobalStyleChanged += OnStyle; Reflow(); };
+        Unloaded += (_, _) => ProgressIndicator.GlobalStyleChanged -= OnStyle;
         Reflow();
     }
 
+    /// <summary>One slot: a device with battery data in the current style, plus spacing.</summary>
+    private static double SlotWidth => ProgressIndicator.SlotWidth(Theme.DeviceRingSize, glyph: true) + Theme.S2;
+
+    private void OnStyle(bool animate) => Reflow(animate);
+
     private void Add(DeviceItemViewModel d, bool animate)
     {
-        var ring = new BatteryRing
+        var ring = new ProgressIndicator
         {
             RingSize = Theme.DeviceRingSize,
             Thickness = Theme.DeviceRingThickness,
-            NumberOnHover = true,
             Glyph = d.Glyph,
             Percent = d.RingPercent,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -63,7 +69,7 @@ public sealed class DevicesRow : Grid
         var body = new Grid { Background = Theme.TransparentBrush };
         body.Children.Add(ring);
         ToolTipService.SetToolTip(body, d.Tooltip);
-        var slot = new Grid { Width = Theme.DeviceSlotWidth, HorizontalAlignment = HorizontalAlignment.Right };
+        var slot = new Grid { Width = SlotWidth, HorizontalAlignment = HorizontalAlignment.Right };
         slot.Children.Add(body);
         Children.Add(slot);
 
@@ -109,12 +115,17 @@ public sealed class DevicesRow : Grid
         var active = _items.Where(i => !i.Vm.IsLeaving).ToList();
         int index = active.IndexOf(item);
         if (index < 0) return item.X.Target; // leaving: stay put while fading out
-        return -(active.Count - 1 - index) * Theme.DeviceSlotWidth;
+        return -(active.Count - 1 - index) * SlotWidth;
     }
 
-    private void Reflow()
+    private void Reflow(bool animate = true)
     {
-        Width = Math.Max(1, _items.Count(i => !i.Vm.IsLeaving)) * Theme.DeviceSlotWidth;
-        foreach (var i in _items) i.X.SetTarget(SlotX(i), Motion.Reflow);
+        double slot = SlotWidth;
+        Width = Math.Max(1, _items.Count(i => !i.Vm.IsLeaving)) * slot;
+        foreach (var i in _items)
+        {
+            i.Slot.Width = slot;
+            if (animate) i.X.SetTarget(SlotX(i), Motion.Reflow); else i.X.Snap(SlotX(i));
+        }
     }
 }

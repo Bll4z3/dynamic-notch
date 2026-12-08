@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -9,6 +11,16 @@ ksp {
     arg("room.generateKotlin", "true")
 }
 
+// Release signing (scripts/make-apk.ps1): phone-app/keystore.properties (not in git) names the keystore and key alias;
+// the password comes from NOTCHLINK_STORE_PASSWORD (the script asks for it), so it's never written to disk. Without the
+// file, release builds come out unsigned and debug builds are unaffected. scripts/make-signing-key.ps1 makes the key.
+val releaseSigning: Properties? = rootProject.file("keystore.properties").takeIf { it.isFile }?.let { f ->
+    Properties().apply { f.inputStream().use { load(it) } }
+}
+
+// Releases pass -PappVersion=X.Y.Z (the PC app's version): versionName X.Y.Z, versionCode X*10000 + Y*100 + Z.
+val appVersion: String? = (findProperty("appVersion") as String?)?.trim()?.takeIf { Regex("""\d+\.\d{1,2}\.\d{1,2}""").matches(it) }
+
 android {
     namespace = "com.bll4z3.notchlink"
     compileSdk {
@@ -19,14 +31,24 @@ android {
         applicationId = "com.bll4z3.notchlink"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersion?.split('.')?.map(String::toInt)?.let { (a, b, c) -> a * 10000 + b * 100 + c } ?: 1
+        versionName = appVersion ?: "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseSigning != null) create("release") {
+            storeFile = file(releaseSigning.getProperty("storeFile"))
+            keyAlias = releaseSigning.getProperty("keyAlias")
+            storePassword = System.getenv("NOTCHLINK_STORE_PASSWORD")
+            keyPassword = System.getenv("NOTCHLINK_KEY_PASSWORD") ?: System.getenv("NOTCHLINK_STORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

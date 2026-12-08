@@ -229,6 +229,7 @@ public partial class App : Application
         {
             Motion.LowPower = theme.ResolveLowPower(quick.EnergySaverOn);
             Views.Visualizer.FrameRate = Motion.LowPower ? 15 : Motion.VisualizerFps;
+            Views.ProgressAmbient.Refresh(); // performance mode stops the indicators' breathing and bolt pulse
         }
         ApplyPower();
         quick.Changed += ApplyPower;
@@ -466,6 +467,8 @@ public partial class App : Application
             }
         }
         if (_args.Contains("--nav-icons", StringComparer.OrdinalIgnoreCase)) _window.ShowNavigatorIcons();
+        // Dev: `--progress-debug` opens a panel that puts the battery / Claude usage indicators into every state (fake data only).
+        if (_args.Contains("--progress-debug", StringComparer.OrdinalIgnoreCase)) { _progressDebug = new Views.ProgressDebugWindow(vm, _window); _progressDebug.Activate(); }
         // Dev: `--media-trace` times media commands / events / publishes in media.log; `--media-test` also presses
         // play-pause, play-pause, next and previous on the current player, a few seconds apart.
         if (_args.Contains("--media-trace", StringComparer.OrdinalIgnoreCase) || _args.Contains("--media-test", StringComparer.OrdinalIgnoreCase))
@@ -603,6 +606,23 @@ public partial class App : Application
             cycle.Tick += (_, _) => vm.PageIndex = (vm.PageIndex + 1) % Math.Max(1, vm.PageCount);
             cycle.Start();
         }
+        // Dev: `--nav-spam` jumps to a random page every 70 ms for 3 s, starting 2 s in (the navigator's jelly pill and
+        // the page transition must retarget from wherever they are, never snap).
+        if (_args.Contains("--nav-spam", StringComparer.OrdinalIgnoreCase))
+        {
+            var spam = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            var rng = new Random(7);
+            long until = Environment.TickCount64 + 5000, from = Environment.TickCount64 + 2000;
+            spam.Interval = TimeSpan.FromMilliseconds(70);
+            spam.Tick += (t, _) =>
+            {
+                long now = Environment.TickCount64;
+                if (now >= until) { t.Stop(); return; }
+                if (now >= from) vm.PageIndex = rng.Next(Math.Max(1, vm.PageCount));
+            };
+            spam.Start();
+            _devTimers.Add(spam);
+        }
 
         // `DynamicNotch.exe --demo` queues one of each pill so the animations can be checked.
         if (_args.Contains("--demo", StringComparer.OrdinalIgnoreCase))
@@ -675,6 +695,7 @@ public partial class App : Application
     }
 
     private DispatcherQueueTimer? _devPerfAll;
+    private Window? _progressDebug; // dev: `--progress-debug`
 
     /// <summary>Dev (`--perf-all`): startup time, a quiet idle window, then each animation traced in perf.log.</summary>
     private void StartPerfRun(MainViewModel vm)

@@ -235,7 +235,7 @@ public sealed class BluetoothPopover
         if (item.Paired)
         {
             if (battery is int pct)
-                status.Add(new BatteryRing { RingSize = Theme.HeaderRingSize, Thickness = Theme.HeaderRingThickness, Percent = pct, ShowNumber = true, VerticalAlignment = VerticalAlignment.Center });
+                status.Add(new ProgressIndicator { RingSize = Theme.HeaderRingSize, Thickness = Theme.HeaderRingThickness, Percent = pct, VerticalAlignment = VerticalAlignment.Center });
             if (!item.CanToggleInApp)
                 status.Add(new VectorIcon { Data = Icons.ChevronRight, Size = Theme.IconSmall, Foreground = Theme.TertiaryText, VerticalAlignment = VerticalAlignment.Center });
             ToolTipService.SetToolTip(row, item.CanToggleInApp ? (item.Connected ? "Click to disconnect" : "Click to connect") : "Opens Bluetooth settings");
