@@ -204,11 +204,10 @@ public sealed class UsagePage : Grid
         return $"{local.ToString("ddd", CultureInfo.CurrentCulture)} {time}";
     }
 
-    /// <summary>One big meter card: gradient ring with the % in the middle, label, countdown and clock time.</summary>
+    /// <summary>One big meter card: a large progress indicator (ring or pill, the % inside), label, countdown and clock time.</summary>
     private sealed class Meter : Grid
     {
-        private readonly GradientRing _ring = new(Theme.UsageRingSize, Theme.UsageRingThickness);
-        private readonly CrossfadeText _percent = new();
+        private readonly ProgressIndicator _ring = new() { RingSize = Theme.UsageRingSize, Thickness = Theme.UsageRingThickness, Scheme = ProgressScheme.Usage };
         private readonly TextBlock _countdown = new(), _clock = new();
         private UsageWindow? _window;
 
@@ -222,15 +221,6 @@ public sealed class UsagePage : Grid
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _percent.SetStyle(t =>
-            {
-                t.Style = (Style)Application.Current.Resources["TimeText"];
-                t.FontSize = Theme.FontUsagePercent;
-                t.Foreground = Theme.PrimaryText;
-            });
-            _percent.HorizontalAlignment = HorizontalAlignment.Center;
-            _percent.VerticalAlignment = VerticalAlignment.Center;
-            _ring.Center = _percent;
             _ring.VerticalAlignment = VerticalAlignment.Center;
             g.Children.Add(_ring);
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Theme.S4, 0, 0, 0) };
@@ -252,8 +242,7 @@ public sealed class UsagePage : Grid
         {
             _window = w;
             var (a, b) = Theme.UsageColors(w.Percent);
-            _ring.Set(w.Percent / 100, a, b);
-            _percent.Text = $"{Math.Round(w.Percent):0}%";
+            _ring.Percent = w.Percent;
             ToolTipService.SetToolTip(this, $"{w.Percent:0.#}% used");
         }
 

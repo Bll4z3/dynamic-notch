@@ -5,7 +5,7 @@ using Microsoft.UI.Dispatching;
 namespace DynamicNotch.ViewModels;
 
 /// <summary>The kinds of activity pill (see <see cref="ActivityViewModel.Priority"/> for which interrupts which).</summary>
-public enum ActivityKind { Update, Download, Volume, Brightness, CapsLock, Charging, LowBattery, NextSong, SignInCode, ConnectRequest, PhoneMessage }
+public enum ActivityKind { Update, Download, Volume, Brightness, CapsLock, Charging, LowBattery, NextSong, SignInCode, ConnectRequest, PhoneMessage, UsageReset }
 
 /// <summary>
 /// One activity pill's content. The view picks its layout from <see cref="Kind"/>:

@@ -51,7 +51,30 @@ class AppSettings(context: Context) {
         get() = prefs.getBoolean(KEY_ASKED_STORAGE, false)
         set(value) = prefs.edit { putBoolean(KEY_ASKED_STORAGE, value) }
 
+    private val _autoCheckUpdates = MutableStateFlow(prefs.getBoolean(KEY_AUTO_UPDATES, true))
+
+    /** Check GitHub for a newer Notch Link once a day and notify (default on; Settings ▸ Updates). */
+    val autoCheckUpdates: StateFlow<Boolean> = _autoCheckUpdates.asStateFlow()
+
+    fun setAutoCheckUpdates(on: Boolean) {
+        prefs.edit { putBoolean(KEY_AUTO_UPDATES, on) }
+        _autoCheckUpdates.value = on
+    }
+
+    /** When GitHub was last asked about updates (epoch ms; 0 = never). */
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0)
+        set(value) = prefs.edit { putLong(KEY_LAST_UPDATE_CHECK, value) }
+
+    /** The newest version already announced with a notification (each version is announced once). */
+    var lastAnnouncedUpdate: String?
+        get() = prefs.getString(KEY_LAST_ANNOUNCED, null)
+        set(value) = prefs.edit { putString(KEY_LAST_ANNOUNCED, value) }
+
     private companion object {
+        const val KEY_AUTO_UPDATES = "auto_check_updates"
+        const val KEY_LAST_UPDATE_CHECK = "last_update_check"
+        const val KEY_LAST_ANNOUNCED = "last_announced_update"
         const val KEY_ASKED_STORAGE = "asked_storage_permission"
         const val KEY_ACCENT = "accent_preset"
         const val KEY_BACKGROUND = "background"

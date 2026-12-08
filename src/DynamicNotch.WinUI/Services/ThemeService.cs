@@ -24,7 +24,7 @@ namespace DynamicNotch.Services;
 public sealed class ThemeService
 {
     [Flags]
-    public enum Part { None = 0, Accent = 1, Radius = 2, Motion = 4, Surface = 8, Glow = 16, Visualizer = 32, Layout = 64, Collapsed = 128, Behaviour = 256, Performance = 1024, Lyrics = 2048, UsageRings = 4096, All = 0x1DFF }
+    public enum Part { None = 0, Accent = 1, Radius = 2, Motion = 4, Surface = 8, Glow = 16, Visualizer = 32, Layout = 64, Collapsed = 128, Behaviour = 256, Performance = 1024, Lyrics = 2048, UsageRings = 4096, Progress = 8192, All = 0x3DFF }
 
     private readonly SettingsService _settings;
     private readonly List<WeakReference<FrameworkElement>> _roots = new();
@@ -65,6 +65,8 @@ public sealed class ThemeService
         var s = Current;
         Theme.SetRadii(s.CornerRadius, EffectiveTileRadius(s));
         ButtonShape.SetRoundness(s.ButtonRoundness);
+        Views.ProgressIndicator.SetGlobalStyle(Views.ProgressIndicator.ParseStyle(s.ProgressStyle), animate: false);
+        Views.ProgressIndicator.SetColorBlindGlyphs(s.ColorBlindGlyphs, animate: false);
         Motion.SetFeel(s.MotionFeel, s.MotionSpeed);
         Theme.HighlightStrength = s.Highlight;
         Theme.ShadowIntensity = s.ShadowIntensity;
@@ -110,7 +112,7 @@ public sealed class ThemeService
         if (a.ButtonRoundness != b.ButtonRoundness) { parts |= Part.Radius; ButtonShape.SetRoundness(b.ButtonRoundness); }
         if (a.MotionFeel != b.MotionFeel || a.MotionSpeed != b.MotionSpeed)
         { parts |= Part.Motion; Motion.SetFeel(b.MotionFeel, b.MotionSpeed); }
-        if (a.Highlight != b.Highlight || a.ShadowIntensity != b.ShadowIntensity)
+        if (a.Highlight != b.Highlight || a.ShadowIntensity != b.ShadowIntensity || a.NavigatorAccentTint != b.NavigatorAccentTint)
         {
             parts |= Part.Surface;
             Theme.HighlightStrength = b.Highlight;
@@ -127,7 +129,10 @@ public sealed class ThemeService
         if (a.PerformanceMode != b.PerformanceMode) parts |= Part.Performance;
         if (a.LyricsOnClosedNotch != b.LyricsOnClosedNotch || a.LyricsWordByWord != b.LyricsWordByWord || a.LyricsTextSize != b.LyricsTextSize
             || a.LyricsOffsetMs != b.LyricsOffsetMs || a.LyricsGlow != b.LyricsGlow) parts |= Part.Lyrics;
-        if (a.UsageRingWeekly != b.UsageRingWeekly || a.UsageRingFiveHour != b.UsageRingFiveHour || a.UsageRingPlace != b.UsageRingPlace || a.UsageRingAlwaysPercent != b.UsageRingAlwaysPercent) parts |= Part.UsageRings;
+        if (a.UsageRingWeekly != b.UsageRingWeekly || a.UsageRingFiveHour != b.UsageRingFiveHour || a.UsageRingPlace != b.UsageRingPlace
+            || a.UsageClosedShows != b.UsageClosedShows || a.BatteryShow != b.BatteryShow) parts |= Part.UsageRings;
+        if (a.ColorBlindGlyphs != b.ColorBlindGlyphs) { parts |= Part.Progress; Views.ProgressIndicator.SetColorBlindGlyphs(b.ColorBlindGlyphs, animate); }
+        if (a.ProgressStyle != b.ProgressStyle) { parts |= Part.Progress; Views.ProgressIndicator.SetGlobalStyle(Views.ProgressIndicator.ParseStyle(b.ProgressStyle), animate); }
         if (parts != Part.None) Changed?.Invoke(parts);
     }
 

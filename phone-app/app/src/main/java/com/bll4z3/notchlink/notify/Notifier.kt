@@ -53,6 +53,10 @@ class Notifier(
                 .setDescription("The small notification shown while Notch Link stays connected in the background.")
                 .setShowBadge(false)
                 .build(),
+            NotificationChannelCompat.Builder(CHANNEL_UPDATES, NotificationManagerCompat.IMPORTANCE_DEFAULT)
+                .setName("App updates")
+                .setDescription("When a new version of Notch Link is ready to download.")
+                .build(),
             NotificationChannelCompat.Builder(CHANNEL_TRANSFERS, NotificationManagerCompat.IMPORTANCE_LOW)
                 .setName("File transfers")
                 .setDescription("Progress while files move to or from your PC, and files received from it.")
@@ -209,6 +213,25 @@ class Notifier(
         }
     }
 
+    /** A newer Notch Link is on GitHub: tap opens its APK download in the browser (Android then installs it over this one). */
+    fun showUpdate(info: com.bll4z3.notchlink.update.UpdateInfo) {
+        if (!canPost()) return
+        val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.downloadUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val tap = PendingIntent.getActivity(context, ID_UPDATE, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, CHANNEL_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_link)
+            .setContentTitle("Notch Link ${info.version} is available")
+            .setContentText("Tap to download the update. Your chats and pairing stay.")
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        try {
+            nm.notify(ID_UPDATE, n)
+        } catch (e: SecurityException) {
+        }
+    }
+
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         context, 0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -219,6 +242,8 @@ class Notifier(
         const val CHANNEL_MESSAGES = "messages"
         const val CHANNEL_CONNECTION = "connection"
         const val CHANNEL_TRANSFERS = "transfers"
+        const val CHANNEL_UPDATES = "updates"
+        const val ID_UPDATE = 4
         const val ID_MESSAGES = 1
         const val ID_CONNECTION = 2
         const val ID_RECEIVED = 3

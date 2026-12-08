@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bll4z3.notchlink.BuildConfig
+import com.bll4z3.notchlink.update.UpdateState
 import com.bll4z3.notchlink.R
 import com.bll4z3.notchlink.link.LinkState
 import com.bll4z3.notchlink.link.PairedPc
@@ -87,6 +88,8 @@ fun SettingsScreen(vm: LinkViewModel, pc: PairedPc, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val background by vm.background.collectAsStateWithLifecycle()
     val notifications by vm.notifications.collectAsStateWithLifecycle()
+    val autoUpdates by vm.autoCheckUpdates.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     val count by vm.messageCount.collectAsStateWithLifecycle(0)
     val context = LocalContext.current
     var confirmUnpair by remember { mutableStateOf(false) }
@@ -225,6 +228,40 @@ fun SettingsScreen(vm: LinkViewModel, pc: PairedPc, onBack: () -> Unit) {
             }
 
             Staggered(5) {
+                SectionLabel("Updates", Modifier.padding(top = Notch.S5))
+                NotchCard(Modifier.fillMaxWidth()) {
+                    ToggleRow(
+                        "Check for updates automatically",
+                        "Once a day. A notification when a new version is ready to download.",
+                        autoUpdates, vm::setAutoCheckUpdates,
+                    )
+                    Row(Modifier.padding(top = Notch.S3), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when (val u = updateState) {
+                                UpdateState.Checking -> "Checking…"
+                                UpdateState.UpToDate -> "You're up to date (${BuildConfig.VERSION_NAME})"
+                                is UpdateState.Available -> "Version ${u.info.version} is available"
+                                is UpdateState.Failed -> u.reason
+                                UpdateState.Idle -> "Version ${BuildConfig.VERSION_NAME}"
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = Notch.SecondaryText, modifier = Modifier.weight(1f),
+                        )
+                        val available = updateState as? UpdateState.Available
+                        if (available != null) {
+                            PillButton("Download", modifier = Modifier.padding(start = Notch.S3), onClick = {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(available.info.downloadUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            })
+                        } else {
+                            PillButton(
+                                "Check now", style = PillStyle.Quiet, enabled = updateState != UpdateState.Checking,
+                                modifier = Modifier.padding(start = Notch.S3), onClick = vm::checkForUpdates,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Staggered(6) {
                 PillButton(
                     "Unpair from ${pc.pcName}", onClick = { confirmUnpair = true }, style = PillStyle.Danger,
                     modifier = Modifier.fillMaxWidth().padding(top = Notch.S5),

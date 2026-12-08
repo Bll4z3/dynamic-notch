@@ -476,6 +476,18 @@ public sealed class ActivityPillView : Grid
                 SetSubtitle(count > 1 ? $"{count} new messages" : null);
                 break;
             }
+            case ActivityKind.UsageReset:
+            {
+                // A Claude usage window reset: the Claude sparkle in green, "5-hour usage reset", the % counting to 0.
+                accent = ProgressPalette.Good;
+                glow = Theme.ActivityGlowOpacity;
+                _icon.Data = Icons.SparkleFilled;
+                _title.Text = a.Title;
+                SetSubtitle(a.Subtitle);
+                CountTo(0, "%", animate);
+                _value.Foreground = new SolidColorBrush(ProgressPalette.Good);
+                break;
+            }
             case ActivityKind.Update:
             {
                 accent = Theme.UpdateColor;

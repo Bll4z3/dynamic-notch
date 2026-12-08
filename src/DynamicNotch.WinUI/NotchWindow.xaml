@@ -25,10 +25,9 @@
                 <!-- ===== Collapsed: battery ring (left edge) · time (true centre) · art + bars (right edge) =====
                      Fixed width; the side groups follow the body edges with compositor transforms. -->
                 <Grid x:Name="CollapsedLayer" VerticalAlignment="Top" HorizontalAlignment="Center" IsHitTestVisible="False">
-                    <v:BatteryRing x:Name="NotchRing" HorizontalAlignment="Left" VerticalAlignment="Center"
+                    <v:ProgressIndicator x:Name="NotchRing" HorizontalAlignment="Left" VerticalAlignment="Center"
                                    Percent="{x:Bind Vm.Status.BatteryPercent, Mode=OneWay}"
-                                   IsCharging="{x:Bind Vm.Status.IsCharging, Mode=OneWay}"
-                                   Visibility="{x:Bind Vm.Status.HasBattery, Mode=OneWay}" />
+                                   IsCharging="{x:Bind Vm.Status.ShowsCharging, Mode=OneWay}" />
                     <v:CrossfadeText x:Name="CollapsedTime" HorizontalAlignment="Center" VerticalAlignment="Center"
                                      Text="{x:Bind Vm.Status.CollapsedText, Mode=OneWay}" />
                     <StackPanel x:Name="CollapsedRight" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">

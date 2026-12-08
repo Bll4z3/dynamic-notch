@@ -25,6 +25,10 @@ class LinkViewModel(application: Application) : AndroidViewModel(application) {
     val messageCount = app.chat.messageCount
     val background = app.settings.background
     val notifications = app.settings.notifications
+    val updateState = app.updates.state
+    val autoCheckUpdates = app.settings.autoCheckUpdates
+    fun setAutoCheckUpdates(on: Boolean) = app.settings.setAutoCheckUpdates(on)
+    fun checkForUpdates() { viewModelScope.launch { app.updates.check(manual = true) } }
 
     /** The thread, newest first, paged for scroll-back. */
     val messages = app.chat.pages().cachedIn(viewModelScope)

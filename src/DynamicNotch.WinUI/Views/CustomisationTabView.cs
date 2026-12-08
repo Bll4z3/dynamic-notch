@@ -265,6 +265,8 @@ internal sealed class CustomisationTabView : Grid
             s => s.MatchWindowsAccent, (s, v) => s.MatchWindowsAccent = v, () => _theme.PlayDemo(ThemeService.Part.Accent));
         yield return Toggle("Follow album colour", "Use the song's colour while music plays",
             s => s.FollowAlbumColor, (s, v) => s.FollowAlbumColor = v);
+        yield return Toggle("Tint page navigator", "The selected page's pill takes the accent colour",
+            s => s.NavigatorAccentTint, (s, v) => s.NavigatorAccentTint = v);
     }
 
     // ---- Shape -----------------------------------------------------------------------------------------------
@@ -305,6 +307,9 @@ internal sealed class CustomisationTabView : Grid
         yield return Slider("Exact size", null, 0.85, 1.25, 0.01, v => $"{v:0.00}x", s => s.NotchScale, (s, v) => s.NotchScale = Math.Round(v, 2));
         yield return Slider("Border highlight", "The thin light edge", 0, 20, 1, v => $"{v:0}%", s => s.Highlight * 100, (s, v) => s.Highlight = v / 100);
         yield return Slider("Shadow", null, 0, 150, 5, v => $"{v:0}%", s => s.ShadowIntensity * 100, (s, v) => s.ShadowIntensity = v / 100);
+        yield return Choice("Progress style", "Battery, Claude usage and device indicators", s => s.ProgressStyle, (s, v) => s.ProgressStyle = v, null,
+            ("ring", "Ring"), ("pill", "Pill"));
+        yield return Toggle("Colour-blind friendly", "A small • before the % at amber levels and ! at red levels", s => s.ColorBlindGlyphs, (s, v) => s.ColorBlindGlyphs = v);
         yield return Toggle("Music glow", "Soft colour behind the album art", s => s.GlowEnabled, (s, v) => s.GlowEnabled = v, glowDemo);
         yield return Slider("Glow strength", null, 0, 150, 5, v => $"{v:0}%", s => s.GlowIntensity * 100, (s, v) => s.GlowIntensity = v / 100, glowDemo);
         yield return Choice("Glow colour", null, s => s.GlowSource, (s, v) => s.GlowSource = v, glowDemo, ("album", "Album"), ("accent", "Accent"));
@@ -329,7 +334,9 @@ internal sealed class CustomisationTabView : Grid
     private IEnumerable<UIElement> BuildClosedNotch()
     {
         Action demo = () => _theme.PlayDemo(ThemeService.Part.Collapsed);
-        yield return Toggle("Battery ring", null, s => s.ShowBatteryRing, (s, v) => s.ShowBatteryRing = v, demo);
+        yield return Toggle("Battery", null, s => s.ShowBatteryRing, (s, v) => s.ShowBatteryRing = v, demo);
+        yield return Choice("Show battery", "Closed and open notch. Hidden, the items beside it slide over", s => s.BatteryShow, (s, v) => s.BatteryShow = v, demo,
+            ("always", "Always"), ("below50", "Below 50%"), ("below20", "Below 20%"), ("charginglow", "While charging or low"));
         yield return Toggle("Clock", null, s => s.ShowClock, (s, v) => s.ShowClock = v, demo);
         yield return Toggle("Date", "Short date next to the time", s => s.ShowDate, (s, v) => s.ShowDate = v, demo);
         yield return Choice("Clock format", null, s => s.ClockFormat, (s, v) => s.ClockFormat = v, demo, ("system", "System"), ("12", "12-hour"), ("24", "24-hour"));
@@ -344,15 +351,14 @@ internal sealed class CustomisationTabView : Grid
     private IEnumerable<UIElement> BuildUsageRings()
     {
         Action demo = () => _theme.PlayDemo(ThemeService.Part.Collapsed);
-        yield return Toggle("Weekly usage", "A purple ring marked W", s => s.UsageRingWeekly, (s, v) => s.UsageRingWeekly = v, demo);
-        yield return Toggle("5-hour usage", "A blue ring marked 5h", s => s.UsageRingFiveHour, (s, v) => s.UsageRingFiveHour = v, demo);
+        yield return Toggle("Claude usage", "Your 5-hour and weekly limits beside the battery", s => s.UsageOn, (s, v) => { s.UsageRingFiveHour = v; s.UsageRingWeekly = v; }, demo);
+        yield return Choice("Closed notch shows", "The open notch always shows both. Auto shows whichever is closer to running out", s => s.UsageClosedShows, (s, v) => s.UsageClosedShows = v, demo,
+            ("auto", "Auto"), ("fivehour", "5-hour"), ("weekly", "Weekly"));
         yield return Choice("Show on", null, s => s.UsageRingPlace, (s, v) => s.UsageRingPlace = v, demo,
             ("closed", "Closed notch"), ("open", "Open notch"), ("both", "Both"));
-        yield return Toggle("Always show usage percent", "The % in each ring all the time, instead of 5h / W until you hover",
-            s => s.UsageRingAlwaysPercent, (s, v) => s.UsageRingAlwaysPercent = v, demo);
         yield return Extend(new TextBlock
         {
-            Text = "Right of the battery ring. They turn amber from 60% and red from 85%. Hover one in the open notch for the exact % and when it resets. Uses the same data as the Claude Usage page.",
+            Text = $"Right of the battery, with the % always showing. Green below {ProgressPalette.UsageWarn:0}%, amber from there, red from {ProgressPalette.UsageHigh:0}%. Hover one for when it resets and your pace; click it for the Claude Usage page. Uses the same data as the Claude Usage page.",
             Style = SettingsUi.StyleOf("CaptionText"), Foreground = Theme.TertiaryText, TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.None, Margin = new Thickness(0, 0, 0, Theme.S2),
         });

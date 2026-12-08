@@ -17,6 +17,7 @@ import com.bll4z3.notchlink.link.NetworkMonitor
 import com.bll4z3.notchlink.link.PcDiscovery
 import com.bll4z3.notchlink.link.SecureStore
 import com.bll4z3.notchlink.notify.Notifier
+import com.bll4z3.notchlink.update.UpdateChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,11 +38,13 @@ class NotchLinkApp : Application() {
     val transfers by lazy { FileTransfers(this, database.chat(), link, appScope).also { it.notifier = notifier } }
     val chat by lazy { ChatRepository(database.chat(), link, settings, notifier, appScope, transfers).also { link.listener = it } }
     val keeper by lazy { ConnectionKeeper(link, discovery, NetworkMonitor(this, link), appScope) }
+    val updates by lazy { UpdateChecker(settings, appScope) { notifier.showUpdate(it) } }
 
     override fun onCreate() {
         super.onCreate()
         NotchAccent.apply(settings.accentPreset) // before the first screen draws
         chat // wires itself up as the link's listener before anything connects
+        updates.start() // the daily check for a newer Notch Link (Settings ▸ Updates)
         // Files moving keep the service (and so the connection) up, even with "Keep connected in the background" off.
         appScope.launch {
             transfers.summary.map { it != null }.distinctUntilChanged().collect { moving ->

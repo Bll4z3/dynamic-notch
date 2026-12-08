@@ -41,6 +41,7 @@ public sealed class BatteryService : IDisposable
     private void Refresh()
     {
         var next = Read();
+        if (next.HasBattery) BatteryEstimator.Sample(next.IsCharging); // the pill's time estimate
         if (next == State) return;
         State = next;
         Changed?.Invoke(next);

@@ -126,20 +126,15 @@ public static class Theme
     public static double ShadowOpacity => BaseShadowOpacity * ShadowIntensity;
     public const double DropZoneDash = 4, DropZoneThickness = 1.5;
 
-    // ---- Battery ring ------------------------------------------------------------------------
-    /// <summary>Above this % the ring is green; at/below <see cref="BatteryLowPercent"/> it is red; amber between.</summary>
-    public const double BatteryHighPercent = 50, BatteryLowPercent = 20;
-    public static readonly Color BatteryGreen = Rgb(0x32, 0xD7, 0x4B);
+    // ---- Progress indicators (colours and thresholds: ProgressPalette) ------------------------------------------------------------------------
     public static readonly Color BatteryAmber = Rgb(0xFF, 0xB0, 0x20);
     public static readonly Color BatteryRed = Rgb(0xFF, 0x45, 0x3A);
     public const double NotchRingSize = 16, NotchRingThickness = 2;
     /// <summary>Space between the battery ring and the Claude usage rings on the closed notch (and between those rings).</summary>
     public const double UsageRingGap = 5;
-    public const double HeaderRingSize = 20, HeaderRingThickness = 2;
+    public const double HeaderRingSize = 20, HeaderRingThickness = 2.5; // the closed ring scaled up (16 / 2): the open/close flight hands over invisibly
     public const double DeviceRingSize = 26, DeviceRingThickness = 1.75;
     public const double RingNumberFontSize = 7.5;
-    /// <summary>Width of one device slot in the connected-devices row (ring + spacing).</summary>
-    public const double DeviceSlotWidth = DeviceRingSize + S2;
 
     // ---- Music page --------------------------------------------------------------------------
     public const double AlbumArtSize = 156, MiniArtSize = 20;
@@ -328,7 +323,7 @@ public static class Theme
     public static readonly Color UsageHotA = Rgb(0xFF, 0x6A, 0x4D), UsageHotB = Rgb(0xFF, 0x2D, 0x55);
     public static (Color A, Color B) UsageColors(double percent) =>
         percent >= UsageHotPercent ? (UsageHotA, UsageHotB) : percent >= UsageWarnPercent ? (UsageWarnA, UsageWarnB) : (UsageCalmA, UsageCalmB);
-    public const double UsageRingSize = 78, UsageRingThickness = 7, UsageGlowSize = 150, UsageGlowOpacity = 0.30;
+    public const double UsageRingSize = 78, UsageRingThickness = 7;
     public const double FontUsagePercent = 20, FontTimerDigits = 46;
     public const double MeterBarThickness = 4;
     public static readonly Thickness UsageCardPadding = new(S3 + 2, S3, S4, S3);
@@ -668,8 +663,6 @@ public static class Theme
         UiDigitsTabular = digitsTabular;
     }
 
-    public static Color BatteryColor(double percent) =>
-        percent > BatteryHighPercent ? BatteryGreen : percent > BatteryLowPercent ? BatteryAmber : BatteryRed;
 
     public static Color Lerp(Color a, Color b, double t)
     {

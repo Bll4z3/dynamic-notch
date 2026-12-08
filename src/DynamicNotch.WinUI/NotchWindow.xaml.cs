@@ -48,7 +48,8 @@ public sealed partial class NotchWindow : Window
     private NotchShape _shape = null!;
     private CompSpring _width = null!, _height = null!, _pillContent = null!, _collapsedContent = null!;
     private CompSpring _page = null!; // the pager: fractional page index ("Page")
-    private CompSpring _ringFly = null!, _clockFly = null!, _usageFly = null!; // the header's shared elements ("RingFly", "ClockFly", "UsageFly")
+    private CompSpring _closedWidth = null!; // "CWs": the closed width the shared indicators sit against
+    private NotchState _closedWidthState = NotchState.Collapsed; // the state the last ApplyTargets ran in
     private bool _lyricsResize; // the next retarget is the media player switching to / from its lyrics layout
 
     private NotchState _state = NotchState.Collapsed;
@@ -99,6 +100,7 @@ public sealed partial class NotchWindow : Window
         BuildPhone();
         BuildOverlays();
         BuildLyrics();
+        BuildBatteryIndicators();
         BuildUsageRings();
         BuildPillIcon();
         BuildNextSong();
@@ -227,6 +229,7 @@ public sealed partial class NotchWindow : Window
                 break;
             case Native.WM_SETTINGCHANGE:
                 Anim.RefreshSystemSetting();
+                ProgressAmbient.Refresh();
                 break;
             case Native.WM_HOTKEY when wParam.ToInt32() == AskHotkeyId:
                 Ui.Post(OnAskHotkey);
@@ -293,10 +296,11 @@ public sealed partial class NotchWindow : Window
         _pillContent = new CompSpring(n, "Pill", Motion.Pop, 0);
         _collapsedContent = new CompSpring(n, "Collapsed", Motion.FadeIn, 0);
         _page = new CompSpring(n, "Page", Motion.Page, Vm.PageIndex, precision: 0.5);
-        n.InsertScalar("CW", (float)Theme.CollapsedPlayingWidth); // the closed notch's target width (flights start from it)
-        _ringFly = new CompSpring(n, "RingFly", Motion.RingFlyOpen, 0);
-        _clockFly = new CompSpring(n, "ClockFly", Motion.ClockFlyOpen, 0);
-        _usageFly = new CompSpring(n, "UsageFly", Motion.UsageFlyOpen, 0);
+        // The closed notch's width as the shared indicators see it ("CWs"): it jumps to the closed target when the notch
+        // closes (flights land on the final spot) and follows the shell's width spring while the notch stays closed.
+        _closedWidth = new CompSpring(n, "CWs", Motion.Notch, Theme.CollapsedWidth, precision: 100);
+        n.InsertScalar("QuickFly", 0); // the indicators' quick plain flight (performance mode / animations off)
+        n.InsertScalar("Plain", 0);
         n.InsertScalar("Full", (float)_morphFullHeight);
 
         // All content is clipped to the live body shape, so nothing ever overflows the morph.
@@ -336,6 +340,7 @@ public sealed partial class NotchWindow : Window
     {
         _keys = keys;
         keys.KeyPressed += OnHookKey;
+        keys.DigitPressed += GoToPageNumber;
         keys.OutsideClick += () =>
         {
             if (!_pinned || Vm.Ask.IsBusy || _selecting || DevHoldOpen) return; // keep an in-flight answer on screen
@@ -365,6 +370,8 @@ public sealed partial class NotchWindow : Window
         var prev = _state;
         _state = next;
         StateChanged?.Invoke(prev, next);
+        if (next != NotchState.Collapsed) ClearClosedPointer();
+        if (next != NotchState.Expanded) ClearHeaderHover();
 
         // Pills wait while the notch is open or an activity pill is up; they resume (with a fresh timer) after.
         Vm.HoldPill(next is NotchState.Expanded or NotchState.Activity || _hint);
@@ -443,20 +450,15 @@ public sealed partial class NotchWindow : Window
                 w = minimal ? Theme.MinimalWidth : playing || timer ? Theme.CollapsedPlayingWidth : Theme.CollapsedWidth;
                 h = minimal ? Theme.MinimalHeight : Theme.CollapsedHeight;
                 if (lyricWidth is { } lw) w = lw; // the line being sung: the notch fits it
-                else w += 2 * ClosedUsageExtra; // Claude usage rings after the battery ring: widen both sides (the clock stays centred)
+                else w += 2 * (ClosedUsageExtra + ClosedHoverExtra); // the battery + usage indicators (and a widened one): widen both sides (the clock stays centred)
                 // Click to open: hovering swells the closed notch a touch, so it reads as clickable.
                 if (ClickToOpen && _mouseOver) { w += Theme.ClickHoverGrowWidth; h += Theme.ClickHoverGrowHeight; }
-                _shape.Props.InsertScalar("CW", (float)w); // where flights start: fixed while the notch opens
                 break;
         }
 
-        // The header's shared elements (battery ring, usage rings) fly on their own springs with the shape.
-        double fly = _state == NotchState.Expanded ? 1 : 0;
-        foreach (var (spring, open) in new[] { (_ringFly, Motion.RingFlyOpen), (_clockFly, Motion.ClockFlyOpen), (_usageFly, Motion.UsageFlyOpen) })
-        {
-            if (immediate) spring.Snap(fly);
-            else if (fly != spring.Target) spring.SetTarget(fly, fly > 0 ? (Motion.LowPower ? Motion.NotchOpenPlain : open) : Motion.HeaderFlyClose);
-        }
+        // The header's shared elements (battery, usage indicators) ride the shell's own progress, like the clock. In
+        // performance mode or with Windows animations off they take a quick plain move instead ("QuickFly", ~150 ms).
+        UpdateQuickFly(_state == NotchState.Expanded ? 1 : 0, immediate);
 
         if (immediate) { _width.Snap(w); _height.Snap(h); }
         else if (preset == Motion.Notch && (h != _height.Target || w != _width.Target))
@@ -469,8 +471,19 @@ public sealed partial class NotchWindow : Window
                                 : (Motion.LowPower ? Motion.NotchClosePlain : Motion.NotchClose);
             _width.SetTarget(w, morph);
             _height.SetTarget(h, morph);
+            preset = morph;
         }
         else { _width.SetTarget(w, preset); _height.SetTarget(h, preset, heightDelay); }
+
+        // "CWs" (see BuildComposition): fixed while the notch is open; snaps to the closed target when the notch closes,
+        // so the indicators land on their final spot and don't drift while the shell's width settles; while the notch stays
+        // closed it resizes on the very same spring as the shell, so the indicators keep hugging its edge.
+        if (_state == NotchState.Collapsed)
+        {
+            if (immediate || _closedWidthState != NotchState.Collapsed) _closedWidth.Snap(w);
+            else _closedWidth.SetTarget(w, preset);
+        }
+        _closedWidthState = _state;
 
         // Content leaving the stage fades out right away (faster than it arrives); incoming content
         // waits for the container (see PlanReveal).
@@ -479,6 +492,7 @@ public sealed partial class NotchWindow : Window
             _expandedRevealed = false;
             _frame.Stagger.Hide();
         }
+        _frame.SetOverlaysOpen(_state == NotchState.Expanded);
         if (_state != NotchState.Pill) _pillContent.SetTarget(0, Motion.FadeOut);
         if (_state != NotchState.Activity) _activityContent.SetTarget(0, Motion.FadeOut);
         // Toward the expanded notch the collapsed bits fade a little slower; toward a pill they get out of the way quickly.
@@ -499,7 +513,6 @@ public sealed partial class NotchWindow : Window
         Vm.Usage.IsVisible = OpenAndSettled && Vm.CurrentPage == PageId.Usage;
         UpdatePhoneVisible();
         UpdateCompactTimer();
-        _frame.HeaderRing.ShowNumber = _state == NotchState.Expanded; // the % shows while the notch is open
         _frame.Shelf.SetDropActive(_dragIn);
         UpdateMatchedFlags();
         UpdateGlowLevel();
@@ -631,6 +644,7 @@ public sealed partial class NotchWindow : Window
         {
             case nameof(MainViewModel.PageIndex):
                 _page.SetTarget(Vm.PageIndex, Motion.Page);
+                _frame.SelectPage(Vm.PageIndex); // the navigators' jelly pill follows
                 if (Vm.IsShelfPage) Vm.Shelf.RefreshExistence();
                 else _frame.Shelf.ClosePreview();
                 if (!Vm.IsAskPage) _frame.Preview.SetShown(false);
@@ -716,8 +730,6 @@ public sealed partial class NotchWindow : Window
         _mouseOver = true;
         _hoverWatch.Start();
         _collapseTimer.Stop();
-        NotchRing.ShowNumber = true;
-        SetUsageNumbers(true);
         UpdateKeyCapture();
         if (_state == NotchState.Pill)
         {
@@ -736,16 +748,16 @@ public sealed partial class NotchWindow : Window
     private void Notch_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         if (!_mouseOver) Notch_PointerEntered(sender, e);
+        UpdateClosedHover(e); // the closed notch's indicators widen on hover (they aren't hit-testable themselves)
     }
 
     private void OnPointerLeft()
     {
         if (!_mouseOver) return;
         _hoverWatch.Stop();
+        ClearClosedPointer();
         _mouseOver = false;
         _expandTimer.Stop();
-        NotchRing.ShowNumber = false;
-        SetUsageNumbers(false);
         UpdateKeyCapture();
         if (_hoverPill)
         {
@@ -781,6 +793,7 @@ public sealed partial class NotchWindow : Window
     private void Notch_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
         if (_state is NotchState.Pill or NotchState.Activity) return; // pills handle their own click (dismiss)
+        if (ClosedPressStart(e)) return; // a press on a closed indicator is its own click (battery settings, Claude Usage)
         if (ClickToOpen && _state != NotchState.Expanded)
         {
             // Click to open: the click opens it exactly as a hover would (not pinned), so moving away, clicking
@@ -828,8 +841,17 @@ public sealed partial class NotchWindow : Window
         // While the user types in the notch, the hook stays completely out of the way.
         _keys.TypingActive = _hasFocus;
         _keys.ArrowsActive = !_hasFocus && (open || _mouseOver);
+        // 1..N only while you're on the open notch (never while typing, and never swallowed for other apps otherwise).
+        _keys.DigitsActive = !_hasFocus && open && _mouseOver;
         _keys.PlayPauseActive = !_hasFocus && _mouseOver && open && Vm.IsMusicPage && Vm.Music.HasMedia;
         _keys.EscapeActive = !_hasFocus && _pinned;
+    }
+
+    /// <summary>Number keys 1..N jump to that page (from the hook while the open notch is hovered, or while it has focus).</summary>
+    private void GoToPageNumber(int number)
+    {
+        if (_state != NotchState.Expanded || number < 1 || number > Vm.PageCount) return;
+        Vm.PageIndex = number - 1;
     }
 
     private void OnHookKey(NotchKey key)

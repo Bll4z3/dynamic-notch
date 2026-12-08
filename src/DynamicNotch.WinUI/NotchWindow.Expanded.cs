@@ -4,6 +4,7 @@ using DynamicNotch.Services;
 using DynamicNotch.Views;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 
 namespace DynamicNotch;
@@ -29,6 +30,12 @@ public sealed partial class NotchWindow
         public required CompositionPropertySet M;
         public Func<bool> Allowed = () => true;
         public Func<int> PageIndex = () => -1;
+        /// <summary>The last measured layout rectangles (to skip unchanged re-measures).</summary>
+        public Rect A = Rect.Empty, B = Rect.Empty;
+        public bool Ok;
+
+        /// <summary>Dev: one line of this pair's state.</summary>
+        public string Describe() => $"{Collapsed.Name}{Collapsed.GetType().Name}: A={A} B={B} ok={Ok} allowed={Allowed()} collVis={Collapsed.Visibility} expVis={Expanded.Visibility}";
     }
 
     /// <summary>Dev: the navigator's icon state without a hover.</summary>
@@ -41,9 +48,10 @@ public sealed partial class NotchWindow
 
         // The header ring/time only exist on pages 1-2 (the Ask page gets its own header in stage 4).
         AddMatched(NotchRing, _frame.HeaderRing, edge: +1, parentShifted: false, want: 0,
-            page: () => -1, allowed: () => Vm.Overlay == ViewModels.NotchOverlay.None, flight: "RingFly");
+            page: () => -1, allowed: () => Vm.Overlay == ViewModels.NotchOverlay.None);
         // The clock is ONE element shared by both states (NotchWindow.Clock.cs), not a pair.
         BuildSharedClock();
+        HookMatchedRemeasure();
         // The album art doesn't fly: it sits at its final spot and has its own entrance (MusicPage.RegisterEntrance); the
         // closed notch's mini art just fades out quickly as the notch opens (BuildSharedClock binds it).
         UpdateMatchedFlags();
@@ -53,16 +61,22 @@ public sealed partial class NotchWindow
     /// <param name="parentShifted">True when the collapsed element's parent already carries the right-edge shift.</param>
     /// <param name="want">1 = the pair flies only near <paramref name="page"/>; 0 = it flies except near it.</param>
     /// <param name="pageScrolled">True when the expanded element sits in the pager (moves with the page spring).</param>
-    /// <param name="flight">A notch property (0..1) that drives this pair's flight instead of the height's progress: its
-    /// own spring, so the pair moves with momentum but never overshoots, and the two cross-fade within the first
-    /// moment of the flight (a true shared element) instead of across the middle of the morph.</param>
+    /// <remarks>
+    /// The motion is the clock's (NotchWindow.Clock.cs): the pair rides the shell's own open / close progress (the
+    /// height's), on a straight path, scaling from one size to the other, so the battery, the usage indicators and the
+    /// clock move as one. Interrupting retargets the shell's spring, so they turn around from wherever they are. The two
+    /// cross-fade within the first moment of the move (a true shared element): the open element carries the whole flight
+    /// drawn smaller (never enlarged, so its text stays sharp) and lands at scale 1. In performance mode or with Windows
+    /// animations off ("Plain") they make a quick plain move instead ("QuickFly", <see cref="Motion.QuickFlyMs"/>).
+    /// </remarks>
     private Matched AddMatched(FrameworkElement collapsed, FrameworkElement expanded, int edge, bool parentShifted, int want,
-                            Func<int> page, Func<bool> allowed, bool pageScrolled = false, string? flight = null)
+                            Func<int> page, Func<bool> allowed, bool pageScrolled = false)
     {
         var c = _shape.Compositor;
         var m = c.CreatePropertySet();
         foreach (var k in new[] { "ax", "ay", "bx", "by" }) m.InsertScalar(k, 0);
         foreach (var k in new[] { "aw", "ah", "bw", "bh" }) m.InsertScalar(k, 1);
+        m.InsertScalar("ok", 0); // 1 once both ends have been measured: until then the pair never flies (nor shows its twin)
         m.InsertScalar("Active", 0);
         m.InsertScalar("Near", -1);
         m.InsertScalar("Want", want);
@@ -72,47 +86,66 @@ public sealed partial class NotchWindow
         // Intermediate values, each a chained expression on the pair's own property set (one long
         // inline expression is more than the compositor accepts).
         string CH = Anim.F(Theme.CollapsedHeight), CPW = Anim.F(Theme.CollapsedPlayingWidth);
-        foreach (var k in new[] { "p", "es", "onPage", "act", "t", "tx", "ty", "acx", "acf", "acy", "bcx", "bcy", "ch", "ccx", "ccy" }) m.InsertScalar(k, 0);
+        foreach (var k in new[] { "p", "fly", "es", "onPage", "act", "t", "acx", "acf", "acy", "bcx", "bcy", "ch", "ccx", "ccy", "co", "eo" }) m.InsertScalar(k, 0);
+        // The clock's own progress (NotchWindow.Clock.cs): the shell height's, so they arrive together on the same curve.
         Chain(m, "p", $"Clamp((N.H - {CH}) / Max(1, N.Full - {CH}), 0, 1)");
+        // Windows animations off ("Plain": the shell snaps): a quick ~150 ms move instead.
+        Chain(m, "fly", "N.Plain * Clamp(N.QuickFly, 0, 1) + (1 - N.Plain) * M.p");
         Chain(m, "es", $"({CPW} - N.W) / 2");
         Chain(m, "onPage", "M.Near >= 0 ? (Abs(N.Page - M.Near) < 0.5 ? 1 : 0) : 0");
-        Chain(m, "act", "M.Active * (M.Want * M.onPage + (1 - M.Want) * (1 - M.onPage))");
-        Chain(m, "t", flight != null ? $"M.act * Clamp(N.{flight}, 0, 1) + (1 - M.act)" : "M.act * M.p + (1 - M.act)"); // inactive: the expanded element rests in place
+        Chain(m, "act", "M.ok * M.Active * (M.Want * M.onPage + (1 - M.Want) * (1 - M.onPage))");
+        Chain(m, "t", "M.act * M.fly + (1 - M.act)"); // inactive: the expanded element rests in place
+        // Inactive (a pill / activity has the notch): the closed element hugs the live body edge.
         Chain(m, "acx", $"M.ax + M.aw / 2 + {edge} * M.es");
-        // A flight starts where the closed element sits in the closed notch (no dependence on the shell's live width, which
-        // is on another spring): position, scale and the art's corner clip then all follow this pair's one spring.
-        // At rest it's the live spot (the closed notch can resize while closed); once flying, the closed target spot.
-        Chain(m, "acf", flight != null ? $"M.acx + (M.ax + M.aw / 2 + {edge} * ({CPW} - N.CW) / 2 - M.acx) * Clamp(M.t * 50, 0, 1)" : "M.acx");
-        // The path: a flight curves (sideways first, then down: tx leads ty); the height-driven pairs move straight.
-        Chain(m, "tx", flight != null ? "1 - (1 - M.t) * (1 - M.t)" : "M.t");
-        Chain(m, "ty", flight != null ? "M.t * M.t" : "M.t");
+        // Active: the closed spot is taken from "CWs", the closed notch's width that jumps to the closed target when the
+        // notch closes and follows the shell's width spring while it stays closed. So a flight always starts / lands on
+        // the final resting spot, and nothing drifts afterwards while the shell's width settles its last pixels.
+        Chain(m, "acf", $"M.ax + M.aw / 2 + {edge} * ({CPW} - N.CWs) / 2");
         Chain(m, "acy", "M.ay + M.ah / 2");
         Chain(m, "bcx", pageScrolled ? "M.bx + M.bw / 2 - N.Page * N.Slot" : "M.bx + M.bw / 2");
         Chain(m, "bcy", "M.by + M.bh / 2");
         Chain(m, "ch", "M.ah + (M.bh - M.ah) * M.t");
-        Chain(m, "ccx", "M.acf + (M.bcx - M.acf) * M.tx");
-        Chain(m, "ccy", "M.acy + (M.bcy - M.acy) * M.ty");
+        Chain(m, "ccx", "M.acf + (M.bcx - M.acf) * M.t");
+        Chain(m, "ccy", "M.acy + (M.bcy - M.acy) * M.t");
         string parent = parentShifted ? " + M.es" : ""; // undo the right group's own shift (-es)
 
-        // Collapsed element: follows the edge and flies toward the expanded slot, fading early.
+        // Who shows. At rest the real element of that end shows (pixel-identical, sharp). The moment the move starts
+        // (t ≥ Handover) the open twin takes over IN THE SAME FRAME, at the same spot and size, and carries the whole
+        // flight; it gives back the same way at the end. No cross-fade (no double image) and no gap. One exception: at the
+        // very end of a close the closed layer may still be fading back in (N.Collapsed < 1); the twin then covers the
+        // difference, at the same spot, so the indicator never dims or blinks. Windows animations off ("Plain"): a quick
+        // ~150 ms move with a cross-fade (the shell snaps, so there is nothing to ride).
+        string H = Anim.F(Motion.MatchedHandover);
+        Chain(m, "co", $"M.act * (N.Plain * (1 - M.fly) + (1 - N.Plain) * (M.t < {H} ? 1 : 0)) + (1 - M.act)");
+        Chain(m, "eo", $"M.act * (N.Plain * M.fly + (1 - N.Plain) * (M.t >= {H} ? 1 : (M.t > 0 ? 1 - Clamp(N.Collapsed, 0, 1) : 0)))"
+                     + $" + (1 - M.act) * {Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "M.p")}");
+
+        // Collapsed element: rests on its spot, hands over to its open twin as the move starts (and takes back at the end).
         Motions.CentreOrigin(collapsed);
         string cs = "(M.act * M.ch / M.ah + (1 - M.act))";
         Bind(collapsed, "Scale", $"Vector3({cs}, {cs}, 1)", m, translation: false);
         Bind(collapsed, "Translation", $"Vector3(M.act * M.ccx + (1 - M.act) * M.acx - (M.ax + M.aw / 2){parent}, M.act * (M.ccy - M.acy), 0)", m, translation: true);
-        Bind(collapsed, "Opacity", flight != null
-            ? $"M.act * (1 - {Anim.SmoothStep(0.025, 0.05, "M.t")}) + (1 - M.act)"
-            : $"M.act * (1 - {Anim.SmoothStep(0, 0.45, "M.p")}) + (1 - M.act)", m, translation: false);
+        Bind(collapsed, "Opacity", "M.co", m, translation: false);
 
-        // Expanded element: starts at the collapsed element's spot and size, settles in place.
+        // Expanded element: the single visual that travels. Laid out at the open (larger) size and drawn smaller on the
+        // way (never enlarged, so its text stays sharp): it starts at the collapsed element's spot and size and lands at
+        // scale 1 in place, on a straight path, on the same curve and timeline as the clock.
         Motions.CentreOrigin(expanded);
         string bs = "(M.act * M.ch / M.bh + (1 - M.act))";
         Bind(expanded, "Scale", $"Vector3({bs}, {bs}, 1)", m, translation: false);
         Bind(expanded, "Translation", "Vector3(M.act * (M.ccx - M.bcx), M.act * (M.ccy - M.bcy), 0)", m, translation: true);
-        Bind(expanded, "Opacity", flight != null
-            ? $"M.act * {Anim.SmoothStep(0, 0.03, "M.t")} + (1 - M.act) * {Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "M.p")}"
-            : Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "M.p"), m, translation: false);
+        Bind(expanded, "Opacity", "M.eo", m, translation: false);
 
-        // Re-measure whenever either side's layout changes (e.g. the clock text width).
+        // The charging glow travels with the indicator: the twin carries the closed one's glow (same breathing phase, see
+        // ProgressIndicator) and lets it go over the second half of the open, so the open header looks as it always has.
+        if (collapsed is ProgressIndicator { ChargeHalo: true } && expanded is ProgressIndicator twin)
+        {
+            twin.ChargeHalo = true;
+            Bind(twin.HaloLayer, "Opacity", $"M.act * (1 - {Anim.SmoothStep(0.5, 1, "M.t")})", m, translation: false);
+        }
+
+        // Re-measure whenever either side's layout changes (e.g. the clock text width), and on any layout pass of the
+        // notch (an ancestor moving: notch scale, monitor / DPI, the header re-flowing), like the clock's slots.
         collapsed.SizeChanged += (_, _) => Measure(pair);
         expanded.SizeChanged += (_, _) => Measure(pair);
         collapsed.Loaded += (_, _) => Measure(pair);
@@ -120,6 +153,39 @@ public sealed partial class NotchWindow
         return pair;
     }
 
+    private bool _matchedLayoutHooked;
+
+    /// <summary>Every flight re-measures both ends after each layout pass (cheap: values only change when layout did).</summary>
+    private void HookMatchedRemeasure()
+    {
+        if (_matchedLayoutHooked) return;
+        _matchedLayoutHooked = true;
+        ContentRoot.LayoutUpdated += (_, _) => { foreach (var pair in _matched) Measure(pair); };
+    }
+
+
+    private float _quickFlyTarget;
+
+    /// <summary>
+    /// Windows animations off: the shell snaps, so the shared indicators make a quick plain move (~150 ms, ease-out) with a
+    /// cross-fade instead. Performance mode keeps riding the shell's progress like the clock: the shell still morphs there
+    /// (a plain critically damped spring, ~0.5 s), and a 150 ms move would outrun it into the clip and vanish until the
+    /// shell caught up (the bug this replaced). Otherwise this only keeps "QuickFly" at the right end.
+    /// </summary>
+    private void UpdateQuickFly(float target, bool immediate)
+    {
+        var n = _shape.Props;
+        bool plain = !Anim.Enabled;
+        n.InsertScalar("Plain", plain ? 1 : 0);
+        if (target == _quickFlyTarget && !immediate) return;
+        _quickFlyTarget = target;
+        if (immediate || !plain) { n.StopAnimation("QuickFly"); n.InsertScalar("QuickFly", target); return; }
+        var c = n.Compositor;
+        var a = c.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(1, target, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.215f, 0.61f), new System.Numerics.Vector2(0.355f, 1f)));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.QuickFlyMs);
+        n.StartAnimation("QuickFly", a); // from wherever it is: a quick reversal turns around smoothly
+    }
 
     private void Chain(CompositionPropertySet m, string name, string expression)
     {
@@ -141,18 +207,32 @@ public sealed partial class NotchWindow
     /// <summary>Layout rectangles in window DIPs, ignoring compositor transforms (they aren't part of XAML layout).</summary>
     private void Measure(Matched pair)
     {
-        void Put(FrameworkElement el, string x, string y, string w, string h)
+        Rect Put(FrameworkElement el, Rect last, string x, string y, string w, string h)
         {
-            if (el.ActualWidth <= 0 || el.ActualHeight <= 0 || el.XamlRoot == null) return;
+            if (el.ActualWidth <= 0 || el.ActualHeight <= 0 || el.XamlRoot == null) return last;
+            // The layout slot only. TransformToVisual on the element itself includes its own Translation / Scale (the
+            // flight's), which would feed the moving position back into the flight; its parent's transform plus its
+            // layout offset (ActualOffset) never does.
+            if (VisualTreeHelper.GetParent(el) is not UIElement parent) return last;
             Point o;
-            try { o = el.TransformToVisual(Root).TransformPoint(new Point(0, 0)); } catch { return; }
-            pair.M.InsertScalar(x, (float)o.X);
-            pair.M.InsertScalar(y, (float)o.Y);
-            pair.M.InsertScalar(w, (float)el.ActualWidth);
-            pair.M.InsertScalar(h, (float)el.ActualHeight);
+            try
+            {
+                var off = el.ActualOffset;
+                o = parent.TransformToVisual(Root).TransformPoint(new Point(off.X, off.Y));
+            }
+            catch { return last; }
+            var r = new Rect(o.X, o.Y, el.ActualWidth, el.ActualHeight);
+            if (r == last) return last; // unchanged: leave the compositor alone
+            pair.M.InsertScalar(x, (float)r.X);
+            pair.M.InsertScalar(y, (float)r.Y);
+            pair.M.InsertScalar(w, (float)r.Width);
+            pair.M.InsertScalar(h, (float)r.Height);
+            return r;
         }
-        Put(pair.Collapsed, "ax", "ay", "aw", "ah");
-        Put(pair.Expanded, "bx", "by", "bw", "bh");
+        pair.A = Put(pair.Collapsed, pair.A, "ax", "ay", "aw", "ah");
+        pair.B = Put(pair.Expanded, pair.B, "bx", "by", "bw", "bh");
+        bool ok = !pair.A.IsEmpty && !pair.B.IsEmpty;
+        if (ok != pair.Ok) { pair.Ok = ok; pair.M.InsertScalar("ok", ok ? 1 : 0); }
     }
 
     /// <summary>Shared elements only travel between collapsed and expanded (never to a pill), on the right pages.</summary>

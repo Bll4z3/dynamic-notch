@@ -15,7 +15,7 @@ namespace DynamicNotch.Views;
 
 /// <summary>
 /// The Customisation tab's live preview: a miniature of the real notch, made from the same tokens and
-/// controls (accent brushes, radius tokens, LevelTrack, PillSwitch, BatteryRing, the motion springs), in
+/// controls (accent brushes, radius tokens, LevelTrack, PillSwitch, ProgressIndicator, the motion springs), in
 /// three modes: Collapsed, Expanded (a music-page sample at half size) and Pill (a volume pill).
 /// The body is a compositor rounded rectangle whose width, height, corner radius and content scale are
 /// springs, so a mode switch and a radius change both morph. Accent changes ripple across it,
@@ -281,7 +281,7 @@ internal sealed class NotchPreview : Grid
         _collapsed.Height = Theme.CollapsedHeight;
         _collapsed.HorizontalAlignment = HorizontalAlignment.Center;
         _collapsed.VerticalAlignment = VerticalAlignment.Top;
-        var ring = new BatteryRing { RingSize = Theme.NotchRingSize, Thickness = Theme.NotchRingThickness, Percent = 76, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = Theme.CollapsedPadding };
+        var ring = new ProgressIndicator { RingSize = Theme.NotchRingSize, Thickness = Theme.NotchRingThickness, Percent = 76, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Margin = Theme.CollapsedPadding };
         _collapsed.Children.Add(ring);
         var time = new TextBlock { Text = ClockService.FormatTime(new DateTime(2026, 1, 1, 9, 41, 0)), Style = SettingsUi.StyleOf("ClockTimeText"), HorizontalAlignment = HorizontalAlignment.Center };
         _collapsed.Children.Add(time);
@@ -316,7 +316,7 @@ internal sealed class NotchPreview : Grid
         foreach (var (icon, active) in new[] { (Icons.Music, true), (Icons.Clipboard, false), (Icons.Sparkle, false), (Icons.Timer, false), (Icons.Dashboard, false) })
             nav.Children.Add(new VectorIcon { Data = icon, Size = Theme.NavIconSize, Foreground = active ? Theme.AccentBrush : new SolidColorBrush(Theme.NavDimColor) });
         header.Children.Add(navPill);
-        header.Children.Add(new BatteryRing { RingSize = Theme.HeaderRingSize, Thickness = Theme.HeaderRingThickness, Percent = 76, ShowNumber = true, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center });
+        header.Children.Add(new ProgressIndicator { RingSize = Theme.HeaderRingSize, Thickness = Theme.HeaderRingThickness, Percent = 76, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center });
         full.Children.Add(header);
 
         // Body: glow · art · title / artist · seek · controls + a switch and a tile in their accent states.
