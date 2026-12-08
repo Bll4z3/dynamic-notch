@@ -44,7 +44,8 @@ function Publish-Arch([string]$arch) {
     $dir = Join-Path $work $arch
     if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
     $platform = if ($arch -eq 'arm64') { 'ARM64' } else { 'x64' }
-    dotnet publish $project -c Release -p:Platform=$platform -r "win-$arch" --self-contained true -o $dir -nologo -v q
+    # Out-Host: build warnings would otherwise become part of this function's return value (the folder path).
+    dotnet publish $project -c Release -p:Platform=$platform -r "win-$arch" --self-contained true -o $dir -nologo -v q | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Publish failed ($arch)" }
     $dir
 }

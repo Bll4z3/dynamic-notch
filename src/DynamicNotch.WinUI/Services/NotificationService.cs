@@ -34,6 +34,10 @@ public sealed class NotificationService : IDisposable
     public event Action<PillRequest>? Pill;
     public event Action<NotificationAccess>? AccessChanged;
 
+    /// <summary>Set by App: where sign-in codes found in toasts go, and the setting that turns that on.</summary>
+    public SignInCodeService? Codes { get; set; }
+    public SettingsService? Settings { get; set; }
+
     /// <summary>Name of the identity package the setup registers (Package\Identity\AppxManifest.xml).</summary>
     private const string IdentityPackageName = "DynamicNotch.Desktop";
 
@@ -124,6 +128,7 @@ public sealed class NotificationService : IDisposable
             {
                 current.Add(n.Id);
                 if (_seen.Contains(n.Id)) continue;
+                if (TryReportCode(n)) continue; // shown as a sign-in code pill instead (and kept out of the history)
                 var pill = await ToPillAsync(n);
                 if (pill != null) Pill?.Invoke(pill);
             }
@@ -139,21 +144,54 @@ public sealed class NotificationService : IDisposable
         finally { _busy = false; }
     }
 
+    /// <summary>
+    /// "Detect codes from notifications": a toast with a one-time sign-in code goes to <see cref="Codes"/> instead of
+    /// becoming a pill. The sender is the app's name, or the toast's title for SMS relayed by Phone Link (the contact).
+    /// </summary>
+    private bool TryReportCode(UserNotification n)
+    {
+        if (Codes == null || Settings?.Current.SignInCodesFromNotifications != true) return false;
+        try
+        {
+            string appName = AppName(n);
+            var texts = Texts(n);
+            if (texts.Count == 0) return false;
+            bool phoneLink = appName.Contains("Phone Link", StringComparison.OrdinalIgnoreCase) ||
+                             appName.Contains("Your Phone", StringComparison.OrdinalIgnoreCase);
+            string sender = phoneLink || string.IsNullOrEmpty(appName) ? texts[0] : appName;
+            var match = OtpExtractor.Extract(sender, texts[0], string.Join("\n", texts.Skip(1)));
+            if (match == null) return false;
+            Codes.Report(match.Sender, match.Code, CodeSource.Notification);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static string AppName(UserNotification n)
+    {
+        try { return n.AppInfo?.DisplayInfo?.DisplayName ?? ""; }
+        catch { return ""; }
+    }
+
+    private static List<string> Texts(UserNotification n)
+    {
+        var binding = n.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
+        return binding?.GetTextElements().Select(t => t.Text).Where(t => !string.IsNullOrWhiteSpace(t)).ToList()
+               ?? new List<string>();
+    }
+
     private static async Task<PillRequest?> ToPillAsync(UserNotification n)
     {
-        string appName = "";
+        string appName = AppName(n);
         Windows.Graphics.Imaging.SoftwareBitmap? logo = null;
         try
         {
-            appName = n.AppInfo?.DisplayInfo?.DisplayName ?? "";
             var logoRef = n.AppInfo?.DisplayInfo?.GetLogo(new Windows.Foundation.Size(64, 64));
             if (logoRef != null) logo = await LoadAsync(logoRef);
         }
         catch { /* some Win32 senders have no logo */ }
 
-        var binding = n.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
-        var texts = binding?.GetTextElements().Select(t => t.Text).Where(t => !string.IsNullOrWhiteSpace(t)).ToList()
-                    ?? new List<string>();
+        var texts = Texts(n);
         if (texts.Count == 0 && string.IsNullOrEmpty(appName)) return null;
 
         string title = texts.Count > 0 ? texts[0] : appName;

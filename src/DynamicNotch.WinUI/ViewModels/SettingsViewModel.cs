@@ -429,6 +429,9 @@ public sealed class PillsTabViewModel : ObservableObject
     private readonly SettingsService _settings;
     public PillsTabViewModel(SettingsService settings) => _settings = settings;
 
+    /// <summary>The Sign-in codes section (set by App once the code service exists).</summary>
+    public SignInCodesViewModel? Codes { get; set; }
+
     private bool Get(Func<AppSettings, bool> read) => read(_settings.Current);
     private void Put(bool value, Func<AppSettings, bool> read, Action<AppSettings, bool> write, string name)
     {

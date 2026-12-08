@@ -36,6 +36,21 @@ public static class AppConfig
     public static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(24);
     public static readonly TimeSpan UpdateFirstCheckDelay = TimeSpan.FromSeconds(20);
 
+    // ---- Sign-in codes (Services/SignInCodeService.cs, Services/GmailCodeWatcher.cs) ----------------
+    public const string GmailImapHost = "imap.gmail.com";
+    public const int GmailImapPort = 993;
+    public const string GmailAppPasswordUrl = "https://myaccount.google.com/apppasswords";
+    /// <summary>Gmail drops IDLE after about 10 minutes of silence, so it's renewed before that.</summary>
+    public static readonly TimeSpan GmailIdleRefresh = TimeSpan.FromMinutes(9);
+    /// <summary>Mail older than this is ignored (its code has most likely expired).</summary>
+    public static readonly TimeSpan SignInCodeMaxMailAge = TimeSpan.FromMinutes(10);
+    /// <summary>The same code from either source within this window is shown once.</summary>
+    public static readonly TimeSpan SignInCodeDedupeWindow = TimeSpan.FromMinutes(2);
+    /// <summary>"Clear clipboard after copying" waits this long.</summary>
+    public static readonly TimeSpan SignInCodeClipboardClear = TimeSpan.FromMinutes(2);
+    /// <summary>A code held back during full screen is still shown afterwards if it's younger than this.</summary>
+    public static readonly TimeSpan SignInCodeFullscreenGrace = TimeSpan.FromSeconds(60);
+
     // ---- Screenshots ---------------------------------------------------------------------------
     public const int ScreenshotMaxEdge = 1568;
     public const int ScreenshotJpegQuality = 85;

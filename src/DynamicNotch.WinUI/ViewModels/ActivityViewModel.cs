@@ -5,13 +5,14 @@ using Microsoft.UI.Dispatching;
 namespace DynamicNotch.ViewModels;
 
 /// <summary>The kinds of activity pill (see <see cref="ActivityViewModel.Priority"/> for which interrupts which).</summary>
-public enum ActivityKind { Update, Download, Volume, Brightness, CapsLock, Charging, LowBattery, NextSong }
+public enum ActivityKind { Update, Download, Volume, Brightness, CapsLock, Charging, LowBattery, NextSong, SignInCode }
 
 /// <summary>
 /// One activity pill's content. The view picks its layout from <see cref="Kind"/>:
 /// Level is 0..1 (null = none / indeterminate); On is "muted" for volume, "on" for Caps Lock,
 /// "plugged in" for charging and "finished" for downloads. NextSong carries the cover in <see cref="Artwork"/>
-/// (title = song, subtitle = artist).
+/// (title = song, subtitle = artist). SignInCode: title = sender, value = the code (digits), key = the code, On = blur
+/// until hover, OnClick = copy.
 /// </summary>
 public sealed record Activity(
     ActivityKind Kind,
@@ -56,9 +57,13 @@ public sealed class ActivityViewModel : ObservableObject
     /// <summary>Raised after <see cref="Current"/> was replaced. True when it's the same kind (update in place, no entrance).</summary>
     public event Action<Activity, bool>? Updated;
 
-    /// <summary>Low battery &gt; charging &gt; Caps Lock &gt; volume = brightness &gt; download &gt; update available.</summary>
+    /// <summary>
+    /// Sign-in code &gt; low battery &gt; charging &gt; Caps Lock &gt; volume = brightness &gt; download &gt; update available. A code is
+    /// time-critical and goes away on Copy, so nothing interrupts it (the others wait or go stale).
+    /// </summary>
     public static int Priority(ActivityKind k) => k switch
     {
+        ActivityKind.SignInCode => 7,
         ActivityKind.LowBattery => 6,
         ActivityKind.Charging => 5,
         ActivityKind.CapsLock => 4,
@@ -165,6 +170,7 @@ public sealed class ActivityViewModel : ObservableObject
         ActivityKind.Download => a.On ? Motion.ActivityDownloadDoneMs : Motion.ActivityDownloadIdleMs,
         ActivityKind.Update => Motion.ActivityUpdateMs,
         ActivityKind.NextSong => Motion.ActivityNextSongMs,
+        ActivityKind.SignInCode => Motion.ActivitySignInCodeMs,
         _ => Motion.ActivityBatteryMs,
     };
 }
