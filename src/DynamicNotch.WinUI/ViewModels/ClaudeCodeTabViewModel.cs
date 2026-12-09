@@ -81,7 +81,7 @@ public sealed class ClaudeCodeTabViewModel : ObservableObject
     }
 
     public Task InstallAsync() => ChangeAsync(() => _claude.Installer.Install(),
-        "Done. Claude Code sessions started from now on report to the notch; open sessions pick it up on their next prompt.");
+        "Done. New Claude Code sessions report to the notch. Restart any session that's already open to include it.");
 
     public Task RemoveAsync() => ChangeAsync(() => _claude.Installer.Uninstall(), "Removed. Claude Code no longer runs the notch's hooks.");
 
