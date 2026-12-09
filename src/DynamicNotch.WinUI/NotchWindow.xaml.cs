@@ -100,6 +100,7 @@ public sealed partial class NotchWindow : Window
         BuildPhone();
         BuildOverlays();
         BuildLyrics();
+        BuildClaude();
         BuildBatteryIndicators();
         BuildUsageRings();
         BuildPillIcon();
@@ -309,7 +310,8 @@ public sealed partial class NotchWindow : Window
         // Collapsed layer: fades with its spring (and gives way to the lyric line); the side groups hug the body edges.
         float cpw = (float)Theme.CollapsedPlayingWidth;
         _lyricShow = new CompSpring(n, "Lyric", Motion.LyricSwap, 0);
-        Anim.VisualOf(CollapsedLayer).StartAnimation("Opacity", Anim.Expr(c, "Clamp(N.Collapsed, 0, 1) * (1 - Clamp(N.Lyric, 0, 1))", ("N", n)));
+        n.InsertScalar("Claude", 0); // the Claude Code strip instead of the usual content (NotchWindow.Claude.cs)
+        Anim.VisualOf(CollapsedLayer).StartAnimation("Opacity", Anim.Expr(c, "Clamp(N.Collapsed, 0, 1) * (1 - Clamp(N.Lyric, 0, 1)) * (1 - Clamp(N.Claude, 0, 1))", ("N", n)));
         var right = Anim.Expr(c, "Vector3((N.W - CPW) / 2, 0, 0)", ("N", n));
         right.SetScalarParameter("CPW", cpw);
         Anim.VisualOf(CollapsedRight, translation: true).StartAnimation("Translation", right);
@@ -409,6 +411,7 @@ public sealed partial class NotchWindow : Window
         bool minimal = Vm.MinimalNotch;
         bool playing = Vm.Music.IsPlaying;
         bool timer = CompactTimerShown; // the focus timer takes the collapsed right side over the music bits
+        UpdateClaudeLayout(); // before the lyric line: the Claude strip takes the closed notch over it
         double? lyricWidth = ApplyCollapsedLyric();
 
         var expanded = ExpandedTarget();
@@ -449,8 +452,9 @@ public sealed partial class NotchWindow : Window
             default:
                 w = minimal ? Theme.MinimalWidth : playing || timer ? Theme.CollapsedPlayingWidth : Theme.CollapsedWidth;
                 h = minimal ? Theme.MinimalHeight : Theme.CollapsedHeight;
-                if (lyricWidth is { } lw) w = lw; // the line being sung: the notch fits it
-                else w += 2 * (ClosedUsageExtra + ClosedHoverExtra); // the battery + usage indicators (and a widened one): widen both sides (the clock stays centred)
+                if (ClaudeStripShown && !minimal) w = ClaudeMotion.StripWidth; // the Claude Code progress strip
+                else if (lyricWidth is { } lw) w = lw; // the line being sung: the notch fits it
+                else w += 2 * (ClosedUsageExtra + ClosedHoverExtra + ClaudeCompactExtra); // the battery + usage indicators (and a widened one): widen both sides (the clock stays centred)
                 // Click to open: hovering swells the closed notch a touch, so it reads as clickable.
                 if (ClickToOpen && _mouseOver) { w += Theme.ClickHoverGrowWidth; h += Theme.ClickHoverGrowHeight; }
                 break;

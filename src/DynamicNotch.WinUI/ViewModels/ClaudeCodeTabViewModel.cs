@@ -35,6 +35,48 @@ public sealed class ClaudeCodeTabViewModel : ObservableObject
         }
     }
 
+    // ---- In the closed notch ----
+    public bool ProgressEnabled
+    {
+        get => _settings.Current.ClaudeProgressEnabled;
+        set
+        {
+            if (value == ProgressEnabled) return;
+            _settings.Update(s => s.ClaudeProgressEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>"claude", "balanced" or "content".</summary>
+    public string Priority
+    {
+        get => _settings.Current.ClaudeClosedPriority;
+        set
+        {
+            if (value == Priority) return;
+            _settings.Update(s => s.ClaudeClosedPriority = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool CompletionMoment
+    {
+        get => _settings.Current.ClaudeCompletionMoment;
+        set
+        {
+            if (value == CompletionMoment) return;
+            _settings.Update(s => s.ClaudeCompletionMoment = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public static string PriorityText(string id) => id switch
+    {
+        "claude" => "While Claude works, its progress takes the closed notch over the clock, music and timers.",
+        "content" => "The closed notch stays as it is; Claude shows as a small indicator beside it. Permission prompts, questions, errors and finished tasks still show in full.",
+        _ => "Claude's progress takes the closed notch, but a running focus or quick timer keeps it (Claude then shows small beside the timer).",
+    };
+
     public string StatusText => _claude.State switch
     {
         ClaudeCodeState.Off => "Off",

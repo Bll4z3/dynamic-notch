@@ -33,6 +33,39 @@ internal sealed class ClaudeCodeTabView : Grid
         rows.Children.Add(retry);
         stack.Children.Add(SettingsUi.Card(rows));
 
+        // ---- In the closed notch ----
+        stack.Children.Add(SettingsUi.SectionHeader("In the closed notch"));
+        var notch = new StackPanel();
+        notch.Children.Add(SettingsUi.ToggleRow("Show progress while Claude works",
+            "Stage, tasks done and percentage (or time so far) on the closed notch",
+            () => vm.ProgressEnabled, v => vm.ProgressEnabled = v, vm, nameof(vm.ProgressEnabled)));
+        notch.Children.Add(SettingsUi.RowDivider());
+        var priorityTitle = new TextBlock
+        {
+            Text = "Priority", Style = SettingsUi.StyleOf("BaseText"), FontFamily = Theme.FontSemiBold, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, Theme.S1, 0, 0),
+        };
+        var priorityText = Caption(ClaudeCodeTabViewModel.PriorityText(vm.Priority));
+        priorityText.Margin = Theme.GapTopS1;
+        var priority = new Segmented(("claude", "Claude first"), ("balanced", "Balanced"), ("content", "My content first"))
+        {
+            Margin = new Thickness(0, Theme.S2, 0, Theme.S1),
+            Value = vm.Priority,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(priority, "Priority");
+        priority.Selected += v => { vm.Priority = v; priorityText.Text = ClaudeCodeTabViewModel.PriorityText(v); };
+        notch.Children.Add(priorityTitle);
+        notch.Children.Add(priorityText);
+        notch.Children.Add(priority);
+        notch.Children.Add(SettingsUi.RowDivider());
+        notch.Children.Add(SettingsUi.ToggleRow("Celebrate when a task finishes",
+            "A short flash and tick at 100 % before the notch goes back to normal",
+            () => vm.CompletionMoment, v => vm.CompletionMoment = v, vm, nameof(vm.CompletionMoment)));
+        var style = Caption("The bar follows Customise ▸ Progress style (Ring or Pill), like the battery and usage indicators.");
+        style.Margin = new Thickness(0, Theme.S1, 0, Theme.S1);
+        notch.Children.Add(style);
+        stack.Children.Add(SettingsUi.Card(notch));
+
         // ---- Hooks ----
         stack.Children.Add(SettingsUi.SectionHeader("Hooks"));
         var hooks = new StackPanel();

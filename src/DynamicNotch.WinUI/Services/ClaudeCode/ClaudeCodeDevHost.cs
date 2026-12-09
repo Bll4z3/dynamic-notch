@@ -18,6 +18,7 @@ public static class ClaudeCodeDevHost
     public static void Run(string[] args)
     {
         ClaudeCodeLog.Echo = true;
+        if (Has(args, "--claude-hooks-selftest")) { Environment.ExitCode = SelfTest() ? 0 : 1; return; }
         string? settingsPath = ArgAfter(args, "--claude-settings");
         if (Has(args, "--claude-hooks-install") || Has(args, "--claude-hooks-uninstall") || Has(args, "--claude-hooks-status"))
         {
@@ -40,7 +41,10 @@ public static class ClaudeCodeDevHost
                 var after = sessions.Apply(e);
                 ClaudeCodeLog.Info($"{e.Name}{(e.ToolName is { } t ? $" {t}" : "")}{(e.IsFromAgent ? $" (agent {e.AgentType})" : "")} · " +
                                    $"{ClaudeCodeLog.Short(e.SessionId)} {after.ProjectName} → {after.State}" +
-                                   $"{(after.RunningAgents > 0 ? $", {after.RunningAgents} agents" : "")}");
+                                   $"{(after.RunningAgents > 0 ? $", {after.RunningAgents} agents" : "")}" +
+                                   $"{(after.Progress is { } p ? $" · {p.Done}/{p.Total} {p.Fraction:P0}" : "")}");
+                // The stage holds file names: console only, never the log.
+                if (after.Stage is { } stage) Console.WriteLine($"    stage: {stage}");
                 return Task.FromResult<JsonObject?>(null);
             },
         };
@@ -48,6 +52,94 @@ public static class ClaudeCodeDevHost
         ClaudeCodeLog.Info($"dev server on pipe {pipe} for {seconds} s");
         Thread.Sleep(TimeSpan.FromSeconds(seconds));
         sessions.Dispose();
+    }
+
+    /// <summary>
+    /// <c>--claude-hooks-selftest</c>: plays sample hook payloads through <see cref="ClaudeSessions"/> and checks the
+    /// progress, stage and states the notch would show. Prints each check; exit code 1 on any failure.
+    /// </summary>
+    private static bool SelfTest()
+    {
+        int failures = 0;
+        void Check(string what, bool ok, string got)
+        {
+            Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}{(ok ? "" : $" (got {got})")}");
+            if (!ok) failures++;
+        }
+        var sessions = new ClaudeSessions(a => a());
+        var t = DateTime.UtcNow;
+        ClaudeSessionInfo Send(string json)
+        {
+            t = t.AddMilliseconds(5);
+            var e = ClaudeHookEvent.Parse(JsonNode.Parse(json), t) ?? throw new InvalidOperationException("bad sample: " + json);
+            return sessions.Apply(e);
+        }
+        const string S = "\"session_id\":\"s1\",\"cwd\":\"C:\\\\x\\\\proj\"";
+        string Todos(params string[] statuses) =>
+            "{\"todos\":[" + string.Join(",", statuses.Select((st, i) => $"{{\"content\":\"Step {i + 1}\",\"activeForm\":\"Doing step {i + 1}\",\"status\":\"{st}\"}}")) + "]}";
+
+        var s = Send($"{{\"hook_event_name\":\"UserPromptSubmit\",{S},\"prompt\":\"hi\"}}");
+        Check("prompt → working", s.State == ClaudeSessionState.Working, s.State.ToString());
+        Check("no list yet", s.Progress is null, s.Progress?.ToString() ?? "");
+        Check("work clock started", s.WorkStartedAt is not null, "null");
+
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"TodoWrite\",\"tool_input\":{Todos("completed", "in_progress", "pending", "pending")}}}");
+        Check("TodoWrite 1/4", s.Progress is { Done: 1, Total: 4 }, s.Progress?.ToString() ?? "null");
+        Check("task label", s.Progress?.TaskLabel == "Doing step 2", s.Progress?.TaskLabel ?? "null");
+        Check("TodoWrite isn't a stage", s.Stage is null, s.Stage ?? "");
+
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Edit\",\"tool_input\":{{\"file_path\":\"C:\\\\x\\\\NotchWindow.xaml\"}}}}");
+        Check("Edit stage", s.Stage == "Editing NotchWindow.xaml", s.Stage ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PostToolUse\",{S},\"tool_name\":\"Edit\"}}");
+        Check("tool done clears current tool", s.CurrentTool is null, s.CurrentTool ?? "");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Bash\",\"tool_input\":{{\"command\":\"dotnet test\",\"description\":\"run the unit tests.\"}}}}");
+        Check("Bash stage from its description", s.Stage == "Run the unit tests", s.Stage ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PermissionRequest\",{S},\"tool_name\":\"Bash\"}}");
+        Check("permission", s.State == ClaudeSessionState.NeedsPermission && s.CurrentTool == "Bash", $"{s.State} {s.CurrentTool}");
+        s = Send($"{{\"hook_event_name\":\"PostToolUse\",{S},\"tool_name\":\"Bash\"}}");
+        Check("permission answered → working", s.State == ClaudeSessionState.Working, s.State.ToString());
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"AskUserQuestion\",\"tool_input\":{{}}}}");
+        Check("question → needs input", s.State == ClaudeSessionState.NeedsInput, s.State.ToString());
+        s = Send($"{{\"hook_event_name\":\"PostToolUse\",{S},\"tool_name\":\"AskUserQuestion\"}}");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"mcp__github__create_pull_request\",\"tool_input\":{{}}}}");
+        Check("MCP stage", s.Stage == "Using create pull request", s.Stage ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"TodoWrite\",\"tool_input\":{Todos("completed", "completed", "completed", "completed")}}}");
+        Check("TodoWrite 4/4", s.Progress is { Done: 4, Total: 4 } && s.Progress.Fraction == 1, s.Progress?.ToString() ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Edit\",\"tool_input\":{{\"file_path\":\"a.cs\"}},\"agent_id\":\"ag1\"}}");
+        Check("a subagent's tool isn't the stage", s.Stage == "Using create pull request", s.Stage ?? "null");
+        s = Send($"{{\"hook_event_name\":\"Stop\",{S}}}");
+        Check("stop → finished", s.State == ClaudeSessionState.Finished, s.State.ToString());
+        s = Send($"{{\"hook_event_name\":\"UserPromptSubmit\",{S},\"prompt\":\"next\"}}");
+        Check("finished list cleared on the next prompt", s.Progress is null, s.Progress?.ToString() ?? "");
+
+        // Task tools, one at a time by id.
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"TaskCreate\",\"tool_input\":{{\"subject\":\"Write tests\",\"activeForm\":\"Writing tests\"}}}}");
+        s = Send($"{{\"hook_event_name\":\"PostToolUse\",{S},\"tool_name\":\"TaskCreate\",\"tool_input\":{{\"subject\":\"Write tests\",\"activeForm\":\"Writing tests\"}},\"tool_response\":{{\"task\":{{\"id\":\"1\"}}}}}}");
+        s = Send($"{{\"hook_event_name\":\"PostToolUse\",{S},\"tool_name\":\"TaskCreate\",\"tool_input\":{{\"subject\":\"Ship it\"}},\"tool_response\":\"Task #2 created successfully: Ship it\"}}");
+        Check("TaskCreate 0/2", s.Progress is { Done: 0, Total: 2 }, s.Progress?.ToString() ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"TaskUpdate\",\"tool_input\":{{\"taskId\":\"1\",\"status\":\"in_progress\"}}}}");
+        Check("TaskUpdate label", s.Progress?.TaskLabel == "Writing tests", s.Progress?.TaskLabel ?? "null");
+        s = Send($"{{\"hook_event_name\":\"TaskCompleted\",{S},\"task_id\":\"1\",\"task_subject\":\"Write tests\"}}");
+        Check("TaskCompleted 1/2", s.Progress is { Done: 1, Total: 2 }, s.Progress?.ToString() ?? "null");
+
+        // The desktop app's plan list.
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"mcp__ccd_turn__update_plan\",\"tool_input\":{{\"items\":[{{\"content\":\"A\",\"status\":\"in_progress\"}},{{\"content\":\"B\",\"status\":\"pending\"}},{{\"content\":\"C\",\"status\":\"pending\"}}]}}}}");
+        Check("update_plan 0/3", s.Progress is { Done: 0, Total: 3, TaskLabel: "A" }, s.Progress?.ToString() ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"mcp__ccd_turn__update_plan\",\"tool_input\":{{\"advance\":true}}}}");
+        Check("update_plan advance 1/3", s.Progress is { Done: 1, Total: 3, TaskLabel: "B" }, s.Progress?.ToString() ?? "null");
+
+        // Plan-progress bars.
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"mcp__plan-progress__plan_progress\",\"tool_input\":{{\"id\":\"p\",\"stages\":[{{\"name\":\"One\",\"steps\":[\"Read\",\"Write\"]}},{{\"name\":\"Two\",\"steps\":[\"Test\"]}}]}}}}");
+        Check("plan_progress 0/3, first step active", s.Progress is { Done: 0, Total: 3, TaskLabel: "Read" }, s.Progress?.ToString() ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"mcp__plan-progress__plan_progress\",\"tool_input\":{{\"id\":\"p\",\"next\":true}}}}");
+        Check("plan_progress next 1/3", s.Progress is { Done: 1, Total: 3, TaskLabel: "Write" }, s.Progress?.ToString() ?? "null");
+
+        s = Send($"{{\"hook_event_name\":\"StopFailure\",{S}}}");
+        Check("stop failure → failed", s.State == ClaudeSessionState.Failed, s.State.ToString());
+
+        sessions.Dispose();
+        Console.WriteLine(failures == 0 ? "all checks passed" : $"{failures} check(s) failed");
+        return failures == 0;
     }
 
     private static bool Has(string[] args, string name) => args.Contains(name, StringComparer.OrdinalIgnoreCase);

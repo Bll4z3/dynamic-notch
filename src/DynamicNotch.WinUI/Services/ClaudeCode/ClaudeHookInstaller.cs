@@ -24,13 +24,10 @@ public sealed record HookInstallStatus(HookInstallState State, string Detail);
 public sealed class ClaudeHookInstaller
 {
     /// <summary>Bump when <see cref="Spec"/> changes, so Settings offers "Update hooks" to people on the old set.</summary>
-    public const int HooksVersion = 1;
+    public const int HooksVersion = 2;
     public const string RelayArg = "--claude-hook";
     private const string VersionArg = "--hooks-version";
     private const int KeepBackups = 10;
-
-    /// <summary>The tools whose calls the notch follows (questions, plans, task lists, the plan-progress bars).</summary>
-    public const string WatchedTools = "AskUserQuestion|ExitPlanMode|TodoWrite|TaskCreate|TaskUpdate|mcp__plan-progress__plan_progress";
 
     /// <summary>
     /// The hooks the notch installs: event, matcher (null = all) and whether Claude Code waits for it. Events the notch
@@ -47,9 +44,9 @@ public sealed class ClaudeHookInstaller
         ("Notification", null, true),
         ("PermissionRequest", "*", true),
         ("PermissionDenied", "*", true),
-        ("PreToolUse", WatchedTools, true),
-        ("PostToolUse", WatchedTools, true),
-        ("PostToolUseFailure", WatchedTools, true),
+        ("PreToolUse", "*", true),
+        ("PostToolUse", "*", true),
+        ("PostToolUseFailure", "*", true),
         ("SubagentStart", null, true),
         ("SubagentStop", null, true),
         ("PreCompact", null, true),

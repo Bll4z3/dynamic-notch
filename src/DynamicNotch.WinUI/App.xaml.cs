@@ -226,6 +226,7 @@ public partial class App : Application
 
         _window = new NotchWindow(vm);
         _window.AttachTheme(theme);
+        _window.AttachClaudeCode(claudeCode);
         // Performance mode: Low power when chosen, or (auto) on battery saver and in remote desktop sessions.
         void ApplyPower()
         {
@@ -447,6 +448,15 @@ public partial class App : Application
 
         // Dev: `--phone-demo [burst|typing|all]` plays fake incoming messages into the Phone page's thread (not stored, no
         // phone needed; the page shows the paired phone's thread): typing then a message, a burst of 6, then one more.
+        // Dev: `--claude-demo [run|notasks|permission|input|error|done|all]` plays fake Claude Code sessions into the closed
+        // notch's progress strip (private session list: nothing reaches Claude Code or the real sessions).
+        int claudeDemo = Array.FindIndex(_args, a => a.Equals("--claude-demo", StringComparison.OrdinalIgnoreCase));
+        if (claudeDemo >= 0 && _window != null)
+        {
+            string which = claudeDemo + 1 < _args.Length && !_args[claudeDemo + 1].StartsWith("--") ? _args[claudeDemo + 1] : "all";
+            _ = _window.ClaudeDemoAsync(which == "done" ? "run" : which);
+        }
+
         int phoneDemo = Array.FindIndex(_args, a => a.Equals("--phone-demo", StringComparison.OrdinalIgnoreCase));
         if (phoneDemo >= 0) _ = PhoneDemoAsync(vm.Phone, phoneDemo + 1 < _args.Length ? _args[phoneDemo + 1] : "all");
         int open = Array.FindIndex(_args, a => a.Equals("--open", StringComparison.OrdinalIgnoreCase));

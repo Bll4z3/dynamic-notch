@@ -35,7 +35,11 @@ public sealed record ClaudeSessionInfo(
     string? CurrentTool,
     int RunningAgents,
     DateTime StartedAt,
-    DateTime LastEventAt);
+    DateTime LastEventAt,
+    ClaudeProgress? Progress = null,
+    string? Stage = null,
+    DateTime? WorkStartedAt = null,
+    DateTime StateChangedAt = default);
 
 /// <summary>
 /// Keeps one entry per Claude Code session from its hook events. A session the notch first hears of mid-way (the notch
@@ -87,11 +91,18 @@ public sealed class ClaudeSessions : IDisposable
                 _sessions[e.SessionId] = s;
             }
             var before = s.Snapshot();
+            var stateBefore = s.State;
             if (e.Cwd is { } cwd) s.Cwd = cwd;
             if (e.PermissionMode is { } mode) s.PermissionMode = mode;
             if (e.Str("session_title") is { Length: > 0 } title) s.Title = title;
             if (e.StartedAt > s.LastEventAt) s.LastEventAt = e.StartedAt;
             Transition(s, e);
+            s.Tasks.Apply(e);
+            if (s.State != stateBefore)
+            {
+                s.StateChangedAt = DateTime.UtcNow;
+                if (s.State == ClaudeSessionState.Working) s.WorkStartedAt ??= e.StartedAt; // picked up mid-turn
+            }
             after = s.Snapshot();
             changed = after != before;
         }
@@ -120,10 +131,22 @@ public sealed class ClaudeSessions : IDisposable
                 else Set(ClaudeSessionState.Idle);
                 break;
             case "UserPromptSubmit":
-                if (main) { s.CurrentTool = null; Set(ClaudeSessionState.Working); }
+                if (main)
+                {
+                    s.CurrentTool = null;
+                    s.Stage = null;
+                    if (fresh) s.WorkStartedAt = e.StartedAt;
+                    Set(ClaudeSessionState.Working);
+                }
                 break;
             case "PreToolUse":
-                if (main && s.State != ClaudeSessionState.Compacting) { s.CurrentTool = e.ToolName; Set(ClaudeSessionState.Working); }
+                if (main && s.State != ClaudeSessionState.Compacting)
+                {
+                    s.CurrentTool = e.ToolName;
+                    if (ClaudeStageText.For(e.ToolName, e.Obj("tool_input")) is { } stage) s.Stage = stage;
+                    // A question or a plan to approve waits on the person, like a permission prompt.
+                    Set(e.ToolName is "AskUserQuestion" or "ExitPlanMode" ? ClaudeSessionState.NeedsInput : ClaudeSessionState.Working);
+                }
                 break;
             case "PostToolUse":
             case "PostToolUseFailure":
@@ -131,6 +154,7 @@ public sealed class ClaudeSessions : IDisposable
                 else if (s.State == ClaudeSessionState.NeedsPermission) Set(ClaudeSessionState.Working);
                 break;
             case "PermissionRequest":
+                if (main && e.ToolName is { } asked) s.CurrentTool = asked;
                 Set(ClaudeSessionState.NeedsPermission);
                 break;
             case "PermissionDenied":
@@ -145,10 +169,10 @@ public sealed class ClaudeSessions : IDisposable
                 }
                 break;
             case "Stop":
-                if (main) { s.CurrentTool = null; Set(ClaudeSessionState.Finished); }
+                if (main) { s.CurrentTool = null; s.Stage = null; Set(ClaudeSessionState.Finished); }
                 break;
             case "StopFailure":
-                if (main) { s.CurrentTool = null; Set(ClaudeSessionState.Failed); }
+                if (main) { s.CurrentTool = null; s.Stage = null; Set(ClaudeSessionState.Failed); }
                 break;
             case "PreCompact":
                 if (s.State != ClaudeSessionState.Compacting) s.BeforeCompact = s.State;
@@ -197,7 +221,10 @@ public sealed class ClaudeSessions : IDisposable
     {
         public string Id { get; } = id;
         public DateTime StartedAt { get; } = startedAt;
-        public string? Cwd, Title, Model, PermissionMode, CurrentTool;
+        public string? Cwd, Title, Model, PermissionMode, CurrentTool, Stage;
+        public DateTime? WorkStartedAt;
+        public DateTime StateChangedAt = DateTime.UtcNow;
+        public readonly ClaudeTaskTracker Tasks = new();
         public ClaudeSessionState State = ClaudeSessionState.Idle;
         public ClaudeSessionState? BeforeCompact;
         public DateTime StateAt = DateTime.MinValue, LastEventAt = startedAt;
@@ -205,7 +232,7 @@ public sealed class ClaudeSessions : IDisposable
         public readonly HashSet<string> Agents = new();
 
         public ClaudeSessionInfo Snapshot() => new(Id, Cwd, ProjectOf(Cwd), Title, State, Model, PermissionMode, CurrentTool,
-            Agents.Count, StartedAt, LastEventAt);
+            Agents.Count, StartedAt, LastEventAt, Tasks.Current, Stage, WorkStartedAt, StateChangedAt);
     }
 
     /// <summary>The project's folder name ("Dynamic Island Project"), or "Claude Code" when there's no folder.</summary>

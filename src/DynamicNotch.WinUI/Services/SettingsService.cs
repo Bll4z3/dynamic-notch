@@ -58,6 +58,12 @@ public sealed class AppSettings
     public bool NotchLinkEnabled { get; set; }
     /// <summary>Settings ▸ Claude Code: receive Claude Code's hook events (the hooks themselves are installed separately).</summary>
     public bool ClaudeCodeEnabled { get; set; } = true;
+    /// <summary>Claude Code on the closed notch: the progress strip while a session works (Settings ▸ Claude Code).</summary>
+    public bool ClaudeProgressEnabled { get; set; } = true;
+    /// <summary>What wins the closed notch while Claude works: "claude", "balanced" (a running timer keeps it) or "content".</summary>
+    public string ClaudeClosedPriority { get; set; } = "balanced";
+    /// <summary>The completion moment (flash, glow, tick) when a session finishes its turn.</summary>
+    public bool ClaudeCompletionMoment { get; set; } = true;
 
     // ---- Notifications + Quick actions page ----
     /// <summary>The notch's own Do Not Disturb: app notification pills are held back (they still go to the history).</summary>
@@ -142,6 +148,7 @@ public sealed class SettingsService
         catch { Current = new AppSettings(); }
         Current.FocusRoutine = FocusRoutine.Sanitize(Current.FocusRoutine); // a hand-edited file can't break the timer
         Current.Custom = (Current.Custom ?? new CustomSettings()).Sanitize();
+        if (Current.ClaudeClosedPriority is not ("claude" or "balanced" or "content")) Current.ClaudeClosedPriority = "balanced";
         Current.ScreenshotKeep = Math.Clamp(Current.ScreenshotKeep, 3, 30);
         Current.Palette ??= new PaletteSettings();
         Current.Palette.Shortcuts ??= new();

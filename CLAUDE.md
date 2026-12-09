@@ -30,6 +30,14 @@
   "DNdev"` added to the args, then `claude -p "…" --model haiku --settings <file>`. Read the result in
   `logs/claude-code.log`. `--claude-hooks-status|uninstall` work the same way. The uninstaller runs
   `--claude-hooks-uninstall`.
+- Phase 2, the closed-notch progress strip: `ClaudeTaskTracker` reads task lists (TodoWrite, TaskCreate/TaskUpdate and
+  TaskCreated/TaskCompleted, the desktop app's `mcp__ccd_turn__update_plan`, `mcp__plan-progress__plan_progress`) into
+  `ClaudeSessionInfo.Progress`; `ClaudeStageText` turns tool calls into the stage line (file names only, never logged).
+  Hooks v2 take Pre/PostToolUse for every tool. UI: `NotchWindow.Claude.cs` (which session, strip vs compact, the
+  "Claude" spring beside "Lyric"), `Views/ClaudeProgressView.cs`, `Views/MarqueeText.cs`, every value in
+  `Views/ClaudeMotion.cs`. Settings: `ClaudeProgressEnabled`, `ClaudeClosedPriority` (claude|balanced|content),
+  `ClaudeCompletionMoment`. Test: `--claude-hooks-selftest` (headless parsing checks, exit 1 on failure) and
+  `--claude-demo [run|notasks|permission|input|error|all]` (fake sessions into the strip, nothing stored).
 
 ## Notch Link (PC ↔ phone link)
 
