@@ -130,6 +130,7 @@ internal sealed class SettingsWindow : Window
         _factories[vm.Updates] = () => new UpdatesTabView(vm.Updates);
         _factories[vm.PaletteTab] = () => new PaletteTabView(vm.PaletteTab);
         if (vm.NotchLink is { } link) _factories[link] = () => new NotchLinkTabView(link);
+        if (vm.ClaudeCode is { } claudeCode) _factories[claudeCode] = () => new ClaudeCodeTabView(claudeCode);
         var close = new IconButton(26, Theme.IconSmall) { Icon = Icons.Close, Foreground = Theme.SecondaryText, Tooltip = "Close (Esc)", HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
         close.Click += AnimateClose;
         content.Children.Add(close);

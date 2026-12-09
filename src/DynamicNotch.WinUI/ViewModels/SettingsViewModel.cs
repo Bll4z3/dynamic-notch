@@ -58,6 +58,17 @@ public sealed class SettingsViewModel : ObservableObject
         Tabs.Insert(updates, new SettingsTab("Notch Link", Icons.Phone, vm));
     }
 
+    /// <summary>The Claude Code tab (set by App once the Claude Code service exists; shown just above Updates).</summary>
+    public ClaudeCodeTabViewModel? ClaudeCode { get; private set; }
+
+    public void AddClaudeCode(ClaudeCodeTabViewModel vm)
+    {
+        if (ClaudeCode != null) return;
+        ClaudeCode = vm;
+        int updates = Tabs.IndexOf(Tabs.First(t => ReferenceEquals(t.Content, Updates)));
+        Tabs.Insert(updates, new SettingsTab("Claude Code", Icons.Terminal, vm));
+    }
+
     /// <summary>Selects the Updates tab (tray "Check for updates…", update pill).</summary>
     public void SelectUpdates() => SelectedTab = Tabs.First(t => ReferenceEquals(t.Content, Updates));
     /// <summary>Selects the Notch Link tab (the Phone page's "Pair a phone").</summary>

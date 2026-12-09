@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
@@ -8,6 +9,17 @@ public static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // A Claude Code hook (see ClaudeHookRelay): first and alone, since Claude Code waits for it. Main itself touches
+        // no WinUI type, so the hook path never loads WinUI: the app's start-up is in Start.
+        if (args.Length > 0 && args[0].Equals("--claude-hook", StringComparison.Ordinal)) { ClaudeCode.ClaudeHookRelay.Run(args); return; }
+        Start(args);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Start(string[] args)
+    {
+        // Dev: headless Claude Code hook server, and the hook install / uninstall / status commands (see ClaudeCodeDevHost).
+        if (args.Any(a => a.StartsWith("--claude-hooks-", StringComparison.OrdinalIgnoreCase))) { ClaudeCode.ClaudeCodeDevHost.Run(args); return; }
         // Dev: headless lyrics lookup / parsing check (runs alongside a running notch; see LyricsSelfTest).
         if (args.Contains("--lyrics-selftest", StringComparer.OrdinalIgnoreCase)) { Services.Lyrics.LyricsSelfTest.Run(args); return; }
         // Dev: headless sign-in code parser check (see OtpSelfTest).

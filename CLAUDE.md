@@ -16,6 +16,21 @@
 - `Views/`: code-built UI (pages, pills, settings tabs in `SettingsWindow.cs` / `*TabView.cs`). `ViewModels/`: view models.
 - Dev builds share the real `settings.json` with the installed app.
 
+## Claude Code integration (branch `claude-integration`, built in phases)
+
+- Code in `Services/ClaudeCode/`. Hooks in `~/.claude/settings.json` run `DynamicNotch.exe --claude-hook` (exec form,
+  `ClaudeHookRelay`). The relay hands the event to the notch over a current-user-only named pipe (`ClaudeHookPipe`,
+  `ClaudeHookServer`) and prints the notch's answer. It always exits 0 silently when the notch isn't running. Don't use
+  `http` hooks: an unreachable one shows "hook problem" in every Claude Code session.
+- `ClaudeHookInstaller` adds or removes only our entries (args hold `--claude-hook`), backs the file up to
+  `claude-settings-backups` in the data folder, and keeps the file's line endings. Bump `HooksVersion` when its `Spec`
+  changes. `ClaudeSessions` tracks the state of each session. Settings ▸ Claude Code is `ClaudeCodeTabView`.
+- Test without closing the user's notch or touching their settings: `DynamicNotch.exe --claude-hooks-server --pipe DNdev
+  --seconds N`, a scratch settings file made with `--claude-hooks-install --claude-settings <file>` plus `"--pipe",
+  "DNdev"` added to the args, then `claude -p "…" --model haiku --settings <file>`. Read the result in
+  `logs/claude-code.log`. `--claude-hooks-status|uninstall` work the same way. The uninstaller runs
+  `--claude-hooks-uninstall`.
+
 ## Notch Link (PC ↔ phone link)
 
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.

@@ -56,6 +56,8 @@ public sealed class AppSettings
 
     // ---- Notch Link (Settings ▸ Notch Link): the PC ↔ phone link server, off until turned on ----
     public bool NotchLinkEnabled { get; set; }
+    /// <summary>Settings ▸ Claude Code: receive Claude Code's hook events (the hooks themselves are installed separately).</summary>
+    public bool ClaudeCodeEnabled { get; set; } = true;
 
     // ---- Notifications + Quick actions page ----
     /// <summary>The notch's own Do Not Disturb: app notification pills are held back (they still go to the history).</summary>

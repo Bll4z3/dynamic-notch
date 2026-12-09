@@ -100,6 +100,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Type: filesandordirs; Name: "{app}"
 
 [UninstallRun]
+; Takes the notch's Claude Code hooks out of ~/.claude/settings.json, so none is left pointing at the deleted exe.
+Filename: "{app}\{#AppExe}"; Parameters: "--claude-hooks-uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveClaudeHooks"
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; \
     Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\identity\identity.ps1"" -Unregister"; \
     Flags: runhidden waituntilterminated; RunOnceId: "UnregisterIdentity"

@@ -93,6 +93,7 @@ public partial class App : Application
         // Sign-in codes from new notifications and (optionally) Gmail; shown as their own activity pill below.
         var signInCodes = Track(new SignInCodeService(settings, SecretStore.Gmail()));
         var notchLink = Track(new NotchLink.NotchLinkService(settings)); // PC ↔ phone link server (Settings ▸ Notch Link)
+        var claudeCode = Track(new ClaudeCode.ClaudeCodeService(settings)); // Claude Code hook events (Settings ▸ Claude Code)
         notifications.Codes = signInCodes;
         notifications.Settings = settings;
         var battery = Track(new BatteryService());
@@ -129,6 +130,7 @@ public partial class App : Application
         settingsVm.General.Spotify = spotify;
         settingsVm.Pills.Codes = new SignInCodesViewModel(settings, signInCodes);
         settingsVm.AddNotchLink(new NotchLinkTabViewModel(settings, notchLink));
+        settingsVm.AddClaudeCode(new ClaudeCodeTabViewModel(settings, claudeCode));
         spotifyLike.ConnectRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
         spotifyLibrary.SettingsRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
 
@@ -554,7 +556,8 @@ public partial class App : Application
             {
                 "custom" => settingsVm.Customisation, "layout" or "pages" => settingsVm.Layout, "palette" => settingsVm.PaletteTab,
                 "pills" => settingsVm.Pills, "focus" => settingsVm.Focus, "updates" => settingsVm.Updates,
-                "notchlink" => (object?)settingsVm.NotchLink ?? settingsVm.General, _ => settingsVm.General,
+                "notchlink" => (object?)settingsVm.NotchLink ?? settingsVm.General,
+                "claude" => (object?)settingsVm.ClaudeCode ?? settingsVm.General, _ => settingsVm.General,
             };
             if (tab == "key") settingsVm.SelectApiKey(); // the key lives in General now
             else settingsVm.SelectedTab = settingsVm.Tabs.First(t => ReferenceEquals(t.Content, content));
