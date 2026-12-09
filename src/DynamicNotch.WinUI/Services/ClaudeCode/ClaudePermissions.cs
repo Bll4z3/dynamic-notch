@@ -12,7 +12,9 @@ public enum ClaudePermissionChoice
     AlwaysAllow,
 }
 
-public sealed record ClaudePermissionAnswer(ClaudePermissionChoice Choice, ClaudePermissionRule? Rule = null)
+/// <param name="Answers">For AskUserQuestion: each question's text → the answer (a label, labels joined with ", ", or own text).</param>
+public sealed record ClaudePermissionAnswer(ClaudePermissionChoice Choice, ClaudePermissionRule? Rule = null,
+    IReadOnlyDictionary<string, string>? Answers = null)
 {
     public static readonly ClaudePermissionAnswer None = new(ClaudePermissionChoice.None);
 }
@@ -37,6 +39,7 @@ public sealed class PendingPermission
         McpServer = e.Str("mcp_server");
         Risk = risk;
         Rule = rule;
+        Questions = ToolName == "AskUserQuestion" ? ClaudeQuestion.Parse(Input) : null;
         ArrivedAt = arrivedAt;
         Deadline = deadline;
     }
@@ -54,6 +57,11 @@ public sealed class PendingPermission
     public ClaudePermissionRisk Risk { get; }
     /// <summary>The rule "Always allow" would add; null when there is no sensible one (dangerous, or too broad to say).</summary>
     public ClaudePermissionRule? Rule { get; }
+    /// <summary>AskUserQuestion: the questions to answer (the card shows options instead of Allow / Deny); null for a permission.</summary>
+    public IReadOnlyList<ClaudeQuestion>? Questions { get; }
+    public bool IsQuestion => Questions is { Count: > 0 };
+    /// <summary>ExitPlanMode: Claude asks to leave plan mode with this plan.</summary>
+    public bool IsPlan => ToolName == "ExitPlanMode";
     public DateTime ArrivedAt { get; }
     public DateTime Deadline { get; }
     public TimeSpan Total => Deadline - ArrivedAt;
@@ -96,8 +104,10 @@ public sealed class ClaudePermissions
     {
         var input = e.Obj("tool_input");
         string? cwd = e.Cwd ?? session?.Cwd;
-        var risk = ClaudePermissionRisk.Assess(e.ToolName, input, cwd);
-        var rule = risk.Dangerous ? null : ClaudePermissionRule.For(e.ToolName, input, cwd, e.Raw["permission_suggestions"] as JsonArray, destination);
+        // Questions and plans aren't actions: no danger check, and no rule to remember.
+        bool asking = e.ToolName is "AskUserQuestion" or "ExitPlanMode";
+        var risk = asking ? ClaudePermissionRisk.Safe : ClaudePermissionRisk.Assess(e.ToolName, input, cwd);
+        var rule = asking || risk.Dangerous ? null : ClaudePermissionRule.For(e.ToolName, input, cwd, e.Raw["permission_suggestions"] as JsonArray, destination);
         var now = DateTime.UtcNow;
         PendingPermission p;
         lock (_gate)
@@ -148,12 +158,21 @@ public sealed class ClaudePermissions
     /// <summary>
     /// The hook output for an answer (Claude Code's PermissionRequest decision), or null for no decision. An
     /// "Always allow" carries its rule in <c>updatedPermissions</c>, and Claude Code writes it to the settings file itself.
+    /// AskUserQuestion and ExitPlanMode need <c>updatedInput</c> with an allow (a bare allow isn't enough for them): the
+    /// question's input with <c>answers</c> added, or the plan's input as it was.
     /// </summary>
-    public static JsonObject? AnswerJson(ClaudePermissionAnswer answer)
+    public static JsonObject? AnswerJson(ClaudePermissionAnswer answer, string? toolName = null, JsonObject? input = null)
     {
         JsonObject decision;
         switch (answer.Choice)
         {
+            case ClaudePermissionChoice.Allow when toolName == "AskUserQuestion":
+                if (input == null || answer.Answers is not { Count: > 0 } answers) return null; // nothing to say: the terminal asks
+                decision = new JsonObject { ["behavior"] = "allow", ["updatedInput"] = ClaudeQuestion.UpdatedInput(input, answers) };
+                break;
+            case ClaudePermissionChoice.Allow when toolName == "ExitPlanMode" && input != null:
+                decision = new JsonObject { ["behavior"] = "allow", ["updatedInput"] = input.DeepClone() };
+                break;
             case ClaudePermissionChoice.Allow:
                 decision = new JsonObject { ["behavior"] = "allow" };
                 break;

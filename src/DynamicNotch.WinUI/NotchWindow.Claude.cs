@@ -336,6 +336,7 @@ public sealed partial class NotchWindow
             await Task.Delay(1500);
             if (which == "page") { await ClaudePageDemoAsync(sessions); return; }
             if (which.StartsWith("prompts")) { ClaudePromptsDemo(which.Length > 8 ? which[8..] : null); return; }
+            if (which.StartsWith("questions")) { ClaudePromptsDemo(which.Length > 10 ? which[10..] : null, questions: true); return; }
             string[] runs = which switch
             {
                 "all" => new[] { "run", "notasks", "permission", "input", "error" },

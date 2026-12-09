@@ -93,6 +93,17 @@ public sealed class ClaudeCodeTabViewModel : ObservableObject
         }
     }
 
+    public bool QuestionsEnabled
+    {
+        get => _settings.Current.ClaudeQuestionsEnabled;
+        set
+        {
+            if (value == QuestionsEnabled) return;
+            _settings.Update(s => s.ClaudeQuestionsEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
     public int PromptTimeout
     {
         get => _settings.Current.ClaudePromptTimeoutSeconds;

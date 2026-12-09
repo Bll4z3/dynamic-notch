@@ -78,17 +78,23 @@ public sealed class ClaudeCodeService : IDisposable
         var answer = AnswerFor(Sessions, e, _settings.Current.ClaudeStopEnabled);
         ClaudeCodeLog.Info($"{e.Name}{(e.ToolName is { } t ? $" {t}" : "")}{(e.IsFromAgent ? " (agent)" : "")} · {ClaudeCodeLog.Short(e.SessionId)} {s.ProjectName} → {s.State}{(answer is null ? "" : " · stop sent")}");
         Ui.Post(() => EventReceived?.Invoke(e));
-        if (e.Name == "PermissionRequest" && _settings.Current.ClaudePromptsEnabled)
+        // A question (AskUserQuestion fires PermissionRequest too) waits for the hook's whole window: reading and typing take longer.
+        bool question = e.ToolName == "AskUserQuestion";
+        if (e.Name == "PermissionRequest" && (question ? _settings.Current.ClaudeQuestionsEnabled : _settings.Current.ClaudePromptsEnabled))
         {
             var c = _settings.Current;
-            var choice = await Permissions.Ask(e, s, TimeSpan.FromSeconds(c.ClaudePromptTimeoutSeconds), c.ClaudeRuleDestination, ct).ConfigureAwait(false);
+            var timeout = TimeSpan.FromSeconds(question ? QuestionSeconds : c.ClaudePromptTimeoutSeconds);
+            var choice = await Permissions.Ask(e, s, timeout, c.ClaudeRuleDestination, ct).ConfigureAwait(false);
             // The tool and the decision only: never the command or the file.
             ClaudeCodeLog.Info($"permission {e.ToolName} · {ClaudeCodeLog.Short(e.SessionId)} → {(ct.IsCancellationRequested ? "gone (answered elsewhere)" : choice.Choice.ToString())}");
             if (choice.Choice != ClaudePermissionChoice.None && !e.IsFromAgent) Sessions.PermissionAnswered(e.SessionId);
-            return ClaudePermissions.AnswerJson(choice);
+            return ClaudePermissions.AnswerJson(choice, e.ToolName, e.Obj("tool_input"));
         }
         return answer;
     }
+
+    /// <summary>How long a question waits in the notch: the hook's whole window, less a margin.</summary>
+    public const int QuestionSeconds = ClaudeHookInstaller.PermissionTimeout - 10;
 
     /// <summary>
     /// What the notch says back to a hook. Only PostToolBatch (the one synchronous hook besides SessionEnd) gets an

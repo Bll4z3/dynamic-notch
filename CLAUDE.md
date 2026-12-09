@@ -56,6 +56,14 @@
   `ClaudeAlwaysAllowConfirmed`, `ClaudeAllow/DenyKey*`. Test: the dev server's `--answer none|allow|deny|always [--hold N]`
   with a `claude -p` run from a scratch folder (an untrusted folder stops interactive `claude` at the trust prompt; your
   default may be auto mode, so pass `--permission-mode default`), and `--open claude --claude-demo prompts` for the card.
+- Phase 5, questions: AskUserQuestion fires PermissionRequest (even in auto mode), so the same synchronous hook carries
+  it. The answer goes back as `decision: {behavior: "allow", updatedInput: {questions (verbatim), answers: {"<question
+  text>": "<label>" | "A, B" | "own text"}}}`: checked with v2.1.340, it closes the terminal's question dialog and Claude
+  gets the answer. No fallback needed. `ClaudeQuestion` (parse, answer text, updatedInput); `PendingPermission.Questions`;
+  `Views/ClaudeQuestionView.cs` (option cards, chips for 2–4 questions, own-answer box that takes focus) inside the prompt
+  card. A question waits `ClaudeCodeService.QuestionSeconds` (120 s). ExitPlanMode's Allow echoes its input as
+  `updatedInput`. Setting `ClaudeQuestionsEnabled`. Test: dev server `--answer allow` (first option) or `--answer
+  text:<word>`, and `--open claude --claude-demo questions[-single|-multi|-preview]`.
 
 ## Notch Link (PC ↔ phone link)
 

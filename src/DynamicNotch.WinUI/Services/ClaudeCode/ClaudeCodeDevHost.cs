@@ -36,7 +36,8 @@ public static class ClaudeCodeDevHost
         int seconds = int.TryParse(ArgAfter(args, "--seconds"), out int s) ? s : 600;
         // --stop-after N: press the Stop button for a session once it has finished N tool calls (tests the PostToolBatch answer).
         int stopAfter = int.TryParse(ArgAfter(args, "--stop-after"), out int sa) ? sa : 0;
-        // --answer none|allow|deny|always [--hold N]: how the server answers PermissionRequest, after N seconds (default 0).
+        // --answer none|allow|deny|always|text:<words> [--hold N]: how the server answers PermissionRequest, after N seconds
+        // (default 0); for AskUserQuestion, allow picks the first option(s) and text:<words> types an answer.
         // Without --answer it doesn't answer at all, as before.
         string? permAnswer = ArgAfter(args, "--answer")?.ToLowerInvariant();
         double hold = double.TryParse(ArgAfter(args, "--hold"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double h) ? h : 0;
@@ -54,15 +55,22 @@ public static class ClaudeCodeDevHost
                     try { await Task.Delay(TimeSpan.FromSeconds(hold), ct); }
                     catch (OperationCanceledException) { ClaudeCodeLog.Info("PermissionRequest: the hook went away first (answered in the terminal?)"); throw; }
                     var input = e.Obj("tool_input");
+                    if (e.ToolName == "AskUserQuestion") Console.WriteLine($"    questions: {input?["questions"]?.ToJsonString()}");
                     var choice = permAnswer switch
                     {
+                        // A question: "allow" picks each question's first option (the first two for a multi-select);
+                        // "text:<words>" answers every question with those words.
+                        "allow" when e.ToolName == "AskUserQuestion" => new ClaudePermissionAnswer(ClaudePermissionChoice.Allow, Answers:
+                            ClaudeQuestion.Parse(input).ToDictionary(q => q.Text, q => q.AnswerText(q.Options.Take(q.MultiSelect ? 2 : 1).Select(o => o.Label), null) ?? "")),
+                        _ when permAnswer.StartsWith("text:") && e.ToolName == "AskUserQuestion" => new ClaudePermissionAnswer(ClaudePermissionChoice.Allow, Answers:
+                            ClaudeQuestion.Parse(input).ToDictionary(q => q.Text, q => q.AnswerText(Array.Empty<string>(), ArgAfter(args, "--answer")![5..]) ?? "")),
                         "allow" => new ClaudePermissionAnswer(ClaudePermissionChoice.Allow),
                         "deny" => new ClaudePermissionAnswer(ClaudePermissionChoice.Deny),
                         "always" => new ClaudePermissionAnswer(ClaudePermissionChoice.AlwaysAllow,
                             ClaudePermissionRule.For(e.ToolName, input, e.Cwd, e.Raw["permission_suggestions"] as JsonArray, "local")),
                         _ => ClaudePermissionAnswer.None,
                     };
-                    var json = ClaudePermissions.AnswerJson(choice);
+                    var json = ClaudePermissions.AnswerJson(choice, e.ToolName, input);
                     ClaudeCodeLog.Info($"PermissionRequest answered: {json?.ToJsonString() ?? "(nothing)"}");
                     return json;
                 }
@@ -299,6 +307,40 @@ public static class ClaudeCodeDevHost
         var t4 = q.Ask(ev, null, TimeSpan.FromSeconds(30), "local", CancellationToken.None);
         q.DropSession("q1");
         check("session end drops its prompts", t4.Wait(1000) && q.Count == 0, q.Count.ToString());
+
+        // Phase 5: AskUserQuestion (it comes as a PermissionRequest; the answer goes back in updatedInput.answers).
+        var qInput = (JsonObject)JsonNode.Parse("{\"questions\":[" +
+            "{\"question\":\"Colour?\",\"header\":\"Colour\",\"options\":[{\"label\":\"Red\",\"description\":\"warm\"},{\"label\":\"Blue\",\"description\":\"cool\",\"preview\":\"#00f\"}],\"multiSelect\":false}," +
+            "{\"question\":\"Fruit?\",\"header\":\"Fruit\",\"options\":[{\"label\":\"Apple\"},{\"label\":\"Banana\"},{\"label\":\"Cherry\"}],\"multiSelect\":true}]}")!;
+        var qs = ClaudeQuestion.Parse(qInput);
+        check("questions parsed", qs.Count == 2 && qs[0].Options[1].Preview == "#00f" && qs[1].MultiSelect && !qs[0].MultiSelect, qs.Count.ToString());
+        check("single answer = the label", qs[0].AnswerText(new[] { "Blue" }, null) == "Blue", qs[0].AnswerText(new[] { "Blue" }, null) ?? "null");
+        check("own text wins in single-select", qs[0].AnswerText(new[] { "Blue" }, " Purple ") == "Purple", "");
+        check("multi joined in option order", qs[1].AnswerText(new[] { "Cherry", "Apple" }, null) == "Apple, Cherry", qs[1].AnswerText(new[] { "Cherry", "Apple" }, null) ?? "null");
+        check("multi plus own text", qs[1].AnswerText(new[] { "Banana" }, "Mango") == "Banana, Mango", "");
+        check("nothing picked → no answer", qs[1].AnswerText(Array.Empty<string>(), "  ") is null, "answer");
+        var qAnswer = new ClaudePermissionAnswer(ClaudePermissionChoice.Allow, Answers: new Dictionary<string, string> { ["Colour?"] = "Red", ["Fruit?"] = "Apple, Cherry" });
+        var qJson = ClaudePermissions.AnswerJson(qAnswer, "AskUserQuestion", qInput);
+        var upd = qJson?["hookSpecificOutput"]?["decision"]?["updatedInput"];
+        check("question answer carries updatedInput.answers", upd?["answers"]?["Fruit?"]?.GetValue<string>() == "Apple, Cherry" && qJson?["hookSpecificOutput"]?["decision"]?["behavior"]?.GetValue<string>() == "allow", qJson?.ToJsonString() ?? "null");
+        check("questions passed through verbatim", upd?["questions"]?.ToJsonString() == qInput["questions"]!.ToJsonString(), "changed");
+        check("original input untouched", qInput["answers"] is null, "mutated");
+        check("a question with no answers says nothing", ClaudePermissions.AnswerJson(new(ClaudePermissionChoice.Allow), "AskUserQuestion", qInput) is null, "answered");
+        var planInput = new JsonObject { ["plan"] = "1. Do it" };
+        var planJson = ClaudePermissions.AnswerJson(new(ClaudePermissionChoice.Allow), "ExitPlanMode", planInput);
+        check("ExitPlanMode allow echoes its input", planJson?["hookSpecificOutput"]?["decision"]?["updatedInput"]?["plan"]?.GetValue<string>() == "1. Do it", planJson?.ToJsonString() ?? "null");
+        var qSessions = new ClaudeSessions(a => a());
+        var qEvent = ClaudeHookEvent.Parse(JsonNode.Parse("{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"q9\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":{}}"), DateTime.UtcNow)!;
+        check("a question's PermissionRequest → needs input", qSessions.Apply(qEvent).State == ClaudeSessionState.NeedsInput, qSessions.Get("q9")?.State.ToString() ?? "");
+        qSessions.PermissionAnswered("q9");
+        check("answered question → working", qSessions.Get("q9")?.State == ClaudeSessionState.Working, qSessions.Get("q9")?.State.ToString() ?? "");
+        qSessions.Dispose();
+        var qq = new ClaudePermissions(a => a());
+        var qe = ClaudeHookEvent.Parse(JsonNode.Parse("{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"q2\",\"cwd\":\"C:\\\\x\",\"tool_name\":\"AskUserQuestion\",\"tool_input\":" + qInput.ToJsonString() + "}"), DateTime.UtcNow)!;
+        var qt = qq.Ask(qe, null, TimeSpan.FromSeconds(30), "local", CancellationToken.None);
+        check("queued question: no risk, no rule, its questions", qq.Pending[0] is { IsQuestion: true, Rule: null } pq && !pq.Risk.Dangerous && pq.Questions!.Count == 2, "");
+        qq.Answer(qq.Pending[0].Id, qAnswer);
+        check("question answered through the queue", qt.Wait(1000) && qt.Result.Answers?["Colour?"] == "Red", qt.Status.ToString());
 
         // Installer v4: PermissionRequest is waited for, with the long timeout.
         string scratch = Path.Combine(Path.GetTempPath(), $"dn-selftest-{Guid.NewGuid():N}.json");

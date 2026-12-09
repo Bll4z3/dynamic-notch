@@ -171,7 +171,7 @@ public sealed class ClaudeSessions : IDisposable
     {
         lock (_gate)
         {
-            if (!_sessions.TryGetValue(id, out var s) || s.State != ClaudeSessionState.NeedsPermission) return;
+            if (!_sessions.TryGetValue(id, out var s) || s.State is not (ClaudeSessionState.NeedsPermission or ClaudeSessionState.NeedsInput)) return;
             s.State = ClaudeSessionState.Working;
             s.StateAt = DateTime.UtcNow > s.StateAt ? DateTime.UtcNow : s.StateAt;
             s.StateChangedAt = DateTime.UtcNow;
@@ -286,7 +286,8 @@ public sealed class ClaudeSessions : IDisposable
                 break;
             case "PermissionRequest":
                 if (main && e.ToolName is { } asked) s.CurrentTool = asked;
-                Set(ClaudeSessionState.NeedsPermission);
+                // A question or a plan to approve also comes as a permission request: it waits for an answer, not an Allow.
+                Set(e.ToolName is "AskUserQuestion" or "ExitPlanMode" ? ClaudeSessionState.NeedsInput : ClaudeSessionState.NeedsPermission);
                 break;
             case "PermissionDenied":
                 if (s.State == ClaudeSessionState.NeedsPermission) Set(ClaudeSessionState.Working);

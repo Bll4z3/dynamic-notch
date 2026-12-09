@@ -53,6 +53,9 @@ public sealed class ClaudePermissionCard : UserControl
     private readonly TextBlock _confirmText = new();
     private readonly StackPanel _confirmButtons = new() { Orientation = Orientation.Horizontal, Spacing = Theme.S2 };
     private readonly PillButton _confirmYes, _confirmNo;
+    private readonly ClaudeQuestionView _question = new();
+    private readonly StackPanel _qButtons = new() { Orientation = Orientation.Horizontal, Spacing = Theme.S2 };
+    private readonly PillButton _qTerminal, _qBack, _qNext;
     private readonly DispatcherQueueTimer _tick, _armTimer;
 
     private IReadOnlyList<PendingPermission> _queue = Array.Empty<PendingPermission>();
@@ -170,6 +173,12 @@ public sealed class ClaudePermissionCard : UserControl
         _root.Children.Add(_diff);
         _details.Margin = new Thickness(0, Theme.S2, 0, 0);
         _root.Children.Add(_details);
+        _question.Visibility = Visibility.Collapsed;
+        _question.Changed += UpdateQuestionFooter;
+        _question.SubmitRequested += () => { if (_armed && _question.AllAnswered) SubmitQuestion(); else if (_armed && _question.CurrentAnswered && !_question.IsLast) NextQuestion(); };
+        _question.FocusRequested += () => FocusRequested?.Invoke();
+        _question.ReleaseFocusRequested += () => ReleaseFocusRequested?.Invoke();
+        _root.Children.Add(_question);
         _more.SetContent(Icons.ChevronDown, "Show more");
         _more.HorizontalAlignment = HorizontalAlignment.Left;
         _more.Margin = new Thickness(-Theme.S1, Theme.S1, 0, 0);
@@ -212,6 +221,22 @@ public sealed class ClaudePermissionCard : UserControl
         _confirm.Children.Add(_confirmButtons);
         _confirm.Visibility = Visibility.Collapsed;
         _footer.Children.Add(_confirm);
+        // Questions: Answer in terminal · Back · Next / Submit.
+        _qTerminal = new PillButton(Icons.Terminal, "Answer in terminal", quiet: true) { Tooltip = "Leave this question to Claude Code's own prompt" };
+        _qTerminal.Click += () => { if (_armed) Answer(ClaudePermissionAnswer.None); };
+        _qBack = new PillButton(null, "Back", quiet: true);
+        _qBack.Click += () => { if (!_armed) return; _question.Go(_question.Index - 1); Rearm(); };
+        _qNext = new PillButton(Icons.Check, "Submit");
+        _qNext.Click += () =>
+        {
+            if (!_armed) return;
+            if (_question.IsLast) { if (_question.AllAnswered) SubmitQuestion(); }
+            else if (_question.CurrentAnswered) NextQuestion();
+        };
+        foreach (var b in new[] { _qTerminal, _qBack, _qNext }) _qButtons.Children.Add(b);
+        _qButtons.VerticalAlignment = VerticalAlignment.Center;
+        _qButtons.Visibility = Visibility.Collapsed;
+        _footer.Children.Add(_qButtons);
         _root.Children.Add(_footer);
 
         var q = DispatcherQueue.GetForCurrentThread();
@@ -230,6 +255,10 @@ public sealed class ClaudePermissionCard : UserControl
     public event Action<long, ClaudePermissionAnswer>? Answered;
     /// <summary>The card's height changed (the notch follows it).</summary>
     public event Action? NotchSizeChanged;
+    /// <summary>The question's answer box was clicked: the window takes keyboard focus.</summary>
+    public event Action? FocusRequested;
+    /// <summary>Esc in the answer box, or the question went away: hand keyboard focus back.</summary>
+    public event Action? ReleaseFocusRequested;
     /// <summary>The buttons woke up or went back to sleep (the window gates the keyboard shortcuts on it).</summary>
     public event Action? ArmedChanged;
 
@@ -238,6 +267,9 @@ public sealed class ClaudePermissionCard : UserControl
 
     public bool IsArmed => _armed;
     public PendingPermission? Current => _current;
+
+    /// <summary>The window gave keyboard focus back: the answer box lets go of it.</summary>
+    public void ClearFocus() => _question.ClearFocus();
 
     /// <summary>The notch size the card wants: its width, and its content's height within the notch's limits.</summary>
     public (double Width, double Height) DesiredNotchSize
@@ -291,6 +323,7 @@ public sealed class ClaudePermissionCard : UserControl
         _prev.Enabled = index > 0;
         _next.Enabled = index < _queue.Count - 1;
         if (same) return;
+        if (_current?.IsQuestion == true) ReleaseFocusRequested?.Invoke(); // the question that had the answer box is gone
         _current = p;
         _expanded = false;
         _confirming = false;
@@ -298,7 +331,7 @@ public sealed class ClaudePermissionCard : UserControl
         bool danger = p.Risk.Dangerous;
         _frame.Background = danger ? new SolidColorBrush(ClaudeMotion.DangerTint) : null;
         _frame.BorderBrush = danger ? new SolidColorBrush(ClaudeMotion.DangerBorder) : null;
-        _logoBrush.Color = danger ? ClaudeMotion.Error : ClaudeMotion.Permission;
+        _logoBrush.Color = danger ? ClaudeMotion.Error : p.IsQuestion || p.IsPlan ? ClaudeMotion.Input : ClaudeMotion.Permission;
         _warn.Visibility = danger ? Visibility.Visible : Visibility.Collapsed;
         _warnText.Text = string.Join(" · ", p.Risk.Reasons);
 
@@ -309,9 +342,23 @@ public sealed class ClaudePermissionCard : UserControl
         _subtitle.Text = string.Join(" · ", where);
         ToolTipService.SetToolTip(_subtitle, p.Cwd ?? p.ProjectName);
 
-        // Body: the command, the diff, or the details.
+        // Body: the question, the plan, the command, the diff, or the details.
         _description.Visibility = _fileLine.Visibility = _codeBox.Visibility = _diff.Visibility = _details.Visibility = Visibility.Collapsed;
-        if (p.ToolName is "Bash" or "PowerShell" && p.Str("command") is { } command)
+        _question.Visibility = Visibility.Collapsed;
+        _code.FontFamily = Theme.MonoFont;
+        if (p.IsQuestion)
+        {
+            _question.Show(p.Questions!);
+            _question.Visibility = Visibility.Visible;
+        }
+        else if (p.IsPlan && p.Str("plan") is { Length: > 0 } plan)
+        {
+            _code.Text = plan;
+            _code.FontFamily = Theme.Font;
+            _codeBox.Visibility = Visibility.Visible;
+            _codeScroll.ChangeView(0, 0, null, disableAnimation: true);
+        }
+        else if (p.ToolName is "Bash" or "PowerShell" && p.Str("command") is { } command)
         {
             if (p.Str("description") is { Length: > 0 } d) { _description.Text = d; _description.Visibility = Visibility.Visible; }
             _code.Text = command;
@@ -375,6 +422,8 @@ public sealed class ClaudePermissionCard : UserControl
         string file = System.IO.Path.GetFileName(p.Str("file_path") ?? p.Str("notebook_path") ?? p.Str("path") ?? "");
         switch (p.ToolName)
         {
+            case "AskUserQuestion": return p.Questions!.Count > 1 ? $"Claude has {p.Questions.Count} questions" : "Claude has a question";
+            case "ExitPlanMode": return "Approve the plan?";
             case "Bash" or "PowerShell": return "Run this command?";
             case "Edit" or "MultiEdit" or "NotebookEdit": return file.Length > 0 ? $"Edit {file}?" : "Edit a file?";
             case "Write": return preview is { NewFile: true } ? $"Create {file}?" : $"Overwrite {file}?";
@@ -386,7 +435,7 @@ public sealed class ClaudePermissionCard : UserControl
         return $"Use {ClaudeCodeTabViewModelToolWord(p.ToolName)}?";
     }
 
-    private static string ToolWordFor(PendingPermission p) => p.ToolName.StartsWith("mcp__", StringComparison.Ordinal)
+    private static string ToolWordFor(PendingPermission p) => p.IsQuestion ? "Question" : p.IsPlan ? "Plan" : p.ToolName.StartsWith("mcp__", StringComparison.Ordinal)
         ? $"{ClaudeCodeTabViewModelToolWord(p.ToolName)} ({p.McpServer ?? McpServerOf(p.ToolName)})" : p.ToolName;
 
     private static string ClaudeCodeTabViewModelToolWord(string tool) => ViewModels.ClaudeCodeTabViewModel.ToolWord(tool).Replace('_', ' ');
@@ -442,6 +491,13 @@ public sealed class ClaudePermissionCard : UserControl
         if (_confirming && p?.Rule is { } rule)
             _confirmText.Text = $"Always allow adds {rule.Text} to {rule.SettingsFile}. Claude Code then won't ask for this again. You can remove it from that file at any time.";
         _hint.Visibility = _confirming ? Visibility.Collapsed : Visibility.Visible;
+        // A plan: Keep planning / Approve. A question: its own row of buttons.
+        bool plan = p?.IsPlan == true, question = p?.IsQuestion == true;
+        _deny.SetContent(Icons.Close, plan ? "Keep planning" : "Deny");
+        _allow.SetContent(Icons.Check, plan ? "Approve plan" : "Allow");
+        if (question) { _buttons.Visibility = _confirm.Visibility = Visibility.Collapsed; _hint.Visibility = Visibility.Collapsed; }
+        _qButtons.Visibility = question ? Visibility.Visible : Visibility.Collapsed;
+        if (question) UpdateQuestionFooter();
     }
 
     private void OnAlways()
@@ -463,7 +519,39 @@ public sealed class ClaudePermissionCard : UserControl
     public void AnswerByKey(bool allow)
     {
         if (!_armed || _current == null) return;
+        if (_current.IsQuestion)
+        {
+            // A question: the Allow shortcut submits once every question has an answer; Deny does nothing (no answer to deny).
+            if (allow && _question.AllAnswered) SubmitQuestion();
+            return;
+        }
         Answer(new ClaudePermissionAnswer(allow ? ClaudePermissionChoice.Allow : ClaudePermissionChoice.Deny));
+    }
+
+    // ---- Questions -----------------------------------------------------------------------------------------------
+
+    private void SubmitQuestion()
+    {
+        var answers = _question.Answers();
+        if (answers.Count == 0) return;
+        ReleaseFocusRequested?.Invoke();
+        Answer(new ClaudePermissionAnswer(ClaudePermissionChoice.Allow, Answers: answers));
+    }
+
+    private void NextQuestion()
+    {
+        _question.Go(_question.Index + 1);
+        Rearm(); // Submit now sits where Next was clicked: it sleeps too
+    }
+
+    /// <summary>Back shows from the second question on; the main button says Next until the last, then Submit (dimmed until every question has an answer).</summary>
+    private void UpdateQuestionFooter()
+    {
+        if (_current?.IsQuestion != true) return;
+        _qBack.Visibility = _question.Index > 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool last = _question.IsLast;
+        _qNext.SetContent(last ? Icons.Check : Icons.ChevronRight, last ? "Submit" : "Next");
+        _qNext.Active = last ? _question.AllAnswered : _question.CurrentAnswered;
     }
 
     private void Answer(ClaudePermissionAnswer answer)
@@ -508,7 +596,7 @@ public sealed class ClaudePermissionCard : UserControl
     {
         bool changed = on != _armed;
         _armed = on;
-        foreach (var row in new FrameworkElement[] { _buttons, _confirmButtons })
+        foreach (var row in new FrameworkElement[] { _buttons, _confirmButtons, _qButtons })
         {
             row.IsHitTestVisible = on;
             var v = Anim.VisualOf(row);
@@ -527,6 +615,7 @@ public sealed class ClaudePermissionCard : UserControl
         var side = _rightAligned ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         _buttons.HorizontalAlignment = side;
         _confirmButtons.HorizontalAlignment = side;
+        _qButtons.HorizontalAlignment = side;
         _hint.HorizontalAlignment = _rightAligned ? HorizontalAlignment.Left : HorizontalAlignment.Right;
     }
 
@@ -537,7 +626,7 @@ public sealed class ClaudePermissionCard : UserControl
     private bool PointerOverActiveRow()
     {
         if (CursorDip?.Invoke() is not { } pt) return false;
-        FrameworkElement row = _confirming ? _confirmButtons : _buttons;
+        FrameworkElement row = _current?.IsQuestion == true ? _qButtons : _confirming ? _confirmButtons : _buttons;
         if (row.ActualWidth <= 0) return false;
         double x = 0, y = 0;
         DependencyObject? el = row;
@@ -574,7 +663,7 @@ public sealed class ClaudePermissionCard : UserControl
         var left = p.Deadline - DateTime.UtcNow;
         if (left < TimeSpan.Zero) left = TimeSpan.Zero;
         bool warn = left.TotalSeconds <= ClaudeMotion.PromptCountdownWarn;
-        Color colour = warn ? ClaudeMotion.Error : p.Risk.Dangerous ? ClaudeMotion.Error : ClaudeMotion.Permission;
+        Color colour = warn || p.Risk.Dangerous ? ClaudeMotion.Error : p.IsQuestion || p.IsPlan ? ClaudeMotion.Input : ClaudeMotion.Permission;
         if (restart) { _ring.Countdown(left, p.Total, colour); _warnColour = warn; }
         else if (warn != _warnColour) { _ring.SetColor(colour); _warnColour = warn; }
         _seconds.Text = ((int)Math.Ceiling(left.TotalSeconds)).ToString();

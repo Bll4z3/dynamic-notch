@@ -84,6 +84,10 @@ internal sealed class ClaudeCodeTabView : Grid
             "When Claude Code asks to run a command or edit a file, the notch opens with Allow, Deny and Always allow. Claude Code's own prompt still shows too, and whichever you answer first counts",
             () => vm.PromptsEnabled, v => vm.PromptsEnabled = v, vm, nameof(vm.PromptsEnabled)));
         prompts.Children.Add(SettingsUi.RowDivider());
+        prompts.Children.Add(SettingsUi.ToggleRow("Answer Claude's questions in the notch",
+            "When Claude asks a multiple-choice question, its options show as buttons, with a box to type your own answer. A question waits up to two minutes",
+            () => vm.QuestionsEnabled, v => vm.QuestionsEnabled = v, vm, nameof(vm.QuestionsEnabled)));
+        prompts.Children.Add(SettingsUi.RowDivider());
         var timeout = new ValueSlider("Countdown", 15, 120, 5, v => $"{v:0} s",
             "How long the notch keeps a prompt before it leaves it to Claude Code's own prompt") { Margin = new Thickness(0, Theme.S1, 0, Theme.S1) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(timeout, "Countdown");

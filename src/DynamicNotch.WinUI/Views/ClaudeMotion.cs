@@ -104,6 +104,10 @@ public static class ClaudeMotion
     public static readonly Color DangerTint = Color.FromArgb(0x1C, 0xFF, 0x45, 0x3A);
     public static readonly Color DangerBorder = Color.FromArgb(0x8C, 0xFF, 0x45, 0x3A);
 
+    // ---- Questions (AskUserQuestion in the prompt card) ----
+    /// <summary>An option card's least height, the header chips' height, the answer box's height, the preview's tallest.</summary>
+    public const double QuestionOptionHeight = 44, QuestionChipHeight = 22, QuestionInputHeight = 34, QuestionPreviewMax = 110;
+
     // ---- Diff preview ----
     public const double DiffRowHeight = 18, DiffFontSize = 11.5, DiffDigitWidth = 7, DiffSignWidth = 14;
     public static readonly Color DiffAddedBack = Color.FromArgb(0x2E, 0x30, 0xD1, 0x58);

@@ -68,6 +68,8 @@ public sealed class AppSettings
     public bool ClaudeStopEnabled { get; set; } = true;
     /// <summary>Permission prompts in the notch: Claude Code's PermissionRequest hook waits for Allow / Deny here.</summary>
     public bool ClaudePromptsEnabled { get; set; } = true;
+    /// <summary>Claude's multiple-choice questions (AskUserQuestion) answered in the notch, with options as buttons.</summary>
+    public bool ClaudeQuestionsEnabled { get; set; } = true;
     /// <summary>Seconds a prompt waits in the notch before Claude Code's own dialog takes over (15–120).</summary>
     public int ClaudePromptTimeoutSeconds { get; set; } = 45;
     /// <summary>Seconds the prompt's buttons stay disabled after it appears, against accidental clicks (0–2).</summary>
