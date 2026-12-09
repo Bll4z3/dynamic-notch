@@ -33,6 +33,7 @@ public sealed class ExpandedFrame : Grid
     private readonly RectangleGeometry _viewportClip = new();
     private readonly Border _dateWrap = new(), _gearWrap = new(), _glowHost = new();
     private readonly Grid _askLayer = new();
+    private readonly Grid _permLayer = new();
     private readonly CrossfadeText _date = new();
     private readonly TextButton _notify = new();
     private readonly Dictionary<PageId, FrameworkElement> _pageViews = new();
@@ -207,18 +208,23 @@ public sealed class ExpandedFrame : Grid
         _pageViews[PageId.Ask] = new Grid();
         _n.InsertScalar("AskOv", 0);
         _n.InsertScalar("PalOv", 0);
+        _n.InsertScalar("PermOv", 0);
         _overlaysOpen = new CompSpring(_n, "FrameOpen", Motion.FadeOut, 1);
-        AddOverlayLayer(_askLayer, Ask, "AskOv", "AskIdx", other: "PalOv");
+        AddOverlayLayer(_askLayer, Ask, "AskOv", "AskIdx", other: "Max(N.PalOv, N.PermOv)");
         Palette = new CommandPaletteView(vm.Palette, notch);
         Palette.CloseRequested += () => OverlayRequested?.Invoke(NotchOverlay.None);
         _pageViews[PageId.Palette] = new Grid();
-        AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "AskOv");
+        AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "Max(N.AskOv, N.PermOv)");
+        // ---- Claude Code permission prompts: their own layer above Ask and the palette (never a page), covering
+        // whatever is showing until the prompt is answered.
+        Permission = new ClaudePermissionCard(vm.Settings);
+        AddOverlayLayer(_permLayer, Permission, "PermOv", "PermIdx", other: "0");
         // Ask / the palette as a page: their own page dots switch pages like the footer's.
         Ask.Dots.PageClicked += i => _vm.PageIndex = i;
         Palette.Dots.PageClicked += i => _vm.PageIndex = i;
         string Near(string idx) => $"(N.{idx} >= 0 ? 1 - Clamp(Abs(N.Page - N.{idx}), 0, 1) : 0)";
         Anim.VisualOf(_content).StartAnimation("Opacity", Anim.Expr(notch.Compositor,
-            $"1 - Clamp(Max(Max(N.AskOv, N.PalOv), Max({Near("AskIdx")}, {Near("PalIdx")})), 0, 1)", ("N", notch)));
+            $"1 - Clamp(Max(Max(Max(N.AskOv, N.PalOv), N.PermOv), Max({Near("AskIdx")}, {Near("PalIdx")})), 0, 1)", ("N", notch)));
         SetSurfaces(false, false);
 
         // The open's choreography (see MusicPage.RegisterEntrance for the player's blocks; ~30 ms a step). The clock, battery
@@ -311,6 +317,8 @@ public sealed class ExpandedFrame : Grid
     public QuickActionsPanel QuickActions { get; }
     public AskPage Ask { get; }
     public CommandPaletteView Palette { get; }
+    /// <summary>Claude Code's permission prompt (NotchWindow.Permissions.cs shows and hides it).</summary>
+    public ClaudePermissionCard Permission { get; }
 
     /// <summary>
     /// The usage rings are about to appear / disappear in the header: for a moment, the time and date glide to their new
@@ -474,7 +482,7 @@ public sealed class ExpandedFrame : Grid
         v.StartAnimation("Translation", Anim.Expr(_n.Compositor,
             $"Vector3(N.{idx} >= 0 ? (N.{idx} - N.Page) * N.Slot : (1 - Clamp(N.{key}, 0, 1)) * {Anim.F(Motion.HeaderPopupSlide)}, 0, 0)", ("N", _n)));
         v.StartAnimation("Opacity", Anim.Expr(_n.Compositor,
-            $"(N.{idx} >= 0 ? 1 : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(N.{other} * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
+            $"(N.{idx} >= 0 ? 1 : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(({other}) * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
     }
 
     private readonly CompSpring _overlaysOpen;
@@ -492,15 +500,18 @@ public sealed class ExpandedFrame : Grid
 
     /// <summary>
     /// The Ask / palette layer that's showing takes every click over the open notch (the faded pages
-    /// underneath must not); with neither, the pages take them.
+    /// underneath must not); with neither, the pages take them. A permission prompt covers all of them.
     /// </summary>
-    public void SetSurfaces(bool ask, bool palette)
+    public void SetSurfaces(bool ask, bool palette, bool permission = false)
     {
+        if (permission) ask = palette = false;
         _askLayer.IsHitTestVisible = ask;
         _askLayer.Background = ask ? Theme.TransparentBrush : null;
         _paletteLayer.IsHitTestVisible = palette;
         _paletteLayer.Background = palette ? Theme.TransparentBrush : null;
-        _content.IsHitTestVisible = !ask && !palette;
+        _permLayer.IsHitTestVisible = permission;
+        _permLayer.Background = permission ? Theme.TransparentBrush : null;
+        _content.IsHitTestVisible = !ask && !palette && !permission;
     }
 
     /// <summary>Clipboard hover preview card, above everything (never hit-testable).</summary>

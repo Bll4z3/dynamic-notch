@@ -73,6 +73,7 @@ public sealed partial class NotchWindow
         _claude = service;
         service.Sessions.Changed += RefreshClaude;
         service.Changed += RefreshClaude;
+        AttachPermissions(service.Permissions);
         RefreshClaude();
     }
 
@@ -334,6 +335,7 @@ public sealed partial class NotchWindow
         {
             await Task.Delay(1500);
             if (which == "page") { await ClaudePageDemoAsync(sessions); return; }
+            if (which.StartsWith("prompts")) { ClaudePromptsDemo(which.Length > 8 ? which[8..] : null); return; }
             string[] runs = which switch
             {
                 "all" => new[] { "run", "notasks", "permission", "input", "error" },

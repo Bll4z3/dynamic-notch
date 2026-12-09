@@ -77,6 +77,105 @@ internal sealed class ClaudeCodeTabView : Grid
         page.Children.Add(pageNote);
         stack.Children.Add(SettingsUi.Card(page));
 
+        // ---- Permission prompts ----
+        stack.Children.Add(SettingsUi.SectionHeader("Permission prompts"));
+        var prompts = new StackPanel();
+        prompts.Children.Add(SettingsUi.ToggleRow("Answer permission prompts in the notch",
+            "When Claude Code asks to run a command or edit a file, the notch opens with Allow, Deny and Always allow. Claude Code's own prompt still shows too, and whichever you answer first counts",
+            () => vm.PromptsEnabled, v => vm.PromptsEnabled = v, vm, nameof(vm.PromptsEnabled)));
+        prompts.Children.Add(SettingsUi.RowDivider());
+        var timeout = new ValueSlider("Countdown", 15, 120, 5, v => $"{v:0} s",
+            "How long the notch keeps a prompt before it leaves it to Claude Code's own prompt") { Margin = new Thickness(0, Theme.S1, 0, Theme.S1) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(timeout, "Countdown");
+        timeout.SetValue(vm.PromptTimeout, animate: false);
+        timeout.Changed += (v, _) => vm.PromptTimeout = (int)Math.Round(v);
+        prompts.Children.Add(timeout);
+        prompts.Children.Add(SettingsUi.RowDivider());
+        var arm = new ValueSlider("Button delay", 0, 2, 0.1, v => v == 0 ? "Off" : $"{v:0.0} s",
+            "The buttons wake up after this long, so a click meant for something else can't answer a prompt that just appeared") { Margin = new Thickness(0, Theme.S1, 0, Theme.S1) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(arm, "Button delay");
+        arm.SetValue(vm.ArmDelay, animate: false);
+        arm.Changed += (v, _) => vm.ArmDelay = v;
+        prompts.Children.Add(arm);
+        prompts.Children.Add(SettingsUi.RowDivider());
+        var destTitle = new TextBlock
+        {
+            Text = "\"Always allow\" rules go to", Style = SettingsUi.StyleOf("BaseText"), FontFamily = Theme.FontSemiBold, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, Theme.S1, 0, 0),
+        };
+        var destText = Caption(ClaudeCodeTabViewModel.DestinationText(vm.RuleDestination));
+        destText.Margin = Theme.GapTopS1;
+        var dest = new Segmented(("local", "This project, just me"), ("project", "This project, shared"), ("user", "All my projects"))
+        {
+            Margin = new Thickness(0, Theme.S2, 0, Theme.S1),
+            Value = vm.RuleDestination,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dest, "Always allow rules go to");
+        dest.Selected += v => { vm.RuleDestination = v; destText.Text = ClaudeCodeTabViewModel.DestinationText(v); };
+        prompts.Children.Add(destTitle);
+        prompts.Children.Add(destText);
+        prompts.Children.Add(dest);
+        prompts.Children.Add(SettingsUi.RowDivider());
+        prompts.Children.Add(SettingsUi.ToggleRow("Confirm the next \"Always allow\"",
+            "Show the exact rule and the file it goes in, and ask once more, before the first rule is added. Turns itself off after you confirm",
+            () => !vm.AlwaysAllowConfirmed, v => vm.AlwaysAllowConfirmed = !v, vm, nameof(vm.AlwaysAllowConfirmed)));
+        prompts.Children.Add(SettingsUi.RowDivider());
+        prompts.Children.Add(SettingsUi.ToggleRow("Keyboard shortcuts",
+            "Allow or deny the prompt on screen from anywhere, without clicking. Only while a prompt shows and its buttons are awake",
+            () => vm.PromptKeysEnabled, v => vm.PromptKeysEnabled = v, vm, nameof(vm.PromptKeysEnabled)));
+        bool? recording = null; // true = the Allow shortcut, false = Deny
+        var keyWarn = Caption("");
+        keyWarn.Foreground = Theme.DangerBrush;
+        keyWarn.Visibility = Visibility.Collapsed;
+        var (allowRow, allowChip, allowChange) = KeyRow("Allow");
+        var (denyRow, denyChip, denyChange) = KeyRow("Deny");
+        void ShowKeys()
+        {
+            allowChip.Text = recording == true ? "Press keys…" : PaletteTabView.HotkeyLabel(vm.AllowKey.Mods, vm.AllowKey.Key);
+            denyChip.Text = recording == false ? "Press keys…" : PaletteTabView.HotkeyLabel(vm.DenyKey.Mods, vm.DenyKey.Key);
+            allowChange.SetContent(null!, recording == true ? "Cancel" : "Change");
+            denyChange.SetContent(null!, recording == false ? "Cancel" : "Change");
+            allowRow.Visibility = denyRow.Visibility = vm.PromptKeysEnabled ? Visibility.Visible : Visibility.Collapsed;
+            if (!vm.PromptKeysEnabled) keyWarn.Visibility = Visibility.Collapsed;
+        }
+        void Record(bool allow)
+        {
+            recording = recording == allow ? null : allow;
+            keyWarn.Visibility = Visibility.Collapsed;
+            ShowKeys();
+            if (recording != null) Focus(FocusState.Programmatic);
+        }
+        allowChange.Click += () => Record(true);
+        denyChange.Click += () => Record(false);
+        IsTabStop = false;
+        KeyDown += (_, e) =>
+        {
+            if (recording is not { } allow) return;
+            e.Handled = true;
+            var key = e.Key;
+            if (key == Windows.System.VirtualKey.Escape) { recording = null; ShowKeys(); return; }
+            if (key is Windows.System.VirtualKey.Control or Windows.System.VirtualKey.Menu or Windows.System.VirtualKey.Shift
+                or Windows.System.VirtualKey.LeftWindows or Windows.System.VirtualKey.RightWindows or Windows.System.VirtualKey.LeftControl
+                or Windows.System.VirtualKey.RightControl or Windows.System.VirtualKey.LeftMenu or Windows.System.VirtualKey.RightMenu
+                or Windows.System.VirtualKey.LeftShift or Windows.System.VirtualKey.RightShift) return;
+            bool Down(Windows.System.VirtualKey k) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            uint mods = (Down(Windows.System.VirtualKey.Menu) ? 0x1u : 0) | (Down(Windows.System.VirtualKey.Control) ? 0x2u : 0) | (Down(Windows.System.VirtualKey.Shift) ? 0x4u : 0);
+            string? problem = (mods & 0x3) == 0 ? "Use Ctrl or Alt with a key (for example Ctrl+Alt+Enter), so typing in the terminal can't answer a prompt." : vm.SetPromptKey(allow, mods, (uint)key);
+            keyWarn.Text = problem ?? "";
+            keyWarn.Visibility = problem == null ? Visibility.Collapsed : Visibility.Visible;
+            if (problem == null) recording = null;
+            ShowKeys();
+        };
+        prompts.Children.Add(allowRow);
+        prompts.Children.Add(denyRow);
+        prompts.Children.Add(keyWarn);
+        var promptNote = Caption("Prompts need the latest hooks: if the Hooks card below says Update hooks, update them, then restart open Claude Code sessions.");
+        promptNote.Margin = new Thickness(0, Theme.S2, 0, Theme.S1);
+        prompts.Children.Add(promptNote);
+        stack.Children.Add(SettingsUi.Card(prompts));
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.PromptKeysEnabled)) ShowKeys(); };
+        ShowKeys();
+
         // ---- Hooks ----
         stack.Children.Add(SettingsUi.SectionHeader("Hooks"));
         var hooks = new StackPanel();
@@ -200,6 +299,29 @@ internal sealed class ClaudeCodeTabView : Grid
             Foreground = Kind(ClaudeCodeTabViewModel.StateKind(s)),
         });
         return text;
+    }
+
+    /// <summary>A shortcut row: its name, the keys in a chip, and Change (which records the next key press).</summary>
+    private static (Grid Row, TextBlock Chip, PillButton Change) KeyRow(string name)
+    {
+        var row = new Grid { MinHeight = 40, Margin = Theme.GapTopS1 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(new TextBlock { Text = name, Style = SettingsUi.StyleOf("BaseText"), VerticalAlignment = VerticalAlignment.Center });
+        var text = new TextBlock { FontFamily = Theme.MonoFont, FontSize = Theme.FontCaption + 1, Foreground = Theme.PrimaryText };
+        var chip = new Border
+        {
+            Background = Theme.InputBrush, BorderBrush = Theme.CardBorderBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(10, 3, 10, 4), VerticalAlignment = VerticalAlignment.Center, Margin = Theme.GapLeftS3, Child = text,
+        };
+        Grid.SetColumn(chip, 1);
+        row.Children.Add(chip);
+        var change = new PillButton(null, "Change", quiet: true) { VerticalAlignment = VerticalAlignment.Center, Margin = Theme.GapLeftS2 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(change, $"Change the {name} shortcut");
+        Grid.SetColumn(change, 2);
+        row.Children.Add(change);
+        return (row, text, change);
     }
 
     private static Microsoft.UI.Xaml.Media.Brush Kind(int kind) => kind switch { 1 => Theme.SuccessBrush, -1 => Theme.DangerBrush, _ => Theme.SecondaryText };

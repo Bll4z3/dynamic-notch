@@ -81,6 +81,100 @@ public sealed class ClaudeCodeTabViewModel : ObservableObject
         }
     }
 
+    // ---- Permission prompts ----
+    public bool PromptsEnabled
+    {
+        get => _settings.Current.ClaudePromptsEnabled;
+        set
+        {
+            if (value == PromptsEnabled) return;
+            _settings.Update(s => s.ClaudePromptsEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public int PromptTimeout
+    {
+        get => _settings.Current.ClaudePromptTimeoutSeconds;
+        set
+        {
+            value = Math.Clamp(value, 15, 120);
+            if (value == PromptTimeout) return;
+            _settings.Update(s => s.ClaudePromptTimeoutSeconds = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public double ArmDelay
+    {
+        get => _settings.Current.ClaudePromptArmDelay;
+        set
+        {
+            value = Math.Clamp(Math.Round(value, 1), 0, 2);
+            if (value == ArmDelay) return;
+            _settings.Update(s => s.ClaudePromptArmDelay = value);
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>"local", "project" or "user".</summary>
+    public string RuleDestination
+    {
+        get => _settings.Current.ClaudeRuleDestination;
+        set
+        {
+            if (value == RuleDestination) return;
+            _settings.Update(s => s.ClaudeRuleDestination = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public static string DestinationText(string id) => id switch
+    {
+        "project" => "Added to the project's .claude\\settings.json, which is usually shared with your team through git.",
+        "user" => "Added to your own Claude Code settings, so the rule applies in every project.",
+        _ => "Added to the project's .claude\\settings.local.json, just for you (like Claude Code's own \"don't ask again\").",
+    };
+
+    public bool AlwaysAllowConfirmed
+    {
+        get => _settings.Current.ClaudeAlwaysAllowConfirmed;
+        set
+        {
+            if (value == AlwaysAllowConfirmed) return;
+            _settings.Update(s => s.ClaudeAlwaysAllowConfirmed = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool PromptKeysEnabled
+    {
+        get => _settings.Current.ClaudePromptKeysEnabled;
+        set
+        {
+            if (value == PromptKeysEnabled) return;
+            _settings.Update(s => s.ClaudePromptKeysEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public (uint Mods, uint Key) AllowKey => (_settings.Current.ClaudeAllowKeyModifiers, _settings.Current.ClaudeAllowKey);
+    public (uint Mods, uint Key) DenyKey => (_settings.Current.ClaudeDenyKeyModifiers, _settings.Current.ClaudeDenyKey);
+
+    /// <summary>Sets the Allow or Deny shortcut. Returns why not when it clashes with the other one.</summary>
+    public string? SetPromptKey(bool allow, uint mods, uint key)
+    {
+        var other = allow ? DenyKey : AllowKey;
+        if (other.Mods == mods && other.Key == key) return "That's already the other shortcut.";
+        _settings.Update(s =>
+        {
+            if (allow) { s.ClaudeAllowKeyModifiers = mods; s.ClaudeAllowKey = key; }
+            else { s.ClaudeDenyKeyModifiers = mods; s.ClaudeDenyKey = key; }
+        });
+        OnPropertyChanged(allow ? nameof(AllowKey) : nameof(DenyKey));
+        return null;
+    }
+
     public static string PriorityText(string id) => id switch
     {
         "claude" => "While Claude works, its progress takes the closed notch over the clock, music and timers.",

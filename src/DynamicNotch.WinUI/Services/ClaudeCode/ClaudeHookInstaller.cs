@@ -24,17 +24,20 @@ public sealed record HookInstallStatus(HookInstallState State, string Detail);
 public sealed class ClaudeHookInstaller
 {
     /// <summary>Bump when <see cref="Spec"/> changes, so Settings offers "Update hooks" to people on the old set.</summary>
-    public const int HooksVersion = 3;
+    public const int HooksVersion = 4;
     public const string RelayArg = "--claude-hook";
     private const string VersionArg = "--hooks-version";
     private const int KeepBackups = 10;
+    /// <summary>PermissionRequest's timeout: longer than the longest countdown (120 s), so the notch's "no decision" comes first.</summary>
+    public const int PermissionTimeout = 130;
 
     /// <summary>
     /// The hooks the notch installs: event, matcher (null = all) and whether Claude Code waits for it. Events the notch
     /// only watches are async, so Claude Code never waits on the relay for them; SessionEnd can't be (the session is
     /// closing), and it is quick anyway. PostToolBatch is the one the notch answers: Claude Code waits for it (once per
-    /// round of tool calls) so the notch's Stop button can end the turn there with <c>continue: false</c>. The relay
-    /// returns at once when the notch isn't running.
+    /// round of tool calls) so the notch's Stop button can end the turn there with <c>continue: false</c>.
+    /// PermissionRequest is waited for too (v4): the notch shows the prompt and answers Allow / Deny, or nothing when its
+    /// countdown runs out, and Claude Code then shows its own dialog. The relay returns at once when the notch isn't running.
     /// </summary>
     private static readonly (string Event, string? Matcher, bool Async)[] Spec =
     {
@@ -44,7 +47,7 @@ public sealed class ClaudeHookInstaller
         ("Stop", null, true),
         ("StopFailure", null, true),
         ("Notification", null, true),
-        ("PermissionRequest", "*", true),
+        ("PermissionRequest", "*", false),
         ("PermissionDenied", "*", true),
         ("PreToolUse", "*", true),
         ("PostToolUse", "*", true),
@@ -133,8 +136,8 @@ public sealed class ClaudeHookInstaller
             ["command"] = _exe,
             ["args"] = new JsonArray(RelayArg, VersionArg, HooksVersion.ToString()),
             // Async ones end on their own in a moment; SessionEnd shares Claude Code's short exit budget, and
-            // PostToolBatch holds up the turn, so neither may hang.
-            ["timeout"] = ev switch { "SessionEnd" => 2, "PostToolBatch" => 5, _ => 10 },
+            // PostToolBatch holds up the turn, so neither may hang. PermissionRequest waits for the person.
+            ["timeout"] = ev switch { "SessionEnd" => 2, "PostToolBatch" => 5, "PermissionRequest" => PermissionTimeout, _ => 10 },
         };
         if (isAsync) h["async"] = true;
         return h;

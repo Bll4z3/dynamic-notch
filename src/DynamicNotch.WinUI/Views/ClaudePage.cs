@@ -740,6 +740,29 @@ public sealed class ClaudeRing : Grid
         _arc.StartAnimation("TrimEnd", a);
     }
 
+    /// <summary>
+    /// A countdown: the arc starts at <paramref name="remaining"/> / <paramref name="total"/> and runs down to empty, linearly,
+    /// over the time remaining (one compositor animation, so it stays smooth however busy the UI thread is).
+    /// </summary>
+    public void Countdown(TimeSpan remaining, TimeSpan total, Color color)
+    {
+        _brush.Color = color;
+        double from = total.TotalSeconds <= 0 ? 0 : Math.Clamp(remaining.TotalSeconds / total.TotalSeconds, 0, 1);
+        _value = -1; // a later Set always applies
+        _arc.StopAnimation("TrimEnd");
+        _arc.TrimEnd = (float)from;
+        if (remaining <= TimeSpan.Zero) return;
+        var c = _arc.Compositor;
+        var a = c.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(0, (float)from);
+        a.InsertKeyFrame(1, 0, c.CreateLinearEasingFunction());
+        a.Duration = remaining;
+        _arc.StartAnimation("TrimEnd", a);
+    }
+
+    /// <summary>Changes the arc's colour without touching its value or animation.</summary>
+    public void SetColor(Color color) => _brush.Color = color;
+
     /// <summary>Turns the ring endlessly (a spinner), or stops it.</summary>
     public void Spin(bool on)
     {

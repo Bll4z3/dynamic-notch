@@ -82,6 +82,35 @@ public static class ClaudeMotion
     public const int CyclePositionMs = 1800, FocusDwellMs = 4000;
     public const double SpinPeriod = 1.1;
 
+    // ---- Permission prompts (the card that covers the open notch) -----------------------------------------------
+    /// <summary>The card's notch width, its padding, and the width inside it.</summary>
+    public const double PromptWidth = 600, PromptPadX = Theme.S5, PromptPadTop = Theme.S3 + 2, PromptPadBottom = Theme.S3 + 2;
+    public const double PromptInnerWidth = PromptWidth - 2 * PromptPadX;
+    /// <summary>The shortest card (the notch never shrinks below the normal open height's feel).</summary>
+    public const double PromptMinHeight = 160;
+    /// <summary>The command / diff box: compact height, and expanded ("Show more") up to the notch's tallest.</summary>
+    public const double PromptCodeCompact = 96, PromptDiffCompact = 132, PromptBodyExpanded = 300;
+    /// <summary>The header's logo, the countdown ring around its seconds.</summary>
+    public const double PromptLogo = 16, PromptRing = 26, PromptRingThickness = 2.2;
+    /// <summary>The countdown turns red for its last seconds.</summary>
+    public const double PromptCountdownWarn = 10;
+    /// <summary>Buttons fade from this opacity to full when they wake up (ms).</summary>
+    public const double PromptAsleepOpacity = 0.35;
+    public const int PromptArmFadeMs = 160;
+    /// <summary>How close the pointer may be to a button (DIPs) when they wake, and how often to look again while it's there (ms).</summary>
+    public const double PromptCursorMargin = 10;
+    public const int PromptArmRetryMs = 120;
+    /// <summary>Danger: the card's tint and border.</summary>
+    public static readonly Color DangerTint = Color.FromArgb(0x1C, 0xFF, 0x45, 0x3A);
+    public static readonly Color DangerBorder = Color.FromArgb(0x8C, 0xFF, 0x45, 0x3A);
+
+    // ---- Diff preview ----
+    public const double DiffRowHeight = 18, DiffFontSize = 11.5, DiffDigitWidth = 7, DiffSignWidth = 14;
+    public static readonly Color DiffAddedBack = Color.FromArgb(0x2E, 0x30, 0xD1, 0x58);
+    public static readonly Color DiffRemovedBack = Color.FromArgb(0x2E, 0xFF, 0x45, 0x3A);
+    public static readonly Color DiffAddedText = Color.FromArgb(0xFF, 0x5E, 0xE0, 0x7E);
+    public static readonly Color DiffRemovedText = Color.FromArgb(0xFF, 0xFF, 0x7A, 0x70);
+
     /// <summary>No loops, no marquee, quick fades: performance mode, Windows animations off or the Reduced feel.</summary>
     public static bool Plain => Motion.LowPower || !Anim.Enabled || Motion.Feel == "reduced";
 

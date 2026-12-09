@@ -99,6 +99,7 @@ public sealed partial class NotchWindow : Window
         BuildScreenshots();
         BuildPhone();
         BuildOverlays();
+        BuildPermissions();
         BuildLyrics();
         BuildClaude();
         BuildClaudePage();
@@ -344,6 +345,7 @@ public sealed partial class NotchWindow : Window
         _keys = keys;
         keys.KeyPressed += OnHookKey;
         keys.DigitPressed += GoToPageNumber;
+        keys.PromptKeyPressed += OnPromptKey;
         keys.OutsideClick += () =>
         {
             if (!_pinned || Vm.Ask.IsBusy || _selecting || DevHoldOpen) return; // keep an in-flight answer on screen
@@ -401,7 +403,8 @@ public sealed partial class NotchWindow : Window
     }
 
     /// <summary>Expanded size for the current page: Ask sizes itself to its state and content.</summary>
-    private (double Width, double Height) ExpandedTarget() => Vm.IsAskPage ? _frame.Ask.DesiredNotchSize
+    private (double Width, double Height) ExpandedTarget() => _permShowing ? _frame.Permission.DesiredNotchSize
+        : Vm.IsAskPage ? _frame.Ask.DesiredNotchSize
         : Vm.IsPaletteOpen ? _frame.Palette.DesiredNotchSize
         : (Theme.ExpandedWidth, Vm.IsMusicPage && !_frame.Popup.IsOpen
             ? (_frame.Music.IsLyricsLayout ? Theme.LyricsExpandedHeight : Theme.MusicExpandedHeight + (Vm.SpotifyLibrary.IsOpen ? Theme.SpotifyPanelHeight : 0))
@@ -432,7 +435,8 @@ public sealed partial class NotchWindow : Window
         {
             case NotchState.Expanded:
                 (w, h) = expanded;
-                if (Vm.IsPaletteOpen && _expandedRevealed) preset = Motion.PaletteResize;
+                if (_permShowing && _expandedRevealed) preset = Motion.AskResize;
+                else if (Vm.IsPaletteOpen && _expandedRevealed) preset = Motion.PaletteResize;
                 else if (Vm.IsAskPage && _expandedRevealed) preset = Motion.AskResize;
                 else if (_spotifyResize && _expandedRevealed) preset = _frame.Music.SpringyResize ? Motion.SpotifyQueueResize : Motion.SpotifyPanelResize; // one glide down / up (springier for the queue)
                 else if (_lyricsResize && _expandedRevealed && Math.Abs(h - _height.Target) > 0.5)
@@ -509,7 +513,8 @@ public sealed partial class NotchWindow : Window
         PillLayer.IsHitTestVisible = _state == NotchState.Pill && !_hint;
         ActivityLayer.IsHitTestVisible = _state == NotchState.Activity;
         UpdateCompactActivity();
-        _frame.SetSurfaces(_state == NotchState.Expanded && Vm.IsAskPage, _state == NotchState.Expanded && Vm.IsPaletteOpen);
+        _frame.SetSurfaces(_state == NotchState.Expanded && Vm.IsAskPage, _state == NotchState.Expanded && Vm.IsPaletteOpen, _state == NotchState.Expanded && _permShowing);
+        TrackPermissionVisible();
 
         Bars.IsPlaying = _state == NotchState.Collapsed && playing && !minimal && !timer && lyricWidth == null;
         _theme?.SetAlbumColor(_albumColor, _state == NotchState.Expanded && Vm.IsMusicPage, Vm.Music.IsPlaying);
@@ -790,6 +795,8 @@ public sealed partial class NotchWindow : Window
         if (_pinned || _dragIn || _dragToPhone || _pickingFiles || _outgoingDrag || _selecting) return;
         // Typing into Ask, or waiting on an answer: stay open even if the mouse wandered off.
         if (_hasFocus || Vm.Ask.IsBusy) return;
+        // A permission prompt waits for an answer: the notch stays open on it (Esc closes it and leaves it waiting).
+        if (_permShowing && _state == NotchState.Expanded) return;
         if (IsPointerOverNotch()) { ScheduleCollapseCheck(); return; } // still there
         _hover = false;
         UpdateState();
@@ -850,7 +857,8 @@ public sealed partial class NotchWindow : Window
         // 1..N only while you're on the open notch (never while typing, and never swallowed for other apps otherwise).
         _keys.DigitsActive = !_hasFocus && open && _mouseOver;
         _keys.PlayPauseActive = !_hasFocus && _mouseOver && open && Vm.IsMusicPage && Vm.Music.HasMedia;
-        _keys.EscapeActive = !_hasFocus && _pinned;
+        _keys.EscapeActive = !_hasFocus && (_pinned || open && _permShowing);
+        UpdatePromptKeys();
     }
 
     /// <summary>Number keys 1..N jump to that page (from the hook while the open notch is hovered, or while it has focus).</summary>

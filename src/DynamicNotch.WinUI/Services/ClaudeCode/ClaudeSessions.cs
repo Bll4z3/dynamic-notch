@@ -163,6 +163,22 @@ public sealed class ClaudeSessions : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// The notch answered a permission prompt (Allow or Deny): the session works on, so it leaves "needs permission"
+    /// at once instead of waiting for its next event.
+    /// </summary>
+    public void PermissionAnswered(string id)
+    {
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var s) || s.State != ClaudeSessionState.NeedsPermission) return;
+            s.State = ClaudeSessionState.Working;
+            s.StateAt = DateTime.UtcNow > s.StateAt ? DateTime.UtcNow : s.StateAt;
+            s.StateChangedAt = DateTime.UtcNow;
+        }
+        _post(() => Changed?.Invoke());
+    }
+
     /// <summary>Sets a session's context use directly (the demo, which has no transcript).</summary>
     public void SetContext(string id, ClaudeContextInfo? context)
     {

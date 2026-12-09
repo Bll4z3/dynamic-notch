@@ -74,7 +74,7 @@ public sealed class AlbumGlow
     {
         _c = ElementCompositionPreview.GetElementVisual(host).Compositor;
         _notch = notch;
-        foreach (var key in new[] { "AskOv", "PalOv" }) if (notch.TryGetScalar(key, out _) != CompositionGetValueStatus.Succeeded) notch.InsertScalar(key, 0);
+        foreach (var key in new[] { "AskOv", "PalOv", "PermOv" }) if (notch.TryGetScalar(key, out _) != CompositionGetValueStatus.Succeeded) notch.InsertScalar(key, 0);
         _g = _c.CreatePropertySet();
         _g.InsertScalar("Music", 0);
         _g.InsertScalar("FrontA", 1);
@@ -127,7 +127,7 @@ public sealed class AlbumGlow
         string p = $"Clamp((N.H - {Anim.F(Theme.CollapsedHeight)}) / Max(1, N.Full - {Anim.F(Theme.CollapsedHeight)}), 0, 1)";
         string musicVisible = "(G.Music >= 0 ? 1 - Clamp(Abs(N.Page - G.Music), 0, 1) : 0)";
         string opened = Anim.SmoothStep(0.3, 1, p);
-        string uncovered = "(1 - Clamp(Max(N.AskOv, N.PalOv), 0, 1))";
+        string uncovered = "(1 - Clamp(Max(Max(N.AskOv, N.PalOv), N.PermOv), 0, 1))";
         root.StartAnimation("Opacity", Expr($"{musicVisible} * {opened} * {uncovered}"));
         ElementCompositionPreview.SetElementChildVisual(host, root);
 

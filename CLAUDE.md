@@ -45,6 +45,17 @@
   Stop = hooks v3's one synchronous hook, `PostToolBatch`: `ClaudeCodeService.AnswerFor` returns `continue: false` and
   the session is marked finished (Claude Code sends no Stop event then). Test it with the dev server's
   `--stop-after N` and a `claude -p` run (see above). Try the page with `--open claude --claude-demo page`.
+- Phase 4, permission prompts: hooks v4 make PermissionRequest synchronous (130 s timeout). `ClaudePermissions` is the
+  queue (`Ask` waits for the card's answer, the countdown, or the relay hanging up) and builds the decision JSON;
+  `ClaudePermissionRisk` (dangerous commands, paths outside the project), `ClaudePermissionRule` ("Always allow": Claude
+  Code's own suggestion, else built from the input, sent as `updatedPermissions` so Claude Code writes the rule itself),
+  `ClaudeDiff` (Edit/MultiEdit/Write previews). UI: `Views/ClaudePermissionCard.cs` + `Views/ClaudeDiffView.cs` on their
+  own "PermOv" layer in `ExpandedFrame`, driven by `NotchWindow.Permissions.cs`; shortcuts through
+  `KeyboardHookService.PromptKeysActive`. Claude Code shows its own prompt at the same time and whichever answer comes
+  first counts (checked with v2.1.340). Settings: `ClaudePrompts*`, `ClaudeRuleDestination`,
+  `ClaudeAlwaysAllowConfirmed`, `ClaudeAllow/DenyKey*`. Test: the dev server's `--answer none|allow|deny|always [--hold N]`
+  with a `claude -p` run from a scratch folder (an untrusted folder stops interactive `claude` at the trust prompt; your
+  default may be auto mode, so pass `--permission-mode default`), and `--open claude --claude-demo prompts` for the card.
 
 ## Notch Link (PC ↔ phone link)
 
