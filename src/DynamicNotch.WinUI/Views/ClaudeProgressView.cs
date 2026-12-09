@@ -51,7 +51,10 @@ public sealed class ClaudeProgressView : Grid
 
     private readonly Grid _sparkBox = new();
     private readonly Border _ringHost = new(), _glowHost = new(), _barHost = new();
-    private readonly VectorIcon _spark = new(), _tick = new(), _alert = new();
+    private readonly VectorIcon _tick = new(), _alert = new();
+    /// <summary>The Claude logo (<see cref="ClaudeLogo"/>: Assets/claude-logo.svg or .png, else the sparkle), tinted with the state colour.</summary>
+    private readonly Grid _spark = new();
+    private double _logoSize;
     private readonly SolidColorBrush _stateBrush = new(ClaudeMotion.Working), _tintBrush = new(ClaudeMotion.Working);
     private readonly MarqueeText _text = new();
     private readonly TextBlock _count = new(), _others = new();
@@ -303,7 +306,11 @@ public sealed class ClaudeProgressView : Grid
         _sparkBox.VerticalAlignment = VerticalAlignment.Center;
         _sparkBox.HorizontalAlignment = HorizontalAlignment.Left;
         _sparkBox.Children.Add(_ringHost);
-        foreach (var icon in new[] { _spark, _tick, _alert })
+        _spark.HorizontalAlignment = HorizontalAlignment.Center;
+        _spark.VerticalAlignment = VerticalAlignment.Center;
+        _spark.IsHitTestVisible = false;
+        _sparkBox.Children.Add(_spark);
+        foreach (var icon in new[] { _tick, _alert })
         {
             icon.HorizontalAlignment = HorizontalAlignment.Center;
             icon.VerticalAlignment = VerticalAlignment.Center;
@@ -311,7 +318,6 @@ public sealed class ClaudeProgressView : Grid
             _sparkBox.Children.Add(icon);
         }
         SizeIcons();
-        _spark.Data = Icons.SparkleFilled;
         _tick.Data = Icons.Check;
         _alert.Data = Icons.Alert;
         Anim.VisualOf(_tick).Opacity = 0;
@@ -345,10 +351,17 @@ public sealed class ClaudeProgressView : Grid
 
     private void SizeIcons()
     {
-        _spark.Size = SparkSize;
+        // The logo is built at its size (its path is scaled into the box), so a new size builds it again.
+        if (_logoSize != SparkSize)
+        {
+            _logoSize = SparkSize;
+            _spark.Width = _spark.Height = SparkSize;
+            _spark.Children.Clear();
+            _spark.Children.Add(new ClaudeLogo(SparkSize, _stateBrush));
+        }
         _tick.Size = SparkSize;
         _alert.Size = SparkSize;
-        foreach (var icon in new[] { _spark, _tick, _alert })
+        foreach (var icon in new FrameworkElement[] { _spark, _tick, _alert })
         {
             var v = Anim.VisualOf(icon);
             v.CenterPoint = new Vector3((float)SparkSize / 2, (float)SparkSize / 2, 0);
