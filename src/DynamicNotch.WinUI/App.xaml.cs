@@ -146,7 +146,7 @@ public partial class App : Application
             new UsageViewModel(new ClaudeUsageService()),
             focus,
             activity,
-            hub) { Screenshots = shots, Phone = new PhoneViewModel(notchLink), QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
+            hub) { Screenshots = shots, Phone = new PhoneViewModel(notchLink), Claude = new ClaudePageViewModel(settings, claudeCode), QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
 
         foreach (var src in new Action<Action<PillRequest>>[]
                  {
@@ -448,8 +448,9 @@ public partial class App : Application
 
         // Dev: `--phone-demo [burst|typing|all]` plays fake incoming messages into the Phone page's thread (not stored, no
         // phone needed; the page shows the paired phone's thread): typing then a message, a burst of 6, then one more.
-        // Dev: `--claude-demo [run|notasks|permission|input|error|done|all]` plays fake Claude Code sessions into the closed
-        // notch's progress strip (private session list: nothing reaches Claude Code or the real sessions).
+        // Dev: `--claude-demo [run|notasks|permission|input|error|done|all|page]` plays fake Claude Code sessions into the closed
+        // notch's progress strip and the Claude page ("page": two sessions with tasks, agents and context; with `--open claude`)
+        // (private session list: nothing reaches Claude Code or the real sessions).
         int claudeDemo = Array.FindIndex(_args, a => a.Equals("--claude-demo", StringComparison.OrdinalIgnoreCase));
         if (claudeDemo >= 0 && _window != null)
         {

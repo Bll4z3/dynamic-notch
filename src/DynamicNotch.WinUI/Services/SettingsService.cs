@@ -64,6 +64,8 @@ public sealed class AppSettings
     public string ClaudeClosedPriority { get; set; } = "balanced";
     /// <summary>The completion moment (flash, glow, tick) when a session finishes its turn.</summary>
     public bool ClaudeCompletionMoment { get; set; } = true;
+    /// <summary>The Claude page's "Stop after this step" button (answers the PostToolBatch hook with continue: false).</summary>
+    public bool ClaudeStopEnabled { get; set; } = true;
 
     // ---- Notifications + Quick actions page ----
     /// <summary>The notch's own Do Not Disturb: app notification pills are held back (they still go to the history).</summary>

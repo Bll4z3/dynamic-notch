@@ -68,9 +68,21 @@ public sealed class ClaudeCodeService : IDisposable
     private Task<JsonObject?> HandleAsync(ClaudeHookEvent e, CancellationToken ct)
     {
         var s = Sessions.Apply(e);
-        ClaudeCodeLog.Info($"{e.Name}{(e.ToolName is { } t ? $" {t}" : "")}{(e.IsFromAgent ? " (agent)" : "")} · {ClaudeCodeLog.Short(e.SessionId)} {s.ProjectName} → {s.State}");
+        var answer = AnswerFor(Sessions, e, _settings.Current.ClaudeStopEnabled);
+        ClaudeCodeLog.Info($"{e.Name}{(e.ToolName is { } t ? $" {t}" : "")}{(e.IsFromAgent ? " (agent)" : "")} · {ClaudeCodeLog.Short(e.SessionId)} {s.ProjectName} → {s.State}{(answer is null ? "" : " · stop sent")}");
         Ui.Post(() => EventReceived?.Invoke(e));
-        return Task.FromResult<JsonObject?>(null);
+        return Task.FromResult(answer);
+    }
+
+    /// <summary>
+    /// What the notch says back to a hook. Only PostToolBatch (the one synchronous hook besides SessionEnd) gets an
+    /// answer, and only when the Stop button asked for this session: <c>continue: false</c> ends the turn before
+    /// Claude's next model call. Everything else is "no opinion".
+    /// </summary>
+    public static JsonObject? AnswerFor(ClaudeSessions sessions, ClaudeHookEvent e, bool stopEnabled = true)
+    {
+        if (e.Name != "PostToolBatch" || e.IsFromAgent || !stopEnabled || !sessions.TakeStop(e.SessionId, e.StartedAt)) return null;
+        return new JsonObject { ["continue"] = false, ["stopReason"] = "Stopped from Dynamic Notch" };
     }
 
     public void Dispose()

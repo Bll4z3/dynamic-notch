@@ -483,6 +483,7 @@ public sealed class CommandPaletteViewModel : ObservableObject
         (new[] { "clipboard", "shelf" }, "Clipboard + Shelf", "page:Clipboard"),
         (new[] { "focus", "pomodoro", "focus timer" }, "Focus timer", "page:Focus"),
         (new[] { "usage", "claude usage", "limits" }, "Claude usage", "page:Usage"),
+        (new[] { "claude code", "sessions", "tasks", "agents" }, "Claude Code sessions", "page:Claude"),
         (new[] { "screenshots", "screenshot shelf" }, "Screenshot shelf", "page:Screenshots"),
     };
 

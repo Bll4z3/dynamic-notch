@@ -60,6 +60,28 @@ public static class ClaudeMotion
     /// <summary>A failed turn stays this long (ms).</summary>
     public const int ErrorHoldMs = 6000;
 
+    // ---- The Claude page (open notch) ---------------------------------------------------------------------------
+    /// <summary>Session tabs: height, the ring around each tab's logo.</summary>
+    public const double TabHeight = 26, TabRing = 16, TabRingThickness = 1.8, TabLogo = 8;
+    /// <summary>The context meter's ring.</summary>
+    public const double ContextRing = 18, ContextRingThickness = 2.2;
+    /// <summary>The subagents card's width (it folds away when there are none).</summary>
+    public const double AgentsWidth = 212;
+    /// <summary>Task and agent rows: height, the status glyph's box.</summary>
+    public const double RowHeight = 22, GlyphBox = 16;
+    /// <summary>Done rows fade to this opacity.</summary>
+    public const double DoneOpacity = 0.5;
+    /// <summary>Rows arriving one after another (ms), capped.</summary>
+    public const int RowStaggerMs = 40, RowStaggerCapMs = 280;
+    /// <summary>A leaving row's fade before it is taken out (ms), and the glide of the rows that close the gap (ms).</summary>
+    public const int RowLeaveMs = 200, RowGlideMs = 300;
+    /// <summary>A fill change on the page's rings (ms) and the running agent's spinner (s per turn).</summary>
+    public const int RingFillMs = 450;
+    /// <summary>The closed strip: after a wheel step it names the session and its place ("Notch · 2/3") this long (ms);
+    /// between equally ranked sessions the most recently active one takes over at most this often (ms).</summary>
+    public const int CyclePositionMs = 1800, FocusDwellMs = 4000;
+    public const double SpinPeriod = 1.1;
+
     /// <summary>No loops, no marquee, quick fades: performance mode, Windows animations off or the Reduced feel.</summary>
     public static bool Plain => Motion.LowPower || !Anim.Enabled || Motion.Feel == "reduced";
 

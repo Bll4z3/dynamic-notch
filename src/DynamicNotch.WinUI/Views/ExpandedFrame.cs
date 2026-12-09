@@ -193,6 +193,8 @@ public sealed class ExpandedFrame : Grid
         _pageViews[PageId.Screenshots] = Screenshots;
         Phone = new PhonePage(vm.Phone);
         _pageViews[PageId.Phone] = Phone;
+        Claude = new ClaudePage(vm.Claude);
+        _pageViews[PageId.Claude] = Claude;
         Notifications = new HistoryPanel(vm.Hub);
         _pageViews[PageId.Notifications] = Notifications;
         QuickActions = new QuickActionsPanel(vm.Hub);
@@ -232,6 +234,7 @@ public sealed class ExpandedFrame : Grid
         foreach (var (el, order) in FocusTimer.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Screenshots.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Phone.StaggerBlocks) Stagger.Add(el, order);
+        foreach (var (el, order) in Claude.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Notifications.StaggerBlocks) Stagger.Add(el, order);
         Stagger.Add(_footerInner, 11); // page dots and devices: last, fading up gently
 
@@ -300,6 +303,8 @@ public sealed class ExpandedFrame : Grid
     public ScreenshotPage Screenshots { get; }
     /// <summary>The Phone page (Notch Link chat).</summary>
     public PhonePage Phone { get; }
+    /// <summary>The Claude page (Claude Code sessions).</summary>
+    public ClaudePage Claude { get; }
     /// <summary>The pop-up under the header icons (every feature that's a header icon).</summary>
     public HeaderPopup Popup { get; }
     public HistoryPanel Notifications { get; }

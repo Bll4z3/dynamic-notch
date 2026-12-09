@@ -85,6 +85,9 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>The Phone page (Notch Link chat with the paired phone).</summary>
     public PhoneViewModel Phone { get; init; } = null!;
 
+    /// <summary>The Claude page (Claude Code sessions: tasks, activity, agents, context, Stop).</summary>
+    public ClaudePageViewModel Claude { get; init; } = null!;
+
     public ICommand OpenSettingsCommand { get; }
     /// <summary>The app opens the (single) Settings window.</summary>
     public event Action? OpenSettingsRequested;

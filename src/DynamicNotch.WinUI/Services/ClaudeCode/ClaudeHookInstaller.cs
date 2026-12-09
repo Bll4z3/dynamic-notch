@@ -24,7 +24,7 @@ public sealed record HookInstallStatus(HookInstallState State, string Detail);
 public sealed class ClaudeHookInstaller
 {
     /// <summary>Bump when <see cref="Spec"/> changes, so Settings offers "Update hooks" to people on the old set.</summary>
-    public const int HooksVersion = 2;
+    public const int HooksVersion = 3;
     public const string RelayArg = "--claude-hook";
     private const string VersionArg = "--hooks-version";
     private const int KeepBackups = 10;
@@ -32,7 +32,9 @@ public sealed class ClaudeHookInstaller
     /// <summary>
     /// The hooks the notch installs: event, matcher (null = all) and whether Claude Code waits for it. Events the notch
     /// only watches are async, so Claude Code never waits on the relay for them; SessionEnd can't be (the session is
-    /// closing), and it is quick anyway.
+    /// closing), and it is quick anyway. PostToolBatch is the one the notch answers: Claude Code waits for it (once per
+    /// round of tool calls) so the notch's Stop button can end the turn there with <c>continue: false</c>. The relay
+    /// returns at once when the notch isn't running.
     /// </summary>
     private static readonly (string Event, string? Matcher, bool Async)[] Spec =
     {
@@ -47,6 +49,7 @@ public sealed class ClaudeHookInstaller
         ("PreToolUse", "*", true),
         ("PostToolUse", "*", true),
         ("PostToolUseFailure", "*", true),
+        ("PostToolBatch", null, false),
         ("SubagentStart", null, true),
         ("SubagentStop", null, true),
         ("PreCompact", null, true),
@@ -129,8 +132,9 @@ public sealed class ClaudeHookInstaller
             ["type"] = "command",
             ["command"] = _exe,
             ["args"] = new JsonArray(RelayArg, VersionArg, HooksVersion.ToString()),
-            // Async ones end on their own in a moment; SessionEnd shares Claude Code's short exit budget.
-            ["timeout"] = ev == "SessionEnd" ? 2 : 10,
+            // Async ones end on their own in a moment; SessionEnd shares Claude Code's short exit budget, and
+            // PostToolBatch holds up the turn, so neither may hang.
+            ["timeout"] = ev switch { "SessionEnd" => 2, "PostToolBatch" => 5, _ => 10 },
         };
         if (isAsync) h["async"] = true;
         return h;

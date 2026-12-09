@@ -33,19 +33,34 @@ public static class ClaudeCodeDevHost
 
         string pipe = ArgAfter(args, "--pipe") ?? ClaudeHookPipe.DefaultName;
         int seconds = int.TryParse(ArgAfter(args, "--seconds"), out int s) ? s : 600;
+        // --stop-after N: press the Stop button for a session once it has finished N tool calls (tests the PostToolBatch answer).
+        int stopAfter = int.TryParse(ArgAfter(args, "--stop-after"), out int sa) ? sa : 0;
+        var toolCounts = new Dictionary<string, int>();
         var sessions = new ClaudeSessions(a => a());
         using var server = new ClaudeHookServer(pipe)
         {
             Handler = (e, _) =>
             {
                 var after = sessions.Apply(e);
+                if (stopAfter > 0 && e.Name == "PostToolUse" && !e.IsFromAgent)
+                {
+                    lock (toolCounts)
+                    {
+                        int n = toolCounts[e.SessionId] = toolCounts.GetValueOrDefault(e.SessionId) + 1;
+                        if (n == stopAfter && sessions.RequestStop(e.SessionId)) ClaudeCodeLog.Info($"stop requested after {n} tool calls");
+                    }
+                }
+                var answer = ClaudeCodeService.AnswerFor(sessions, e);
+                if (answer is not null) ClaudeCodeLog.Info($"PostToolBatch answered: {answer.ToJsonString()}");
+                if (e.Name == "PostToolBatch") ClaudeCodeLog.Info($"PostToolBatch took {(DateTime.UtcNow - e.StartedAt).TotalMilliseconds:F0} ms from hook start");
                 ClaudeCodeLog.Info($"{e.Name}{(e.ToolName is { } t ? $" {t}" : "")}{(e.IsFromAgent ? $" (agent {e.AgentType})" : "")} · " +
                                    $"{ClaudeCodeLog.Short(e.SessionId)} {after.ProjectName} → {after.State}" +
                                    $"{(after.RunningAgents > 0 ? $", {after.RunningAgents} agents" : "")}" +
                                    $"{(after.Progress is { } p ? $" · {p.Done}/{p.Total} {p.Fraction:P0}" : "")}");
                 // The stage holds file names: console only, never the log.
                 if (after.Stage is { } stage) Console.WriteLine($"    stage: {stage}");
-                return Task.FromResult<JsonObject?>(null);
+                if (after.Context is { } ctx) Console.WriteLine($"    context: {ctx.Tokens} of {ctx.WindowSize}");
+                return Task.FromResult(answer);
             },
         };
         if (server.Start() is { } startError) { ClaudeCodeLog.Error(startError); Environment.ExitCode = 1; return; }
@@ -136,6 +151,50 @@ public static class ClaudeCodeDevHost
 
         s = Send($"{{\"hook_event_name\":\"StopFailure\",{S}}}");
         Check("stop failure → failed", s.State == ClaudeSessionState.Failed, s.State.ToString());
+
+        // Phase 3: the page's task items, activity line, subagents, stop and context.
+        s = Send($"{{\"hook_event_name\":\"UserPromptSubmit\",{S},\"prompt\":\"again\"}}");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"mcp__ccd_turn__update_plan\",\"tool_input\":{{\"items\":[{{\"content\":\"A\",\"status\":\"completed\"}},{{\"content\":\"B\",\"status\":\"in_progress\"}},{{\"content\":\"B\",\"status\":\"pending\"}}]}}}}");
+        var items = s.Progress?.Items ?? Array.Empty<ClaudeTaskItem>();
+        Check("items with statuses", items.Select(i => i.Status).SequenceEqual(new[] { ClaudeTaskStatus.Done, ClaudeTaskStatus.Active, ClaudeTaskStatus.Pending }),
+            string.Join(",", items.Select(i => i.Status)));
+        Check("same-named items get their own keys", items.Select(i => i.Key).Distinct().Count() == 3, string.Join(",", items.Select(i => i.Key)));
+        var before = s.Progress;
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Read\",\"tool_input\":{{\"file_path\":\"a.cs\"}}}}");
+        Check("unchanged list keeps its snapshot", ReferenceEquals(before, s.Progress), "a new list");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Read\",\"tool_input\":{{\"file_path\":\"b.cs\"}}}}");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Read\",\"tool_input\":{{\"file_path\":\"c.cs\"}}}}");
+        Check("reads fold into one activity line", s.Activity?.Text == "Reading 3 files", s.Activity?.Text ?? "null");
+        var since = s.Activity?.Since;
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Bash\",\"tool_input\":{{\"description\":\"run npm test\"}}}}");
+        Check("a new kind of tool starts a new line", s.Activity?.Text == "Run npm test" && s.Activity.Since > since, s.Activity?.Text ?? "null");
+
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Agent\",\"tool_input\":{{\"description\":\"Find the auth code\",\"subagent_type\":\"Explore\"}}}}");
+        s = Send($"{{\"hook_event_name\":\"SubagentStart\",{S},\"agent_id\":\"ag7\",\"agent_type\":\"Explore\"}}");
+        Check("subagent running with its description", s.Agents is [{ Description: "Find the auth code", Type: "Explore", Running: true }] && s.RunningAgents == 1,
+            string.Join(",", s.Agents?.Select(a => $"{a.Type}:{a.Description}:{a.Running}") ?? Array.Empty<string>()));
+        s = Send($"{{\"hook_event_name\":\"SubagentStop\",{S},\"agent_id\":\"ag7\",\"agent_type\":\"Explore\"}}");
+        Check("finished subagent stays, ticked", s.Agents is [{ Running: false }] && s.RunningAgents == 0, s.RunningAgents.ToString());
+
+        Check("stop request", sessions.RequestStop("s1") && sessions.Get("s1")?.StopRequested == true, "not taken");
+        var batch = ClaudeHookEvent.Parse(JsonNode.Parse($"{{\"hook_event_name\":\"PostToolBatch\",{S}}}"), t = t.AddMilliseconds(5))!;
+        sessions.Apply(batch);
+        var answer = ClaudeCodeService.AnswerFor(sessions, batch);
+        Check("PostToolBatch answers continue:false", answer?["continue"]?.GetValue<bool>() == false, answer?.ToJsonString() ?? "null");
+        s = sessions.Get("s1")!;
+        Check("stopped session shows finished", s.State == ClaudeSessionState.Finished && !s.StopRequested, $"{s.State} {s.StopRequested}");
+        Check("the next batch gets no answer", ClaudeCodeService.AnswerFor(sessions, batch) is null, "answered again");
+        Check("a finished session can't be stopped", !sessions.RequestStop("s1"), "accepted");
+        s = Send($"{{\"hook_event_name\":\"UserPromptSubmit\",{S},\"prompt\":\"more\"}}");
+        Check("finished subagents cleared on the next prompt", s.Agents is { Count: 0 }, s.Agents?.Count.ToString() ?? "null");
+
+        const string Tail = "ated\":1}}\n" +
+            "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":1000,\"cache_creation_input_tokens\":200,\"output_tokens\":9}}}\n" +
+            "{\"type\":\"assistant\",\"isSidechain\":true,\"message\":{\"usage\":{\"input_tokens\":99999}}}\n" +
+            "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n";
+        Check("context tokens from the transcript tail", ClaudeContextReader.TokensFromTail(Tail) == 1205, ClaudeContextReader.TokensFromTail(Tail)?.ToString() ?? "null");
+        Check("1M window for [1m] models", ClaudeContextReader.WindowFor("claude-opus-5-5[1m]", 10) == 1_000_000, "");
+        Check("window grows past 200k when use does", ClaudeContextReader.WindowFor("claude-opus-5-5", 250_000) == 1_000_000, "");
 
         sessions.Dispose();
         Console.WriteLine(failures == 0 ? "all checks passed" : $"{failures} check(s) failed");

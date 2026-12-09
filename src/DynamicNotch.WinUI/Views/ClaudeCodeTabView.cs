@@ -66,6 +66,17 @@ internal sealed class ClaudeCodeTabView : Grid
         notch.Children.Add(style);
         stack.Children.Add(SettingsUi.Card(notch));
 
+        // ---- The Claude page ----
+        stack.Children.Add(SettingsUi.SectionHeader("Claude page"));
+        var page = new StackPanel();
+        page.Children.Add(SettingsUi.ToggleRow("Stop button",
+            "\"Stop after this step\" on the Claude page ends a session's turn before its next step (not mid-reply, and not while it waits for your permission)",
+            () => vm.StopEnabled, v => vm.StopEnabled = v, vm, nameof(vm.StopEnabled)));
+        var pageNote = Caption("The page lists every open session's tasks, agents and context use. Add, move or hide it in Settings ▸ Layout.");
+        pageNote.Margin = new Thickness(0, Theme.S1, 0, Theme.S1);
+        page.Children.Add(pageNote);
+        stack.Children.Add(SettingsUi.Card(page));
+
         // ---- Hooks ----
         stack.Children.Add(SettingsUi.SectionHeader("Hooks"));
         var hooks = new StackPanel();

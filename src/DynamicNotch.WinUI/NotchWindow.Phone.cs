@@ -34,6 +34,7 @@ public sealed partial class NotchWindow
         bool visible = OpenAndSettled && (onPage || _frame.Popup.Current == PageId.Phone);
         if (Vm.Phone.IsVisible && !visible) _frame.Phone.OnHidden();
         Vm.Phone.IsVisible = visible;
+        UpdateClaudePageVisible(); // same moments: page, overlay, pop-up and settle changes
     }
 
     /// <summary>A drag entering the open notch on the Phone page (with a phone to send to) targets the phone.</summary>

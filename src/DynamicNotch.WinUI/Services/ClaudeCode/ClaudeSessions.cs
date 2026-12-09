@@ -39,7 +39,21 @@ public sealed record ClaudeSessionInfo(
     ClaudeProgress? Progress = null,
     string? Stage = null,
     DateTime? WorkStartedAt = null,
-    DateTime StateChangedAt = default);
+    DateTime StateChangedAt = default,
+    string? TranscriptPath = null,
+    IReadOnlyList<ClaudeAgentInfo>? Agents = null,
+    ClaudeActivity? Activity = null,
+    ClaudeContextInfo? Context = null,
+    bool StopRequested = false)
+{
+    public bool IsOpen => State != ClaudeSessionState.Ended;
+}
+
+/// <summary>A subagent the session started this turn: running until <see cref="FinishedAt"/> is set.</summary>
+public sealed record ClaudeAgentInfo(string Id, string? Type, string? Description, DateTime StartedAt, DateTime? FinishedAt = null)
+{
+    public bool Running => FinishedAt is null;
+}
 
 /// <summary>
 /// Keeps one entry per Claude Code session from its hook events. A session the notch first hears of mid-way (the notch
@@ -95,6 +109,7 @@ public sealed class ClaudeSessions : IDisposable
             if (e.Cwd is { } cwd) s.Cwd = cwd;
             if (e.PermissionMode is { } mode) s.PermissionMode = mode;
             if (e.Str("session_title") is { Length: > 0 } title) s.Title = title;
+            if (e.TranscriptPath is { Length: > 0 } transcript && !e.IsFromAgent) s.TranscriptPath = transcript;
             if (e.StartedAt > s.LastEventAt) s.LastEventAt = e.StartedAt;
             Transition(s, e);
             s.Tasks.Apply(e);
@@ -107,7 +122,101 @@ public sealed class ClaudeSessions : IDisposable
             changed = after != before;
         }
         if (changed) _post(() => Changed?.Invoke());
+        if (ReadsContext(e)) RefreshContext(e.SessionId);
         return after;
+    }
+
+    /// <summary>
+    /// Asks the session to stop at its next round of tool calls (the PostToolBatch hook answers <c>continue: false</c>).
+    /// False when the session isn't there or isn't working.
+    /// </summary>
+    public bool RequestStop(string id)
+    {
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var s) || s.State is not (ClaudeSessionState.Working or ClaudeSessionState.Compacting)) return false;
+            s.StopRequested = true;
+        }
+        _post(() => Changed?.Invoke());
+        return true;
+    }
+
+    /// <summary>
+    /// Takes a pending stop request for the session (true once per request). The caller answers the hook with
+    /// <c>continue: false</c>, after which Claude Code ends the turn without a Stop event, so the session is marked
+    /// finished here; if Claude carries on anyway, its next tool call makes it Working again.
+    /// </summary>
+    public bool TakeStop(string id, DateTime at)
+    {
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var s) || !s.StopRequested) return false;
+            s.EndTurn();
+            if (at >= s.StateAt && s.State != ClaudeSessionState.Ended)
+            {
+                s.State = ClaudeSessionState.Finished;
+                s.StateAt = at;
+                s.StateChangedAt = DateTime.UtcNow;
+            }
+        }
+        _post(() => Changed?.Invoke());
+        return true;
+    }
+
+    /// <summary>Sets a session's context use directly (the demo, which has no transcript).</summary>
+    public void SetContext(string id, ClaudeContextInfo? context)
+    {
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var s)) return;
+            s.Context = context;
+        }
+        _post(() => Changed?.Invoke());
+    }
+
+    // Context use changes with every reply: re-read it after tool results, at the end of a turn and after compaction,
+    // at most every couple of seconds per session, off the hook thread.
+    private static readonly TimeSpan ContextEvery = TimeSpan.FromSeconds(2);
+
+    private static bool ReadsContext(ClaudeHookEvent e) => !e.IsFromAgent && e.Name is "PostToolUse" or "PostToolUseFailure"
+        or "Stop" or "PostCompact" or "UserPromptSubmit" or "SessionStart";
+
+    private void RefreshContext(string id)
+    {
+        string? path;
+        string? model;
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(id, out var s) || s.TranscriptPath is null || s.ContextReading) return;
+            if (DateTime.UtcNow - s.ContextReadAt < ContextEvery) { s.ContextAgain = true; return; }
+            s.ContextReading = true;
+            s.ContextReadAt = DateTime.UtcNow;
+            path = s.TranscriptPath;
+            model = s.Model;
+        }
+        _ = Task.Run(async () =>
+        {
+            long? tokens = ClaudeContextReader.ReadTokens(path);
+            bool again, changed = false;
+            lock (_gate)
+            {
+                if (!_sessions.TryGetValue(id, out var s)) return;
+                s.ContextReading = false;
+                again = s.ContextAgain;
+                s.ContextAgain = false;
+                if (tokens is { } t && s.Context?.Tokens != t)
+                {
+                    s.Context = new ClaudeContextInfo(t, ClaudeContextReader.WindowFor(model, t), DateTime.UtcNow);
+                    changed = true;
+                }
+            }
+            if (changed) _post(() => Changed?.Invoke());
+            if (again)
+            {
+                await Task.Delay(ContextEvery);
+                RefreshContext(id);
+            }
+        });
     }
 
     private static void Transition(Session s, ClaudeHookEvent e)
@@ -126,7 +235,7 @@ public sealed class ClaudeSessions : IDisposable
         {
             case "SessionStart":
                 if (e.Str("model") is { Length: > 0 } model) s.Model = model;
-                if (e.Str("source") is "startup" or "clear") s.Agents.Clear();
+                if (e.Str("source") is "startup" or "clear") s.ClearAgents(all: true);
                 if (e.Str("source") == "compact") Set(s.BeforeCompact ?? ClaudeSessionState.Working);
                 else Set(ClaudeSessionState.Idle);
                 break;
@@ -135,15 +244,21 @@ public sealed class ClaudeSessions : IDisposable
                 {
                     s.CurrentTool = null;
                     s.Stage = null;
+                    s.Activity = null;
+                    s.StopRequested = false;
+                    s.ClearAgents(all: false);
                     if (fresh) s.WorkStartedAt = e.StartedAt;
                     Set(ClaudeSessionState.Working);
                 }
                 break;
             case "PreToolUse":
+                if (main && e.ToolName is "Task" or "Agent")
+                    s.AgentCalls.Enqueue((e.Obj("tool_input")?["subagent_type"]?.ToString(), e.Obj("tool_input")?["description"]?.ToString()));
                 if (main && s.State != ClaudeSessionState.Compacting)
                 {
                     s.CurrentTool = e.ToolName;
                     if (ClaudeStageText.For(e.ToolName, e.Obj("tool_input")) is { } stage) s.Stage = stage;
+                    s.Activity = ClaudeStageText.NextActivity(s.Activity, e.ToolName, e.Obj("tool_input"), e.StartedAt);
                     // A question or a plan to approve waits on the person, like a permission prompt.
                     Set(e.ToolName is "AskUserQuestion" or "ExitPlanMode" ? ClaudeSessionState.NeedsInput : ClaudeSessionState.Working);
                 }
@@ -169,10 +284,10 @@ public sealed class ClaudeSessions : IDisposable
                 }
                 break;
             case "Stop":
-                if (main) { s.CurrentTool = null; s.Stage = null; Set(ClaudeSessionState.Finished); }
+                if (main) { s.EndTurn(); Set(ClaudeSessionState.Finished); }
                 break;
             case "StopFailure":
-                if (main) { s.CurrentTool = null; s.Stage = null; Set(ClaudeSessionState.Failed); }
+                if (main) { s.EndTurn(); Set(ClaudeSessionState.Failed); }
                 break;
             case "PreCompact":
                 if (s.State != ClaudeSessionState.Compacting) s.BeforeCompact = s.State;
@@ -183,14 +298,14 @@ public sealed class ClaudeSessions : IDisposable
                 s.BeforeCompact = null;
                 break;
             case "SubagentStart":
-                if (e.AgentId is { } started) s.Agents.Add(started);
+                if (e.AgentId is { } started) s.StartAgent(started, e.AgentType, e.StartedAt);
                 break;
             case "SubagentStop":
-                if (e.AgentId is { } stopped) s.Agents.Remove(stopped);
+                if (e.AgentId is { } stopped) s.FinishAgent(stopped, e.StartedAt);
                 break;
             case "SessionEnd":
-                s.Agents.Clear();
-                s.CurrentTool = null;
+                s.ClearAgents(all: true);
+                s.EndTurn();
                 s.State = ClaudeSessionState.Ended; // whatever raced it, the session is over
                 s.StateAt = DateTime.MaxValue;
                 s.EndedAt = DateTime.UtcNow;
@@ -229,10 +344,67 @@ public sealed class ClaudeSessions : IDisposable
         public ClaudeSessionState? BeforeCompact;
         public DateTime StateAt = DateTime.MinValue, LastEventAt = startedAt;
         public DateTime? EndedAt;
-        public readonly HashSet<string> Agents = new();
+        public string? TranscriptPath;
+        public ClaudeActivity? Activity;
+        public ClaudeContextInfo? Context;
+        public bool StopRequested;
+        public bool ContextReading, ContextAgain;
+        public DateTime ContextReadAt = DateTime.MinValue;
+
+        // Subagents in the order they started; the list handed out is rebuilt only when it changes, so snapshots of an
+        // unchanged session stay equal.
+        private readonly List<ClaudeAgentInfo> _agents = new();
+        private IReadOnlyList<ClaudeAgentInfo> _agentsOut = Array.Empty<ClaudeAgentInfo>();
+        /// <summary>Task/Agent tool calls waiting for their SubagentStart: (subagent type, description).</summary>
+        public readonly Queue<(string? Type, string? Description)> AgentCalls = new();
+
+        public void StartAgent(string id, string? type, DateTime at)
+        {
+            if (_agents.Any(a => a.Id == id)) return;
+            string? description = null;
+            if (AgentCalls.Count > 0)
+            {
+                // The oldest call of the same type, else the oldest call.
+                var calls = AgentCalls.ToList();
+                int i = calls.FindIndex(c => c.Type is not null && c.Type == type);
+                if (i < 0) i = 0;
+                description = calls[i].Description;
+                calls.RemoveAt(i);
+                AgentCalls.Clear();
+                foreach (var c in calls) AgentCalls.Enqueue(c);
+            }
+            _agents.Add(new ClaudeAgentInfo(id, type, description, at));
+            _agentsOut = _agents.ToList();
+        }
+
+        public void FinishAgent(string id, DateTime at)
+        {
+            int i = _agents.FindIndex(a => a.Id == id);
+            if (i < 0 || !_agents[i].Running) return;
+            _agents[i] = _agents[i] with { FinishedAt = at };
+            _agentsOut = _agents.ToList();
+        }
+
+        /// <summary>Drops finished agents (a new prompt), or every agent (session start, clear, end).</summary>
+        public void ClearAgents(bool all)
+        {
+            int removed = _agents.RemoveAll(a => all || !a.Running);
+            if (all) AgentCalls.Clear();
+            if (removed > 0) _agentsOut = _agents.ToList();
+        }
+
+        public void EndTurn()
+        {
+            CurrentTool = null;
+            Stage = null;
+            Activity = null;
+            StopRequested = false;
+            AgentCalls.Clear();
+        }
 
         public ClaudeSessionInfo Snapshot() => new(Id, Cwd, ProjectOf(Cwd), Title, State, Model, PermissionMode, CurrentTool,
-            Agents.Count, StartedAt, LastEventAt, Tasks.Current, Stage, WorkStartedAt, StateChangedAt);
+            _agents.Count(a => a.Running), StartedAt, LastEventAt, Tasks.Current, Stage, WorkStartedAt, StateChangedAt,
+            TranscriptPath, _agentsOut, Activity, Context, StopRequested);
     }
 
     /// <summary>The project's folder name ("Dynamic Island Project"), or "Claude Code" when there's no folder.</summary>

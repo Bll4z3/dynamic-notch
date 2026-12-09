@@ -3,11 +3,25 @@ using System.Text.RegularExpressions;
 
 namespace DynamicNotch.ClaudeCode;
 
-/// <summary>How far a session is through its task list: done of total, and the label of the task under way.</summary>
+public enum ClaudeTaskStatus { Pending, Active, Done }
+
+/// <summary>
+/// One task of a session's list. <see cref="Key"/> stays the same while the task lives (its id for TaskCreate tasks, its
+/// label plus how many same-named tasks come before it for whole-list sources), so the page can animate a task in, its
+/// tick, and its removal.
+/// </summary>
+public sealed record ClaudeTaskItem(string Key, string Label, string? ActiveLabel, ClaudeTaskStatus Status);
+
+/// <summary>
+/// How far a session is through its task list: done of total, the label of the task under way, and the list itself.
+/// <see cref="Items"/> is a fresh list only when something in it changed, so snapshots compare equal when nothing did.
+/// </summary>
 public sealed record ClaudeProgress(int Done, int Total, string? TaskLabel)
 {
     /// <summary>0..1.</summary>
     public double Fraction => Total <= 0 ? 0 : Math.Clamp((double)Done / Total, 0, 1);
+
+    public IReadOnlyList<ClaudeTaskItem> Items { get; init; } = Array.Empty<ClaudeTaskItem>();
 }
 
 /// <summary>
@@ -38,20 +52,43 @@ public sealed class ClaudeTaskTracker
     private bool _tasksLast;                                  // which kind of list was touched last
     private string? _pendingSubject;                          // TaskCreate PreToolUse, waiting for its id
 
+    private ClaudeProgress? _last;
+
     /// <summary>The current progress, or null when the session keeps no task list.</summary>
     public ClaudeProgress? Current
     {
         get
         {
-            IEnumerable<Item> items = _tasksLast ? _taskOrder.Select(id => _tasks[id]) : _todos;
-            var list = items.ToList();
-            if (list.Count == 0) return null;
-            int done = list.Count(i => i.Status == Status.Done);
-            var active = list.FirstOrDefault(i => i.Status == Status.Active);
+            var items = new List<ClaudeTaskItem>();
+            if (_tasksLast)
+            {
+                foreach (var id in _taskOrder) items.Add(ToItem("id:" + id, _tasks[id]));
+            }
+            else
+            {
+                var seen = new Dictionary<string, int>();
+                foreach (var i in _todos)
+                {
+                    int n = seen.GetValueOrDefault(i.Label);
+                    seen[i.Label] = n + 1;
+                    items.Add(ToItem($"t:{i.Label}#{n}", i));
+                }
+            }
+            if (items.Count == 0) return _last = null;
+            if (_last is { } last && last.Items.SequenceEqual(items)) return last;
+            int done = items.Count(i => i.Status == ClaudeTaskStatus.Done);
+            var active = items.FirstOrDefault(i => i.Status == ClaudeTaskStatus.Active);
             string? label = active is null ? null : active.ActiveLabel ?? active.Label;
-            return new ClaudeProgress(done, list.Count, label);
+            return _last = new ClaudeProgress(done, items.Count, label) { Items = items };
         }
     }
+
+    private static ClaudeTaskItem ToItem(string key, Item i) => new(key, i.Label, i.ActiveLabel, i.Status switch
+    {
+        Status.Done => ClaudeTaskStatus.Done,
+        Status.Active => ClaudeTaskStatus.Active,
+        _ => ClaudeTaskStatus.Pending,
+    });
 
     /// <summary>True when the event is one this tracker reads (its tool call shouldn't become the stage text).</summary>
     public static bool IsTaskTool(string? tool) => tool is "TodoWrite" or "TaskCreate" or "TaskUpdate" or "TaskList" or "TaskGet"

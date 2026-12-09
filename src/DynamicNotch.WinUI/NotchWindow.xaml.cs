@@ -101,6 +101,7 @@ public sealed partial class NotchWindow : Window
         BuildOverlays();
         BuildLyrics();
         BuildClaude();
+        BuildClaudePage();
         BuildBatteryIndicators();
         BuildUsageRings();
         BuildPillIcon();
@@ -798,6 +799,7 @@ public sealed partial class NotchWindow : Window
     {
         if (_state is NotchState.Pill or NotchState.Activity) return; // pills handle their own click (dismiss)
         if (ClosedPressStart(e)) return; // a press on a closed indicator is its own click (battery settings, Claude Usage)
+        ClaudeClosedPress(); // the closed Claude strip opens on the Claude page
         if (ClickToOpen && _state != NotchState.Expanded)
         {
             // Click to open: the click opens it exactly as a hover would (not pinned), so moving away, clicking

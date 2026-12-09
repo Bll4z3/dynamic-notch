@@ -30,8 +30,8 @@ public sealed partial class NotchWindow
     private CompSpring _claudeShow = null!;
     private bool _claudeStripOn, _claudeCompactOn;
     private ClaudeStripModel? _claudeModel;
-    private string? _claudeFocusId;
-    private DateTime _claudeTextAt;
+    private string? _claudeFocusId, _claudeTextFocus;
+    private DateTime _claudeTextAt, _claudeFocusAt;
     private DispatcherQueueTimer _claudeExpiry = null!, _claudeDwell = null!;
 
     /// <summary>Dev (--claude-demo): sessions played by the demo instead of the real hooks.</summary>
@@ -94,7 +94,10 @@ public sealed partial class NotchWindow
 
             // Stage text: a new line waits until the previous one has been up a moment (quick tools don't flicker),
             // unless the state changed.
-            if (model != null && _claudeModel != null && model.State == _claudeModel.State && model.Text != _claudeModel.Text)
+            // A different session (a wheel step, another took over) shows at once.
+            bool sameSession = _claudeFocusId == _claudeTextFocus;
+            _claudeTextFocus = _claudeFocusId;
+            if (sameSession && model != null && _claudeModel != null && model.State == _claudeModel.State && model.Text != _claudeModel.Text)
             {
                 double since = (DateTime.UtcNow - _claudeTextAt).TotalMilliseconds;
                 if (since < ClaudeMotion.StageDwellMs)
@@ -116,6 +119,7 @@ public sealed partial class NotchWindow
                 _claudeCompact.Apply(model, animate);
             }
             ApplyTargets();
+            SyncClaudePage();
         }
         catch (Exception ex) { App.LogError(ex); } // raised from timers and session events: never let it end the app
     }
@@ -152,14 +156,27 @@ public sealed partial class NotchWindow
             }
         }
 
-        var ranked = source.All.Select(s => (s, r: Rank(s))).Where(x => x.r > 0)
+        var all = source.All;
+        // A picked session (wheel, or a tab on the page) is followed while it works; once it goes quiet the notch picks again.
+        if (_claudeManualId != null && all.FirstOrDefault(s => s.Id == _claudeManualId) is not
+            { State: ClaudeSessionState.Working or ClaudeSessionState.Compacting or ClaudeSessionState.NeedsPermission or ClaudeSessionState.NeedsInput })
+            _claudeManualId = null;
+        // Among equals: the picked one, else the most recently active, but the followed one keeps the strip a moment
+        // so two busy sessions don't flicker back and forth.
+        bool sticky = now - _claudeFocusAt < TimeSpan.FromMilliseconds(ClaudeMotion.FocusDwellMs);
+        var ranked = all.Select(s => (s, r: Rank(s))).Where(x => x.r > 0)
             .OrderByDescending(x => x.r)
-            .ThenByDescending(x => x.s.Id == _claudeFocusId) // keep following the same session among equals
+            .ThenByDescending(x => x.s.Id == _claudeManualId)
+            .ThenByDescending(x => sticky && x.s.Id == _claudeFocusId)
             .ThenByDescending(x => x.s.LastEventAt).ToList();
         nextExpiry = expiry;
         if (ranked.Count == 0) { _claudeFocusId = null; return null; }
         var focus = ranked[0].s;
+        if (focus.Id != _claudeFocusId) _claudeFocusAt = now;
         _claudeFocusId = focus.Id;
+        if (sticky && ranked.Count > 1) Soonest(ref expiry, _claudeFocusAt + TimeSpan.FromMilliseconds(ClaudeMotion.FocusDwellMs));
+        if (now < _claudeCycleShownUntil) Soonest(ref expiry, _claudeCycleShownUntil);
+        nextExpiry = expiry;
         int others = ranked.Count(x => x.s.Id != focus.Id && x.r >= 2);
 
         var state = focus.State switch
@@ -187,6 +204,9 @@ public sealed partial class NotchWindow
             _ => focus.CurrentTool != null && focus.Stage != null ? focus.Stage
                  : focus.Progress?.TaskLabel ?? focus.Stage ?? "Thinking…",
         };
+        // Just after a wheel step: which session, of how many.
+        if (now < _claudeCycleShownUntil && focus.Id == _claudeManualId)
+            text = $"{focus.ProjectName} · {_claudeCyclePosition.At}/{_claudeCyclePosition.Of}";
         var p = focus.Progress;
         return new ClaudeStripModel(state, text, p?.Fraction, p?.Done ?? 0, p?.Total ?? 0, others, focus.WorkStartedAt ?? focus.StateChangedAt);
     }
@@ -313,6 +333,7 @@ public sealed partial class NotchWindow
         try
         {
             await Task.Delay(1500);
+            if (which == "page") { await ClaudePageDemoAsync(sessions); return; }
             string[] runs = which switch
             {
                 "all" => new[] { "run", "notasks", "permission", "input", "error" },

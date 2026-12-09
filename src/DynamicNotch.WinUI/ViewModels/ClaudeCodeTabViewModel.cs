@@ -70,6 +70,17 @@ public sealed class ClaudeCodeTabViewModel : ObservableObject
         }
     }
 
+    public bool StopEnabled
+    {
+        get => _settings.Current.ClaudeStopEnabled;
+        set
+        {
+            if (value == StopEnabled) return;
+            _settings.Update(s => s.ClaudeStopEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
     public static string PriorityText(string id) => id switch
     {
         "claude" => "While Claude works, its progress takes the closed notch over the clock, music and timers.",

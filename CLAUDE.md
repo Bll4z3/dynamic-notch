@@ -38,6 +38,13 @@
   `Views/ClaudeMotion.cs`. Settings: `ClaudeProgressEnabled`, `ClaudeClosedPriority` (claude|balanced|content),
   `ClaudeCompletionMoment`. Test: `--claude-hooks-selftest` (headless parsing checks, exit 1 on failure) and
   `--claude-demo [run|notasks|permission|input|error|all]` (fake sessions into the strip, nothing stored).
+- Phase 3, the Claude page (`PageId.Claude`): `Views/ClaudePage.cs` (session tabs, context ring, Stop, activity line,
+  task and agent rows; `ClaudeRing`) + `ViewModels/ClaudePageViewModel.cs` + `NotchWindow.ClaudePage.cs` (visibility,
+  wheel cycling over the closed strip, `--claude-demo page`). Snapshots carry `Progress.Items`, `Agents`, `Activity`
+  (`ClaudeStageText.NextActivity`), `Context` (`ClaudeContextReader`: transcript tail, tokens only) and `StopRequested`.
+  Stop = hooks v3's one synchronous hook, `PostToolBatch`: `ClaudeCodeService.AnswerFor` returns `continue: false` and
+  the session is marked finished (Claude Code sends no Stop event then). Test it with the dev server's
+  `--stop-after N` and a `claude -p` run (see above). Try the page with `--open claude --claude-demo page`.
 
 ## Notch Link (PC ↔ phone link)
 
