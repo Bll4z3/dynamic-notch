@@ -535,7 +535,7 @@ public sealed class ClaudePage : UserControl
             disc.Children.Add(new ClaudeLogo(ClaudeMotion.TabLogo, _logoBrush) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             row.Children.Add(disc);
             _name.Margin = new Thickness(Theme.S1 + 2, 0, 0, 0);
-            _name.MaxWidth = 150;
+            _name.MaxWidth = 190;
             row.Children.Add(_name);
             Children.Add(row);
             Motions.PressScale(this);
@@ -548,7 +548,7 @@ public sealed class ClaudePage : UserControl
         public void Apply(ClaudeSessionInfo s, bool selected, bool several, bool animate)
         {
             Id = s.Id;
-            _name.Text = s.ProjectName;
+            _name.Text = s.DisplayName;
             _name.Foreground = selected ? Theme.PrimaryText : Theme.SecondaryText;
             _back.Background = selected ? Theme.TileBrush : Theme.TransparentBrush;
             _back.BorderBrush = selected ? Theme.TileBorderBrush : Theme.TransparentBrush;
@@ -561,7 +561,8 @@ public sealed class ClaudePage : UserControl
                 // Waiting on the person: the tab breathes so a session needing you in the background is noticed.
                 Pulse(this, s.State is ClaudeSessionState.NeedsPermission or ClaudeSessionState.NeedsInput && !selected, ClaudeMotion.PermissionPulse, 0.55);
             }
-            ToolTipService.SetToolTip(this, $"{s.ProjectName} · {ClaudeCodeTabViewModel.StateText(s)}");
+            ToolTipService.SetToolTip(this, s.DisplayName == s.ProjectName ? $"{s.ProjectName} · {ClaudeCodeTabViewModel.StateText(s)}"
+                : $"{s.DisplayName}\n{s.ProjectName} · {ClaudeCodeTabViewModel.StateText(s)}");
             IsHitTestVisible = several;
         }
     }

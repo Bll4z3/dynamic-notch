@@ -199,7 +199,7 @@ public sealed partial class NotchWindow
                 _ => "Waiting for you",
             },
             ClaudeStripState.Error => "Stopped with an error",
-            ClaudeStripState.Done => $"Done · {focus.ProjectName}",
+            ClaudeStripState.Done => $"Done · {focus.DisplayName}",
             ClaudeStripState.Compacting => "Compacting the conversation",
             // Working: the tool under way; between tools the task under way (or the last tool); else thinking.
             _ => focus.CurrentTool != null && focus.Stage != null ? focus.Stage
@@ -207,7 +207,7 @@ public sealed partial class NotchWindow
         };
         // Just after a wheel step: which session, of how many.
         if (now < _claudeCycleShownUntil && focus.Id == _claudeManualId)
-            text = $"{focus.ProjectName} · {_claudeCyclePosition.At}/{_claudeCyclePosition.Of}";
+            text = $"{focus.DisplayName} · {_claudeCyclePosition.At}/{_claudeCyclePosition.Of}";
         var p = focus.Progress;
         return new ClaudeStripModel(state, text, p?.Fraction, p?.Done ?? 0, p?.Total ?? 0, others, focus.WorkStartedAt ?? focus.StateChangedAt);
     }

@@ -108,8 +108,8 @@ public sealed partial class NotchWindow
                 $"{{\"content\":\"{n}\",\"status\":\"{(i < done ? "completed" : i == done ? "in_progress" : "pending")}\"}}")) + "]}";
         }
 
-        Send(main, "SessionStart", extra: new() { ["source"] = "startup", ["model"] = "claude-opus-5-5" });
-        Send(other, "SessionStart", extra: new() { ["source"] = "startup" });
+        Send(main, "SessionStart", extra: new() { ["source"] = "startup", ["model"] = "claude-opus-5-5", ["session_title"] = "Claude page in expanded notch" });
+        Send(other, "SessionStart", extra: new() { ["source"] = "startup", ["session_title"] = "Phone file transfer" });
         Send(main, "UserPromptSubmit");
         sessions.SetContext(main, new ClaudeContextInfo(tokens, 200_000, DateTime.UtcNow));
 

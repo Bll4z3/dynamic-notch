@@ -47,6 +47,9 @@ public sealed record ClaudeSessionInfo(
     bool StopRequested = false)
 {
     public bool IsOpen => State != ClaudeSessionState.Ended;
+
+    /// <summary>The chat's name (as renamed in Claude Code or the desktop app), else the project folder's name.</summary>
+    public string DisplayName => string.IsNullOrWhiteSpace(Title) ? ProjectName : Title!;
 }
 
 /// <summary>A subagent the session started this turn: running until <see cref="FinishedAt"/> is set.</summary>
@@ -212,17 +215,30 @@ public sealed class ClaudeSessions : IDisposable
         }
         _ = Task.Run(async () =>
         {
-            long? tokens = ClaudeContextReader.ReadTokens(path);
+            var tail = ClaudeContextReader.ReadTail(path);
+            long? tokens = tail?.Tokens;
+            string? title = tail?.Title;
+            bool scanned;
+            lock (_gate) scanned = _sessions.TryGetValue(id, out var s0) && s0.TitleScanned;
+            // The tail usually holds the chat's name (Claude Code repeats it as the chat goes on); the first time it
+            // doesn't, look through the whole file once.
+            if (title is null && !scanned && tail is not null) title = ClaudeContextReader.ReadTitle(path);
             bool again, changed = false;
             lock (_gate)
             {
                 if (!_sessions.TryGetValue(id, out var s)) return;
                 s.ContextReading = false;
+                if (tail is { } read) { s.TranscriptLength = read.Length; s.TitleScanned = true; }
                 again = s.ContextAgain;
                 s.ContextAgain = false;
                 if (tokens is { } t && s.Context?.Tokens != t)
                 {
                     s.Context = new ClaudeContextInfo(t, ClaudeContextReader.WindowFor(model, t), DateTime.UtcNow);
+                    changed = true;
+                }
+                if (title is not null && title != s.ChatTitle)
+                {
+                    s.ChatTitle = title;
                     changed = true;
                 }
             }
@@ -333,18 +349,27 @@ public sealed class ClaudeSessions : IDisposable
     private void Prune()
     {
         bool changed = false;
+        var grown = new List<(string Id, string Path, long Length)>();
         lock (_gate)
         {
             var now = DateTime.UtcNow;
             foreach (var s in _sessions.Values.ToList())
             {
                 bool gone = s.EndedAt is { } ended ? now - ended > EndedLinger : now - s.LastEventAt > StaleAfter;
-                if (!gone) continue;
-                _sessions.Remove(s.Id);
-                changed = true;
+                if (gone) { _sessions.Remove(s.Id); changed = true; continue; }
+                if (s.TranscriptPath is { } path && s.State != ClaudeSessionState.Ended) grown.Add((s.Id, path, s.TranscriptLength));
             }
         }
         if (changed) _post(() => Changed?.Invoke());
+        // A rename while the session is idle fires no hook, but it adds a line to the transcript: re-read any that grew.
+        foreach (var (id, path, length) in grown)
+        {
+            long now;
+            try { now = new FileInfo(path).Length; }
+            catch (IOException) { continue; }
+            catch (UnauthorizedAccessException) { continue; }
+            if (now != length) RefreshContext(id);
+        }
     }
 
     public void Dispose() => _prune.Dispose();
@@ -367,6 +392,10 @@ public sealed class ClaudeSessions : IDisposable
         public bool StopRequested;
         public bool ContextReading, ContextAgain;
         public DateTime ContextReadAt = DateTime.MinValue;
+        /// <summary>The chat's name from its transcript (renames included); <see cref="TitleScanned"/> once the whole file was looked through.</summary>
+        public string? ChatTitle;
+        public bool TitleScanned;
+        public long TranscriptLength = -1;
 
         // Subagents in the order they started; the list handed out is rebuilt only when it changes, so snapshots of an
         // unchanged session stay equal.
@@ -419,7 +448,7 @@ public sealed class ClaudeSessions : IDisposable
             AgentCalls.Clear();
         }
 
-        public ClaudeSessionInfo Snapshot() => new(Id, Cwd, ProjectOf(Cwd), Title, State, Model, PermissionMode, CurrentTool,
+        public ClaudeSessionInfo Snapshot() => new(Id, Cwd, ProjectOf(Cwd), ChatTitle ?? Title, State, Model, PermissionMode, CurrentTool,
             _agents.Count(a => a.Running), StartedAt, LastEventAt, Tasks.Current, Stage, WorkStartedAt, StateChangedAt,
             TranscriptPath, _agentsOut, Activity, Context, StopRequested);
     }

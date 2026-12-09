@@ -227,6 +227,17 @@ public static class ClaudeCodeDevHost
         Check("context tokens from the transcript tail", ClaudeContextReader.TokensFromTail(Tail) == 1205, ClaudeContextReader.TokensFromTail(Tail)?.ToString() ?? "null");
         Check("1M window for [1m] models", ClaudeContextReader.WindowFor("claude-opus-5-5[1m]", 10) == 1_000_000, "");
         Check("window grows past 200k when use does", ClaudeContextReader.WindowFor("claude-opus-5-5", 250_000) == 1_000_000, "");
+        const string Titles = "le\",\"customTitle\":\"cut off\"}\n" +
+            "{\"type\":\"custom-title\",\"customTitle\":\"Old name\",\"sessionId\":\"s1\"}\n" +
+            "{\"type\":\"user\",\"message\":{\"content\":\"rename it\"}}\n" +
+            "{\"type\":\"custom-title\",\"customTitle\":\"New name\",\"sessionId\":\"s1\"}\n" +
+            "{\"type\":\"user\",\"message\":{\"content\":\"the word \\\"custom-title\\\" in a message\"}}\n";
+        Check("chat name: the last rename wins", ClaudeContextReader.TitleFromText(Titles) == "New name", ClaudeContextReader.TitleFromText(Titles) ?? "null");
+        Check("no chat name in a tail without one", ClaudeContextReader.TitleFromText(Tail) is null, ClaudeContextReader.TitleFromText(Tail) ?? "");
+        s = Send($"{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"s9\",\"cwd\":\"C:\\\\x\\\\proj\",\"session_title\":\"My chat\"}}");
+        Check("display name is the chat name", s.DisplayName == "My chat", s.DisplayName);
+        s = Send($"{{\"hook_event_name\":\"SessionStart\",\"session_id\":\"s8\",\"cwd\":\"C:\\\\x\\\\proj\"}}");
+        Check("display name falls back to the project", s.DisplayName == "proj", s.DisplayName);
 
         // Phase 4: permission prompts (risk, rules, answers, diff, queue, installer).
         PermissionChecks(Check);
