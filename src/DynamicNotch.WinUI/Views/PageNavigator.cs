@@ -395,8 +395,9 @@ public sealed class PageNavigator : Grid
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         };
         var icon = new Grid { Width = T.IconSize, Height = T.IconSize, IsHitTestVisible = false };
+        // The Claude page shows the Claude logo; the other pages (Ask too) their line icon.
         string glyph = def.UseClaudeLogo ? Icons.Sparkle : def.Icon;
-        icon.Children.Add(new VectorIcon { Data = glyph, Size = T.IconSize, Foreground = Theme.PrimaryText });
+        icon.Children.Add(def.Id == PageId.Claude ? ClaudeLogo.ForPage(def, T.IconSize, Theme.PrimaryText) : new VectorIcon { Data = glyph, Size = T.IconSize, Foreground = Theme.PrimaryText });
         morph.Children.Add(icon);
         root.Children.Add(morph);
         Motions.CentreOrigin(morph);

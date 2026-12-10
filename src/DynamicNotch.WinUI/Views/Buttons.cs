@@ -18,6 +18,17 @@ public sealed class IconButton : Grid
     private readonly VectorIcon _icon = new();
     private bool _enabled = true, _pressed;
 
+    /// <summary>Shows another element (a page's own logo) in place of the line icon, at the icon's spot.</summary>
+    public void SetCustomIcon(FrameworkElement icon)
+    {
+        int at = Children.IndexOf(_icon);
+        if (at < 0) return;
+        icon.IsHitTestVisible = false;
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        icon.VerticalAlignment = VerticalAlignment.Center;
+        Children[at] = icon;
+    }
+
     public IconButton(double size = Theme.TransportButtonSize, double iconSize = Theme.IconMedium)
     {
         Width = Height = size;

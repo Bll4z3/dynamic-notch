@@ -118,7 +118,7 @@ internal sealed class LayoutTabView : Grid
         foreach (var id in _pages.IconIds)
         {
             string icon = id == PageRegistry.SettingsId ? Icons.Settings : PageRegistry.Def(Enum.Parse<PageId>(id)).Icon;
-            var el = new VectorIcon { Data = icon, Size = 13, Foreground = Theme.SecondaryText };
+            FrameworkElement el = id == nameof(PageId.Claude) ? ClaudeLogo.ForPage(PageRegistry.Def(PageId.Claude), 13, Theme.SecondaryText) : new VectorIcon { Data = icon, Size = 13, Foreground = Theme.SecondaryText };
             _previewIcons.Children.Add(el);
             if (id == _justMoved) Motions.PopIn(el);
         }
@@ -130,7 +130,7 @@ internal sealed class LayoutTabView : Grid
             {
                 Height = 22, Padding = new Thickness(8, 0, 8, 0), CornerRadius = new CornerRadius(11),
                 Background = i == 0 ? Theme.SettingsTabFillBrush : Theme.TransparentBrush,
-                Child = new VectorIcon { Data = PageRegistry.Def(pages[i]).Icon, Size = 12, Foreground = i == 0 ? Theme.PrimaryText : Theme.TertiaryText, VerticalAlignment = VerticalAlignment.Center },
+                Child = ClaudeLogo.ForPage(PageRegistry.Def(pages[i]), 12, i == 0 ? Theme.PrimaryText : Theme.TertiaryText),
             };
             _previewPages.Children.Add(pill);
             if (pages[i].ToString() == _justMoved) Motions.PopIn(pill);
@@ -187,7 +187,7 @@ internal sealed class LayoutTabView : Grid
         {
             Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = Theme.TileBrush, BorderBrush = Theme.TileBorderBrush, BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center, Margin = Theme.GapRightS2,
-            Child = new VectorIcon { Data = def?.Icon ?? Icons.Settings, Size = Theme.IconSmall, Foreground = Theme.PrimaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            Child = def != null ? ClaudeLogo.ForPage(def, Theme.IconSmall, Theme.PrimaryText) : new VectorIcon { Data = Icons.Settings, Size = Theme.IconSmall, Foreground = Theme.PrimaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
         Grid.SetColumn(tile, 1);
         line.Children.Add(tile);

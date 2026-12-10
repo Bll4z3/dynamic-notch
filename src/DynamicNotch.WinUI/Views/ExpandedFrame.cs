@@ -96,6 +96,7 @@ public sealed class ExpandedFrame : Grid
         {
             var id = def.Id;
             var button = new IconButton(26, Theme.IconSmall) { Icon = def.Icon, Tooltip = def.Name };
+            if (id == PageId.Claude) button.SetCustomIcon(ClaudeLogo.ForPage(def, Theme.IconSmall, Theme.PrimaryText)); // the Claude logo
             button.Click += () => FeatureRequested?.Invoke(id);
             _iconButtons[id] = button;
             AddIconLight(button);

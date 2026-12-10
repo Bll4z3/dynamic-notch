@@ -82,6 +82,17 @@ public sealed class MascotLabWindow : Window
             roleButtons.Children.Add(Button("+ " + role, () => _demo.AddAgent(role)));
         stack.Children.Add(roleButtons);
 
+        // Every page's icon as the navigator, header and Settings ▸ Layout draw it (the Claude page: the Claude logo).
+        var icons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(14, 10, 14, 10), Background = new SolidColorBrush(Color.FromArgb(255, 0x10, 0x10, 0x10)), HorizontalAlignment = HorizontalAlignment.Left };
+        foreach (var def in PageRegistry.All)
+        {
+            var cell = new StackPanel { Spacing = 4 };
+            cell.Children.Add(ClaudeLogo.ForPage(def, 18, Theme.PrimaryText));
+            cell.Children.Add(new TextBlock { Text = def.Name, FontSize = 10, Foreground = new SolidColorBrush(Color.FromArgb(255, 0x99, 0x99, 0x99)), HorizontalAlignment = HorizontalAlignment.Center });
+            icons.Children.Add(cell);
+        }
+        stack.Children.Add(icons);
+
         // The page first (it is what changes), the sprite galleries below it.
         for (int i = 0; i < 4; i++) { var el = stack.Children[0]; stack.Children.RemoveAt(0); stack.Children.Add(el); }
         Content = new ScrollViewer

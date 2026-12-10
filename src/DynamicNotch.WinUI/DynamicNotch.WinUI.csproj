@@ -29,7 +29,7 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <AssemblyName>DynamicNotch</AssemblyName>
     <RootNamespace>DynamicNotch</RootNamespace>
-    <Version>2.12.0</Version>
+    <Version>2.13.0</Version>
     <!-- Program.cs owns Main (single-instance check before XAML starts). -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
