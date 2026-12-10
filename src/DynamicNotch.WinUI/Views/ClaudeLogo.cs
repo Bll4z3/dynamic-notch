@@ -62,6 +62,19 @@ public sealed class ClaudeLogo : Grid
         }
     }
 
+    /// <summary>
+    /// Minified SVG path data writes "2.9.2" for 2.9 then .2 and "1-.5" for 1 then -.5; spell those out with spaces so
+    /// the XAML geometry parser reads every number.
+    /// </summary>
+    internal static string Normalize(string d)
+    {
+        d = Regex.Replace(d, @"\s+", " ").Trim();
+        string prev;
+        do { prev = d; d = Regex.Replace(d, @"(\d*\.\d+)(?=\.)", "$1 "); } while (d != prev); // 2.9.2 → 2.9 .2
+        d = Regex.Replace(d, @"(?<=[\d.])-", " -");                                             // 1-.5 → 1 -.5
+        return d;
+    }
+
     private static void Load()
     {
         if (_loaded) return;
@@ -74,7 +87,7 @@ public sealed class ClaudeLogo : Grid
                 var root = XDocument.Load(svgPath).Root!;
                 var paths = root.Descendants().Where(e => e.Name.LocalName == "path")
                     .Select(e => (string?)e.Attribute("d")).Where(d => !string.IsNullOrWhiteSpace(d))
-                    .Select(d => Regex.Replace(d!, @"\s+", " ").Trim()).ToArray();
+                    .Select(d => Normalize(d!)).ToArray();
                 var vb = ((string?)root.Attribute("viewBox") ?? "0 0 24 24")
                     .Split(new[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries)
                     .Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();

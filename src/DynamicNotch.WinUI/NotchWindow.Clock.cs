@@ -41,18 +41,22 @@ public sealed partial class NotchWindow
         ContentRoot.Children.Add(_clockLayer); // above the closed and open content
 
         var k = _clockK = c.CreatePropertySet();
-        foreach (var name in new[] { "cx", "cy", "ox", "oy", "t" }) k.InsertScalar(name, 0);
+        foreach (var name in new[] { "cx", "cy", "ox", "oy", "t", "p" }) k.InsertScalar(name, 0);
         foreach (var name in new[] { "w", "h" }) k.InsertScalar(name, 1);
         k.InsertScalar("s", (float)(Theme.FontClock / Theme.FontHeaderClock));
         k.InsertScalar("act", 1);
         k.InsertScalar("morph", 1);
         k.InsertScalar("cvis", 1);
+        k.InsertScalar("hold", 0); // 1: rest at the header spot (no flight; see ClaudeHoldsClosed)
         _clockHide = new CompSpring(k, "hh", Motion.FadeOut, 0); // 1 while a header pill is widened: the time steps aside (SetHeaderTextHidden)
 
-        // Progress = the shell's: 0 closed .. 1 open (off while a pill / activity has the notch).
-        var t = c.CreateExpressionAnimation($"K.act * Clamp((N.H - {Anim.F(Theme.CollapsedHeight)}) / Max(1, N.Full - {Anim.F(Theme.CollapsedHeight)}), 0, 1)");
+        // Progress = the shell's: 0 closed .. 1 open ("p"); the clock's own "t" is off while a pill / activity has the notch,
+        // and pinned at the header spot while the Claude strip has the closed notch ("hold").
+        var p = c.CreateExpressionAnimation($"Clamp((N.H - {Anim.F(Theme.CollapsedHeight)}) / Max(1, N.Full - {Anim.F(Theme.CollapsedHeight)}), 0, 1)");
+        p.SetReferenceParameter("N", _shape.Props);
+        k.StartAnimation("p", p);
+        var t = c.CreateExpressionAnimation("K.hold + (1 - K.hold) * K.act * K.p");
         t.SetReferenceParameter("K", k);
-        t.SetReferenceParameter("N", _shape.Props);
         k.StartAnimation("t", t);
 
         var v = Anim.VisualOf(_sharedClock, translation: true);
@@ -68,7 +72,8 @@ public sealed partial class NotchWindow
         v.StartAnimation("Scale", E("Vector3(K.s + (1 - K.s) * K.t, K.s + (1 - K.s) * K.t, 1)"));
         // Visible like the closed clock while closed and like the header clock once opening: the closed layer's fade-out
         // never dims it mid-move (the header side takes over in the first 15% of the open).
-        v.StartAnimation("Opacity", E($"K.morph * Max(L.Opacity * K.cvis, X.Opacity * {Anim.SmoothStep(0, 0.15, "K.t")}) * (1 - Clamp(K.hh, 0, 1) * K.t)"));
+        // Held (Claude strip): it fades in at the header spot with the open, like the header's other items.
+        v.StartAnimation("Opacity", E($"K.morph * Max(L.Opacity * K.cvis, X.Opacity * ((1 - K.hold) * {Anim.SmoothStep(0, 0.15, "K.t")} + K.hold * {Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "K.p")})) * (1 - Clamp(K.hh, 0, 1) * K.t)"));
         // The two slot clocks only mark positions while the shared one shows.
         Anim.VisualOf(CollapsedTime).StartAnimation("Opacity", E("1 - K.morph"));
         Anim.VisualOf(_frame.HeaderTime).StartAnimation("Opacity", E("(1 - K.morph) * (1 - Clamp(K.hh, 0, 1))"));

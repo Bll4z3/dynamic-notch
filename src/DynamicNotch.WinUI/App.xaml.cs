@@ -22,6 +22,7 @@ public partial class App : Application
     private DispatcherQueueTimer? _devToggle;
     private DispatcherQueueTimer? _devActivity;
     private DispatcherQueueTimer? _devCharge;
+    private Window? _lab;
 
     public App(string[] args)
     {
@@ -81,6 +82,17 @@ public partial class App : Application
         Styles.Register(Resources);
         Anim.RefreshSystemSetting();
 
+        // Dev: `--mascot-lab [tour|stress|three]` opens the mascot lab alone (no notch, no tray; see MascotLabWindow).
+        if (_args.Contains("--mascot-lab", StringComparer.OrdinalIgnoreCase))
+        {
+            Mascots.MascotMotion.Apply(settings.Current);
+            Mascots.MascotMotion.DevStatic = _args.Contains("--static", StringComparer.OrdinalIgnoreCase);
+            Mascots.MascotMotion.DevLow = _args.Contains("--low", StringComparer.OrdinalIgnoreCase);
+            _lab = new Views.MascotLabWindow(settings, _args);
+            _lab.Activate();
+            return;
+        }
+
         var media = Track(new MediaService());
         var clipboard = Track(new ClipboardService());
         var shelf = new ShelfService();
@@ -93,6 +105,7 @@ public partial class App : Application
         // Sign-in codes from new notifications and (optionally) Gmail; shown as their own activity pill below.
         var signInCodes = Track(new SignInCodeService(settings, SecretStore.Gmail()));
         var notchLink = Track(new NotchLink.NotchLinkService(settings)); // PC ↔ phone link server (Settings ▸ Notch Link)
+        var claudeCode = Track(new ClaudeCode.ClaudeCodeService(settings)); // Claude Code hook events (Settings ▸ Claude Code)
         notifications.Codes = signInCodes;
         notifications.Settings = settings;
         var battery = Track(new BatteryService());
@@ -129,6 +142,7 @@ public partial class App : Application
         settingsVm.General.Spotify = spotify;
         settingsVm.Pills.Codes = new SignInCodesViewModel(settings, signInCodes);
         settingsVm.AddNotchLink(new NotchLinkTabViewModel(settings, notchLink));
+        settingsVm.AddClaudeCode(new ClaudeCodeTabViewModel(settings, claudeCode));
         spotifyLike.ConnectRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
         spotifyLibrary.SettingsRequested += () => Views.SettingsWindow.ShowSingle(settingsVm);
 
@@ -144,7 +158,7 @@ public partial class App : Application
             new UsageViewModel(new ClaudeUsageService()),
             focus,
             activity,
-            hub) { Screenshots = shots, Phone = new PhoneViewModel(notchLink), QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
+            hub) { Screenshots = shots, Phone = new PhoneViewModel(notchLink), Claude = new ClaudePageViewModel(settings, claudeCode), QuickTimer = quickTimer, SpotifyLike = spotifyLike, SpotifyLibrary = spotifyLibrary, Lyrics = lyrics, Palette = new CommandPaletteViewModel(settings, clipVm, shots, claude, quickTimer) };
 
         foreach (var src in new Action<Action<PillRequest>>[]
                  {
@@ -224,6 +238,7 @@ public partial class App : Application
 
         _window = new NotchWindow(vm);
         _window.AttachTheme(theme);
+        _window.AttachClaudeCode(claudeCode);
         // Performance mode: Low power when chosen, or (auto) on battery saver and in remote desktop sessions.
         void ApplyPower()
         {
@@ -445,6 +460,17 @@ public partial class App : Application
 
         // Dev: `--phone-demo [burst|typing|all]` plays fake incoming messages into the Phone page's thread (not stored, no
         // phone needed; the page shows the paired phone's thread): typing then a message, a burst of 6, then one more.
+        // Dev: `--claude-demo [run|notasks|permission|input|error|done|all|page|prompts]` plays fake Claude Code sessions into the closed
+        // notch's progress strip and the Claude page ("page": two sessions with tasks, agents and context; with `--open claude`;
+        // "prompts": three permission prompts in the card, answers only logged)
+        // (private session list: nothing reaches Claude Code or the real sessions).
+        int claudeDemo = Array.FindIndex(_args, a => a.Equals("--claude-demo", StringComparison.OrdinalIgnoreCase));
+        if (claudeDemo >= 0 && _window != null)
+        {
+            string which = claudeDemo + 1 < _args.Length && !_args[claudeDemo + 1].StartsWith("--") ? _args[claudeDemo + 1] : "all";
+            _ = _window.ClaudeDemoAsync(which == "done" ? "run" : which);
+        }
+
         int phoneDemo = Array.FindIndex(_args, a => a.Equals("--phone-demo", StringComparison.OrdinalIgnoreCase));
         if (phoneDemo >= 0) _ = PhoneDemoAsync(vm.Phone, phoneDemo + 1 < _args.Length ? _args[phoneDemo + 1] : "all");
         int open = Array.FindIndex(_args, a => a.Equals("--open", StringComparison.OrdinalIgnoreCase));
@@ -554,7 +580,8 @@ public partial class App : Application
             {
                 "custom" => settingsVm.Customisation, "layout" or "pages" => settingsVm.Layout, "palette" => settingsVm.PaletteTab,
                 "pills" => settingsVm.Pills, "focus" => settingsVm.Focus, "updates" => settingsVm.Updates,
-                "notchlink" => (object?)settingsVm.NotchLink ?? settingsVm.General, _ => settingsVm.General,
+                "notchlink" => (object?)settingsVm.NotchLink ?? settingsVm.General,
+                "claude" => (object?)settingsVm.ClaudeCode ?? settingsVm.General, _ => settingsVm.General,
             };
             if (tab == "key") settingsVm.SelectApiKey(); // the key lives in General now
             else settingsVm.SelectedTab = settingsVm.Tabs.First(t => ReferenceEquals(t.Content, content));

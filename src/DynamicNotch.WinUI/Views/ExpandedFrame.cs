@@ -33,6 +33,7 @@ public sealed class ExpandedFrame : Grid
     private readonly RectangleGeometry _viewportClip = new();
     private readonly Border _dateWrap = new(), _gearWrap = new(), _glowHost = new();
     private readonly Grid _askLayer = new();
+    private readonly Grid _permLayer = new();
     private readonly CrossfadeText _date = new();
     private readonly TextButton _notify = new();
     private readonly Dictionary<PageId, FrameworkElement> _pageViews = new();
@@ -193,6 +194,8 @@ public sealed class ExpandedFrame : Grid
         _pageViews[PageId.Screenshots] = Screenshots;
         Phone = new PhonePage(vm.Phone);
         _pageViews[PageId.Phone] = Phone;
+        Claude = new ClaudePage(vm.Claude);
+        _pageViews[PageId.Claude] = Claude;
         Notifications = new HistoryPanel(vm.Hub);
         _pageViews[PageId.Notifications] = Notifications;
         QuickActions = new QuickActionsPanel(vm.Hub);
@@ -205,18 +208,23 @@ public sealed class ExpandedFrame : Grid
         _pageViews[PageId.Ask] = new Grid();
         _n.InsertScalar("AskOv", 0);
         _n.InsertScalar("PalOv", 0);
+        _n.InsertScalar("PermOv", 0);
         _overlaysOpen = new CompSpring(_n, "FrameOpen", Motion.FadeOut, 1);
-        AddOverlayLayer(_askLayer, Ask, "AskOv", "AskIdx", other: "PalOv");
+        AddOverlayLayer(_askLayer, Ask, "AskOv", "AskIdx", other: "Max(N.PalOv, N.PermOv)");
         Palette = new CommandPaletteView(vm.Palette, notch);
         Palette.CloseRequested += () => OverlayRequested?.Invoke(NotchOverlay.None);
         _pageViews[PageId.Palette] = new Grid();
-        AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "AskOv");
+        AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "Max(N.AskOv, N.PermOv)");
+        // ---- Claude Code permission prompts: their own layer above Ask and the palette (never a page), covering
+        // whatever is showing until the prompt is answered.
+        Permission = new ClaudePermissionCard(vm.Settings);
+        AddOverlayLayer(_permLayer, Permission, "PermOv", "PermIdx", other: "0", drop: true);
         // Ask / the palette as a page: their own page dots switch pages like the footer's.
         Ask.Dots.PageClicked += i => _vm.PageIndex = i;
         Palette.Dots.PageClicked += i => _vm.PageIndex = i;
         string Near(string idx) => $"(N.{idx} >= 0 ? 1 - Clamp(Abs(N.Page - N.{idx}), 0, 1) : 0)";
         Anim.VisualOf(_content).StartAnimation("Opacity", Anim.Expr(notch.Compositor,
-            $"1 - Clamp(Max(Max(N.AskOv, N.PalOv), Max({Near("AskIdx")}, {Near("PalIdx")})), 0, 1)", ("N", notch)));
+            $"1 - Clamp(Max(Max(Max(N.AskOv, N.PalOv), N.PermOv), Max({Near("AskIdx")}, {Near("PalIdx")})), 0, 1)", ("N", notch)));
         SetSurfaces(false, false);
 
         // The open's choreography (see MusicPage.RegisterEntrance for the player's blocks; ~30 ms a step). The clock, battery
@@ -232,6 +240,9 @@ public sealed class ExpandedFrame : Grid
         foreach (var (el, order) in FocusTimer.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Screenshots.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Phone.StaggerBlocks) Stagger.Add(el, order);
+        foreach (var (el, order) in Claude.StaggerBlocks) Stagger.Add(el, order);
+        // On the Claude page the task rows then cascade in after their card.
+        Stagger.Played += shown => { if (shown && _selectedPage == PageId.Claude) Claude.PlayEntrance(); };
         foreach (var (el, order) in Notifications.StaggerBlocks) Stagger.Add(el, order);
         Stagger.Add(_footerInner, 11); // page dots and devices: last, fading up gently
 
@@ -300,12 +311,16 @@ public sealed class ExpandedFrame : Grid
     public ScreenshotPage Screenshots { get; }
     /// <summary>The Phone page (Notch Link chat).</summary>
     public PhonePage Phone { get; }
+    /// <summary>The Claude page (Claude Code sessions).</summary>
+    public ClaudePage Claude { get; }
     /// <summary>The pop-up under the header icons (every feature that's a header icon).</summary>
     public HeaderPopup Popup { get; }
     public HistoryPanel Notifications { get; }
     public QuickActionsPanel QuickActions { get; }
     public AskPage Ask { get; }
     public CommandPaletteView Palette { get; }
+    /// <summary>Claude Code's permission prompt (NotchWindow.Permissions.cs shows and hides it).</summary>
+    public ClaudePermissionCard Permission { get; }
 
     /// <summary>
     /// The usage rings are about to appear / disappear in the header: for a moment, the time and date glide to their new
@@ -457,7 +472,7 @@ public sealed class ExpandedFrame : Grid
 
     /// <param name="other">The other overlay's spring: while it slides in over this layer (e.g. the palette opened
     /// on the Ask page), this one fades out underneath so the two never show at once.</param>
-    private void AddOverlayLayer(Grid layer, FrameworkElement view, string key, string idx, string other)
+    private void AddOverlayLayer(Grid layer, FrameworkElement view, string key, string idx, string other, bool drop = false)
     {
         layer.Width = Theme.ExpandedWidth;
         layer.Height = Theme.ExpandedMaxHeight;
@@ -466,10 +481,23 @@ public sealed class ExpandedFrame : Grid
         Children.Add(layer);
         _n.InsertScalar(idx, -100);
         var v = Anim.VisualOf(layer, translation: true);
+        if (drop)
+        {
+            // The permission card: it drops in from just above and grows from slightly small about its top centre, settling
+            // with the card spring (its small overshoot shows, unclamped) instead of sliding in from the side. With the
+            // shell growing from the closed strip at the same time, the strip seems to grow into the card.
+            v.CenterPoint = new System.Numerics.Vector3((float)Theme.ExpandedWidth / 2, 0, 0);
+            string s = $"({Anim.F(ClaudeMotion.CardStartScale)} + {Anim.F(1 - ClaudeMotion.CardStartScale)} * Max(0, N.{key}))";
+            v.StartAnimation("Translation", Anim.Expr(_n.Compositor, $"Vector3(0, (1 - N.{key}) * -{Anim.F(ClaudeMotion.CardDrop)}, 0)", ("N", _n)));
+            v.StartAnimation("Scale", Anim.Expr(_n.Compositor, $"Vector3({s}, {s}, 1)", ("N", _n)));
+            v.StartAnimation("Opacity", Anim.Expr(_n.Compositor,
+                $"Clamp(N.{key} * 1.4, 0, 1) * (1 - Clamp(({other}) * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
+            return;
+        }
         v.StartAnimation("Translation", Anim.Expr(_n.Compositor,
             $"Vector3(N.{idx} >= 0 ? (N.{idx} - N.Page) * N.Slot : (1 - Clamp(N.{key}, 0, 1)) * {Anim.F(Motion.HeaderPopupSlide)}, 0, 0)", ("N", _n)));
         v.StartAnimation("Opacity", Anim.Expr(_n.Compositor,
-            $"(N.{idx} >= 0 ? 1 : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(N.{other} * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
+            $"(N.{idx} >= 0 ? 1 : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(({other}) * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
     }
 
     private readonly CompSpring _overlaysOpen;
@@ -487,15 +515,18 @@ public sealed class ExpandedFrame : Grid
 
     /// <summary>
     /// The Ask / palette layer that's showing takes every click over the open notch (the faded pages
-    /// underneath must not); with neither, the pages take them.
+    /// underneath must not); with neither, the pages take them. A permission prompt covers all of them.
     /// </summary>
-    public void SetSurfaces(bool ask, bool palette)
+    public void SetSurfaces(bool ask, bool palette, bool permission = false)
     {
+        if (permission) ask = palette = false;
         _askLayer.IsHitTestVisible = ask;
         _askLayer.Background = ask ? Theme.TransparentBrush : null;
         _paletteLayer.IsHitTestVisible = palette;
         _paletteLayer.Background = palette ? Theme.TransparentBrush : null;
-        _content.IsHitTestVisible = !ask && !palette;
+        _permLayer.IsHitTestVisible = permission;
+        _permLayer.Background = permission ? Theme.TransparentBrush : null;
+        _content.IsHitTestVisible = !ask && !palette && !permission;
     }
 
     /// <summary>Clipboard hover preview card, above everything (never hit-testable).</summary>
@@ -522,6 +553,7 @@ public sealed class ExpandedFrame : Grid
             else if (!Popup.Has(id))
             {
                 Detach(view);
+                if (view is ClaudePage claudeInPopup) claudeInPopup.InStrip = false;
                 bool narrow = id is PageId.Notifications or PageId.QuickActions;
                 double width = narrow ? Theme.HeaderPopupWidth : Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right;
                 view.Width = narrow ? double.NaN : width - Theme.HeaderPopupPadding.Left - Theme.HeaderPopupPadding.Right - 2;
@@ -592,7 +624,13 @@ public sealed class ExpandedFrame : Grid
         double w = _viewport.ActualWidth > 0 ? _viewport.ActualWidth : Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right;
         double h = _viewport.ActualHeight > 0 ? _viewport.ActualHeight
             : Theme.ExpandedContentHeight - Theme.HeaderHeight - Theme.S2 - Theme.FooterHeight;
-        foreach (var page in _strip.Children.OfType<FrameworkElement>()) { page.Width = w; page.Height = h; page.VerticalAlignment = VerticalAlignment.Top; }
+        foreach (var page in _strip.Children.OfType<FrameworkElement>())
+        {
+            page.Width = w;
+            // The Claude page grows below the viewport for its mascot panel (the notch grows to match, the footer follows).
+            if (page is ClaudePage claude) claude.BaseHeight = h; else page.Height = h;
+            page.VerticalAlignment = VerticalAlignment.Top;
+        }
         // The music page is shorter: its content centres in the space above the raised footer.
         if (_vm.Pages.IsEnabled(PageId.Music)) Music.BaseHeight = Math.Max(0, h - (Theme.ExpandedHeight - Theme.MusicExpandedHeight));
     }

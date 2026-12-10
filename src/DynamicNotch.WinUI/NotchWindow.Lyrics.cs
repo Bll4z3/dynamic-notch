@@ -50,7 +50,7 @@ public sealed partial class NotchWindow
     }
 
     /// <summary>Whether the closed notch may show lyrics now (the view model then says which line, if any).</summary>
-    private bool CollapsedLyricsAllowed => _state == NotchState.Collapsed && !Vm.MinimalNotch && Vm.Music.IsPlaying && !CompactTimerShown;
+    private bool CollapsedLyricsAllowed => _state == NotchState.Collapsed && !Vm.MinimalNotch && Vm.Music.IsPlaying && !CompactTimerShown && !ClaudeStripShown;
 
     /// <summary>Called from ApplyTargets: the closed notch's lyric line on / off, and its width (null = not shown).</summary>
     private double? ApplyCollapsedLyric()

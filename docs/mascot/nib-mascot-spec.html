@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<!--
+  NIB MASCOT + CLAUDE PAGE SPEC — source of truth for the dynamic notch "Claude Code" page
+  =======================================================================================
+  Open in a browser to preview. Port the DATA and BEHAVIOUR 1:1 (pixels, colours, timings, easing).
+
+  SPRITES
+  - Canvas grid: 22 cols x 20 rows. Each sprite pixel = S x S square, nearest-neighbour, no smoothing.
+  - BODY rows are drawn at (col, row + oy). Normal oy = 4; idle bob 3/4; jump uses 2.
+  - Outfit/item coordinates are in body space (they move with oy/ox). Negative rows allowed (chef hat).
+  - Body legend: b body, d body dark, p blush, m mouth, e eye bottom, f eye top (dark), h eye highlight.
+  - Blink: f and h become the body colour for 2 ticks.
+  - Sprite tick = 125 ms (8 fps). Tail alternates TAILS[0]/TAILS[1] every 4 ticks.
+
+  LAPTOP (main ghost "Coding" state AND Coder subagent)
+  - laptop(d, t, x, y, handColour): framed 7x6 lid, dark screen, scrolling coloured code lines (advance every
+    3 ticks), blinking cursor, keyboard row with one key lighting up, hand nub tapping, green bits floating up.
+
+  CLAUDE PAGE LAYOUT (orbit) — see section 3 demo
+  - Left: Tasks panel (flex: 1). Right: Agents panel (330 px wide, 200 px orbit area + agent list).
+  - Main ghost in the centre of the orbit (scale 0.62 with agents, 1.12 when alone). Soft glow ring pulses (2.4 s).
+  - Agents orbit an ellipse (rx 118, ry 58) at 0.22 rad/s, evenly spaced, each bobbing ±3 px.
+    Depth: front agents (sin(angle) > 0) are larger (scale 0.8→1.1), brighter, and drawn above the main ghost.
+  - Dashed line from main to each agent (agent colour, 30% opacity, dash flows), plus a pulse dot travelling
+    agent → main every 1.6 s.
+  - Hovering an agent row in the list highlights that agent (scale +15%, line 80%) and dims others (35%).
+  - SPAWN (1.0 s): agent emerges from the main ghost: radius easeOutCubic, scale easeOutQuint, opacity smoothstep;
+    tag fades in + slides up 6 px in the second half. List row expands (grid-rows 0fr→1fr, .55 s, cubic-bezier(.22,1,.36,1)).
+    Other agents re-space with exponential smoothing (rate 1.6/s), never snapping.
+  - FINISH (0.95 s): agent spirals in (radius 1−easeInOutCubic, angular speed ramps up), shrinks in the last 65%,
+    fades in the last 45%; tag fades out in the first 35%. On arrival: main ghost swells +8% and settles (0.6 s sine)
+    and a ring in the agent's colour expands and fades (0.9 s). "Finish all" staggers agents 260 ms apart.
+  - LAST AGENT GONE: after 0.9 s the list collapses (grid-rows .7 s), orbit ring fades, panel narrows 330→180 px,
+    orbit area 200→150 px tall (all .8 s cubic-bezier(.22,1,.36,1)), tasks panel widens, main ghost grows to 1.12.
+    FIRST AGENT AGAIN: reverse that first, then spawn the agent 650 ms later.
+  - TAGS under agents: dark translucent pill (rgba(26,26,26,.86), 1px rgba(255,255,255,.08) border, blur 6px),
+    agent-coloured dot with a ping ring (1.8 s), 11 px text, max width 128 px.
+    If text overflows: hold 1.4 s at start → scroll with easeInOutSine (slow→fast→slow, duration ov/22 s clamped 1.4–4.5 s)
+    → hold 1.4 s at end → fade text out 0.18 s → jump to start → fade in 0.22 s → repeat.
+    Edge fades (8 px mask) show only on the side where text is hidden. Each tag starts at a random phase.
+  - Everything moves via transforms/opacity only (GPU), no layout animation on the orbit itself.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nib mascot + Claude page spec</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#2a2a2a;color:#eee;margin:24px}
+  h2{font-weight:500;font-size:16px;margin:28px 0 10px;color:#bbb}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+  .cd{background:#1e1e1e;border-radius:10px;padding:10px 4px;display:flex;flex-direction:column;align-items:center;gap:4px}
+  canvas{image-rendering:pixelated;display:block}
+  .nm{font-size:13px;font-weight:500}
+  .sub{font-size:12px;color:#999;text-align:center}
+  /* ---- Claude page ---- */
+  .n{background:#000;border-radius:26px;padding:14px 16px 12px;color:#eee;font-size:13px;max-width:700px}
+  .p{background:#161616;border-radius:14px;padding:10px 12px}
+  .ph{display:flex;justify-content:space-between;color:#8a8a8a;font-size:12px;margin-bottom:6px;white-space:nowrap}
+  .tk{display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:8px;color:#9a9a9a;font-size:12px;white-space:nowrap}
+  .tk.on{background:#2a1a14;color:#E8825C}
+  .tk.dn{color:#5d5d5d;text-decoration:line-through}
+  .dot{width:8px;height:8px;border-radius:50%;border:1.5px solid #777;box-sizing:border-box;flex:none}
+  .on .dot{border-color:#E8825C;background:#E8825C}
+  .dn .dot{border-color:#639922;background:#639922}
+  .pl{background:#1b1b1b;border-radius:999px;padding:4px 10px;font-size:12px;color:#ddd;white-space:nowrap}
+  .mu{color:#8a8a8a;font-size:12px}
+  .tag{position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;padding:3px 9px 3px 7px;border-radius:999px;background:rgba(26,26,26,.86);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(6px);font-size:11px;color:#e8e8e8;letter-spacing:.01em;white-space:nowrap;max-width:128px;pointer-events:none;will-change:transform,opacity}
+  .tag .sc{display:block;flex:1;min-width:0;overflow:hidden;--l:0px;--r:0px;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--l),#000 calc(100% - var(--r)),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 var(--l),#000 calc(100% - var(--r)),transparent 100%)}
+  .tag .sc b{display:inline-block;font-weight:400;white-space:nowrap;will-change:transform,opacity}
+  .tag i{width:6px;height:6px;border-radius:50%;background:var(--c);flex:none;position:relative}
+  .tag i::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid var(--c);opacity:0;animation:ping 1.8s cubic-bezier(.22,1,.36,1) infinite}
+  @keyframes ping{0%{transform:scale(.5);opacity:.7}100%{transform:scale(1.6);opacity:0}}
+  #apanel{width:330px;flex:none;padding:8px 10px 10px;overflow:hidden;transition:width .8s cubic-bezier(.22,1,.36,1)}
+  #apanel.alone{width:180px}
+  #orb{position:relative;height:200px;margin:0 -4px;transition:height .8s cubic-bezier(.22,1,.36,1)}
+  #orb.alone{height:150px}
+  #alist{display:grid;grid-template-rows:1fr;opacity:1;transition:grid-template-rows .7s cubic-bezier(.22,1,.36,1),opacity .5s ease}
+  #alist.gone{grid-template-rows:0fr;opacity:0}
+  #alist>div{overflow:hidden;min-height:0}
+  #alist .in-wrap{border-top:1px solid #222;padding-top:6px;margin-top:2px}
+  .ar{display:grid;grid-template-rows:0fr;opacity:0;transform:translateY(-4px);transition:grid-template-rows .55s cubic-bezier(.22,1,.36,1),opacity .45s ease,transform .55s cubic-bezier(.22,1,.36,1)}
+  .ar.in{grid-template-rows:1fr;opacity:1;transform:none}
+  .ar>div{overflow:hidden;min-height:0}
+  .ari{display:flex;align-items:center;gap:7px;font-size:12px;padding:3px 4px;border-radius:6px;white-space:nowrap}
+  .ari:hover{background:#1f1f1f}
+  button{background:#1e1e1e;color:#eee;border:1px solid #444;border-radius:8px;padding:6px 12px;cursor:pointer}
+</style>
+</head>
+<body>
+<h2>1 · Subagent roles</h2>
+<div id="roles" class="grid"></div>
+<h2>2 · Main character states</h2>
+<div id="states" class="grid"></div>
+<h2>3 · Claude page layout (orbit) — use the buttons to test transitions</h2>
+<div class="n">
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><span style="width:8px;height:8px;border-radius:50%;background:#378ADD"></span><span style="font-size:14px">Building the Claude page</span><span class="mu">· Coding · <span id="mt">0:42</span></span><div style="flex:1"></div><span class="pl">42%</span><span class="pl">Stop after this step</span></div>
+  <div style="display:flex;gap:10px;align-items:stretch">
+    <div class="p" style="flex:1;min-width:0" id="tasks"></div>
+    <div class="p" id="apanel">
+      <div class="ph"><span>Agents</span><span id="cnt">3 running</span></div>
+      <div id="orb"><svg id="osvg" width="330" height="200" style="position:absolute;left:0;top:0;overflow:visible"></svg></div>
+      <div id="alist"><div><div class="in-wrap" id="rows"></div></div></div>
+    </div>
+  </div>
+</div>
+<div style="display:flex;gap:8px;margin-top:12px"><button id="bAdd">Add agent</button><button id="bOne">Finish an agent</button><button id="bAll">Finish all agents</button></div>
+
+<script>
+// ============================ SPRITE DATA ============================
+const BODY=[
+  "................","................","................",
+  "......bbbb......",".....bbbbbb.....","....bbbbbbbb....","...bbbbbbbbbb...",
+  "...bbhfbbhfbb...","...bbeebbeebb...","...bpbbmmbbpb...",
+  "..dbbbbbbbbbbd..","...bbbbbbbbbb...","...bbbbbbbbbb..."];
+const TAILS=["...b.bb.bb.bb...","....bb.bb.bb.b.."]; // row 13, alternates every 4 ticks
+const K='#2C2C2A',W='#FFFFFF';
+
+const ITEMS={
+  mag:    {g:[".kkk..","kLwLk.","kLLLk.",".kkk..","....t.",".....t"],m:{k:'#444441',L:'#B5D4F4',w:W,t:'#8C6A3A'}},
+  lantern:{g:[".kk.","kkkk","kYYk","kYYk","kkkk"],m:{k:'#444441'}},
+  wrench: {g:["g.g","ggg",".g.",".g.",".G."],m:{g:'#B4B2A9',G:'#888780'}},
+  map:    {g:["tBtG","GrBt","tGBG","BtGt"],m:{t:'#E8D5A8',B:'#85B7EB',G:'#97C459',r:'#E24B4A'}},
+  pen:    {g:["...r","..r.",".r..","k..."],m:{r:'#E24B4A',k:K}},
+  whisk:  {g:[".g.","g.g","g.g",".g.",".t.",".t."],m:{g:'#D3D1C7',t:'#8C6A3A'}}
+};
+
+// Improved laptop. x,y = top-left of the lid in body space.
+const CODE=[[0,3,'#85B7EB'],[1,4,'#97C459'],[1,2,'#F4C0D1'],[0,5,'#FAC775'],[2,3,'#97C459'],[1,3,'#85B7EB'],[0,2,'#F4C0D1'],[2,2,'#FAC775'],[1,4,'#85B7EB']]; // [indent, length, colour]
+function laptop(d,t,x,y,hand){
+  const fr='#444441';
+  for(let c=x;c<=x+6;c++){d(c,y,fr);d(c,y+5,fr)} for(let r=y;r<=y+5;r++){d(x,r,fr);d(x+6,r,fr)}      // lid frame
+  for(let r=y+1;r<=y+4;r++) for(let c=x+1;c<=x+5;c++) d(c,r,'#1B2A41');                              // screen
+  const off=Math.floor(t/3); let last=null;                                                         // scrolling code
+  for(let r=0;r<4;r++){const [ind,len,col]=CODE[(off+r)%CODE.length]; for(let j=0;j<len&&ind+j<5;j++) d(x+1+ind+j,y+1+r,col); if(r===3) last=Math.min(4,ind+len)}
+  if(t%4<2 && last!==null && last<5) d(x+1+last,y+4,W);                                             // blinking cursor
+  d(x+3,y+5,'#888780');                                                                             // hinge logo
+  for(let c=x-1;c<=x+7;c++) d(c,y+6,(c-x)%2===0?'#888780':'#B4B2A9');                               // keyboard
+  d(x-1+((t*3)%9),y+6,W);                                                                           // lit key
+  for(let c=x;c<=x+6;c++) d(c,y+7,'#5F5E5A');                                                       // base shadow
+  d(x-1,y+5-(t%2),hand); d(x-2,y+6-(t%2),hand);                                                     // typing hand
+  const b=t%8; if(b<5) d(x+2+(Math.floor(t/8)%3),y-1-Math.floor(b/2),'#97C459');                    // floating code bits
+}
+function item(d,n,x,y,e){const it=ITEMS[n];grid(d,it.g,x,y,Object.assign({},it.m,e||{}))}
+
+// Outfits. d(x,y,c) = pixel in body space, R(row,from,to,c|fn) = row span.
+const OUTFITS={
+  student(d,R,t){const nv='#0C447C';[9,10,11,12].forEach(y=>{d(1,y,'#E24B4A');d(2,y,'#E24B4A')});d(1,8,'#A32D2D');d(2,8,'#A32D2D');
+    [10,11,12].forEach(y=>{R(y,3,6,nv);R(y,9,12,nv)});R(10,7,8,W);d(7,10,'#E24B4A');d(8,10,'#E24B4A');R(11,7,8,'#E24B4A');R(12,7,8,'#FAC775');d(5,11,'#FAC775');d(6,4,'#FAC775')},
+  coder(d,R,t){const hs='#444441';R(2,5,10,hs);d(4,3,hs);d(11,3,hs);[5,6,7].forEach(y=>{d(2,y,hs);d(3,y,hs);d(12,y,hs);d(13,y,hs)});
+    d(2,6,'#85B7EB');d(13,6,'#85B7EB');d(12,8,hs);d(11,9,hs);d(10,9,K);[10,11].forEach(y=>{d(6,y,'#F1EFE8');d(9,y,'#F1EFE8')});
+    laptop(d,t,14,7,'#185FA5')},
+  explorer(d,R,t){const cr='#E8D5A8';R(0,7,8,'#C9A66B');R(1,5,10,cr);R(2,4,11,x=>x%3===0?'#D9C08A':cr);R(3,4,11,'#8C6A3A');R(4,2,13,'#C9A66B');
+    d(12,1,'#E24B4A');d(12,2,'#E24B4A');d(13,1,'#E24B4A');R(10,4,11,'#E24B4A');R(11,6,9,'#E24B4A');R(12,7,8,'#E24B4A');d(7,10,'#A32D2D');d(8,10,'#A32D2D');
+    const f=Math.floor(t/2)%3;item(d,'lantern',14,8,{Y:f===0?W:'#FAC775'});if(f!==1){d(13,10,'#FAEEDA');d(18,10,'#FAEEDA');d(16,7,'#FAEEDA')}},
+  tester(d,R,t){const y='#FAC775',o='#EF9F27';R(1,6,9,y);R(2,5,10,y);d(7,2,o);d(8,2,o);R(3,4,11,y);d(6,3,'#444441');d(9,3,'#444441');
+    const on=Math.floor(t/4)%2===0;d(7,3,on?W:'#FAEEDA');d(8,3,on?W:'#FAEEDA');R(4,3,12,o);R(10,3,6,o);R(10,9,12,o);R(11,3,12,'#F1EFE8');R(12,3,12,o);item(d,'wrench',14,9)},
+  planner(d,R,t){const lb='#8C6A3A',st='#444441';R(2,5,10,lb);R(3,4,11,st);d(5,3,'#B5D4F4');d(6,3,'#85B7EB');d(9,3,'#B5D4F4');d(10,3,'#85B7EB');
+    R(4,4,11,lb);[4,5,6,7].forEach(y=>{d(3,y,lb);d(12,y,lb)});R(10,4,11,W);const w=Math.floor(t/3)%2;d(12,10,W);d(13,w?10:11,W);d(14,w?11:10,W);d(15,w?10:11,W);item(d,'map',0,11)},
+  reviewer(d,R,t){const be='#534AB7';d(8,1,be);R(2,5,10,be);R(3,4,12,be);R(4,4,11,'#3C3489');R(6,4,7,K);R(6,8,11,K);[7,8].forEach(y=>{d(4,y,K);d(7,y,K);d(8,y,K);d(11,y,K)});
+    d(5,10,'#E24B4A');d(6,10,'#E24B4A');d(7,10,'#A32D2D');d(8,10,'#A32D2D');d(9,10,'#E24B4A');d(10,10,'#E24B4A');d(5,11,'#E24B4A');d(10,11,'#E24B4A');item(d,'pen',14,9)},
+  chef(d,R,t){const pl='#D3D1C7';d(5,-3,W);d(6,-3,W);d(9,-3,W);d(10,-3,W);R(-2,4,11,W);R(-1,4,11,x=>x===6||x===9?pl:W);[0,1,2].forEach(y=>R(y,5,10,x=>x===6||x===9?pl:W));
+    R(3,4,11,W);R(4,4,11,'#378ADD');R(10,5,10,'#378ADD');R(11,4,11,W);R(12,4,11,W);d(7,12,pl);d(8,12,pl);item(d,'whisk',14,8)}
+};
+const ROLES=[
+  {name:'Researcher',desc:'School student: blazer, tie, backpack',col:['#7F77DD','#534AB7'],outfit:'student'},
+  {name:'Coder',desc:'Headset, hoodie, improved laptop',col:['#378ADD','#185FA5'],outfit:'coder'},
+  {name:'Explorer',desc:'Pith helmet, neckerchief, lantern',col:['#EF9F27','#BA7517'],outfit:'explorer'},
+  {name:'Tester',desc:'Hard hat, hi-vis vest, wrench',col:['#639922','#3B6D11'],outfit:'tester'},
+  {name:'Planner',desc:'Aviator cap, scarf, map',col:['#1D9E75','#0F6E56'],outfit:'planner'},
+  {name:'Reviewer',desc:'Beret, specs, bow tie, red pen',col:['#D4537E','#993556'],outfit:'reviewer'},
+  {name:'General',desc:'Chef hat, apron, whisk',col:['#D85A30','#993C1D'],outfit:'chef'}];
+const STATES=[
+  {name:'Idle',desc:'Floats and blinks',col:['#1D9E75','#0F6E56']},
+  {name:'Thinking',desc:'Dots fill up',col:['#7F77DD','#534AB7']},
+  {name:'Coding',desc:'Improved laptop',col:['#378ADD','#185FA5']},
+  {name:'Searching',desc:'Scans with lens',col:['#D85A30','#993C1D']},
+  {name:'Needs you',desc:'Hand up, ? pulses',col:['#EF9F27','#BA7517']},
+  {name:'Done',desc:'Jumps with sparkles',col:['#639922','#3B6D11']},
+  {name:'Error',desc:'Wobbles, red !',col:['#E24B4A','#A32D2D']},
+  {name:'Sleeping',desc:'Eyes closed, Z drifts',col:['#888780','#5F5E5A']}];
+
+// ============================ DRAWING ============================
+let t=0;
+function px(x,y,c,ctx){if(c&&x>=0&&y>=0){ctx.fillStyle=c;ctx.fillRect(x*ctx.S,y*ctx.S,ctx.S,ctx.S)}}
+function grid(d,rows,x0,y0,map){rows.forEach((r,y)=>{for(let x=0;x<r.length;x++){const ch=r[x];if(ch!=='.')d(x0+x,y0+y,map[ch])}})}
+function ghost(ctx,col,o){
+  ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
+  const ox=o.ox||0,oy=o.oy==null?4:o.oy;
+  const d=(x,y,c)=>px(x+ox,y+oy,c,ctx);
+  const R=(y,a,b,c)=>{for(let x=a;x<=b;x++)d(x,y,typeof c==='function'?c(x):c)};
+  const bl=o.blink,map={b:col[0],d:col[1],p:'#F4C0D1',m:K,e:K,f:bl?col[0]:K,h:bl?col[0]:W};
+  grid(d,BODY,0,0,map); grid(d,[TAILS[Math.floor(t/4)%2]],0,13,map);
+  if(o.outfit) OUTFITS[o.outfit](d,R,t);
+  if(o.extra) o.extra(d,R);
+}
+function drawState(ctx,i){
+  const col=STATES[i].col; let o={blink:(t%28)<2}; const abs=(x,y,c)=>px(x,y,c,ctx);
+  switch(i){
+    case 0: o.oy=Math.floor(t/5)%2?3:4; break;
+    case 1: ghost(ctx,col,o); {const n=Math.floor(t/3)%4; for(let k=0;k<3;k++) if(n>k) px(14+k*2,1,col[0],ctx);} return;
+    case 2: o.oy=t%4<2?3:2; o.extra=d=>laptop(d,t,13,7,col[1]); break;
+    case 3: {const x=10+Math.round(2*Math.sin(t/3)); o.extra=d=>item(d,'mag',x,9);} break;
+    case 4: ghost(ctx,col,o); px(14,13,col[1],ctx);px(15,12,col[1],ctx);px(15,11,col[1],ctx);
+            if(Math.floor(t/4)%2===0) grid(abs,[".kk.","k..k","..k.","....","..k."],15,0,{k:'#BA7517'}); return;
+    case 5: o.oy=[4,3,2,2,3,4,4,4][t%8]; ghost(ctx,col,o); [[1,3],[17,1],[0,11],[18,10],[16,5]].forEach((p,k)=>{if((t+k)%4===0)px(p[0],p[1],'#EF9F27',ctx)}); return;
+    case 6: o.ox=Math.floor(t/8)%2===0?[0,1,0,-1][t%4]:0; ghost(ctx,col,o); [1,2,3,5].forEach(y=>px(17,y,'#E24B4A',ctx)); return;
+    case 7: o.blink=true; ghost(ctx,col,o); grid(abs,["kkk",".k.","kkk"],15,3-(Math.floor(t/4)%3),{k:'#888780'}); return;
+  }
+  ghost(ctx,col,o);
+}
+function card(parent,name,desc,S){
+  const dv=document.createElement('div');dv.className='cd';const c=document.createElement('canvas');c.width=22*S;c.height=20*S;
+  const ctx=c.getContext('2d');ctx.S=S;const a=document.createElement('span');a.className='nm';a.textContent=name;
+  const b=document.createElement('span');b.className='sub';b.textContent=desc;dv.append(c,a,b);parent.append(dv);return ctx}
+const rc=ROLES.map(r=>card(document.getElementById('roles'),r.name,r.desc,6));
+const sc=STATES.map(s=>card(document.getElementById('states'),s.name,s.desc,6));
+
+// ============================ CLAUDE PAGE (ORBIT) ============================
+const TASKS=["Look at the notch pages","Extend the session data","Build the Claude page","Wire the page and palette","Add wheel cycling"];
+document.getElementById('tasks').innerHTML='<div class="ph"><span>Tasks</span><span>2 of 5</span></div>'+TASKS.map((x,i)=>`<div class="tk ${i<2?'dn':i===2?'on':''}"><span class="dot"></span>${x}</div>`).join('');
+const POOL=[{n:'Find the page wiring',a:'Reading NotchPages.cs and ClaudeSession.cs',r:0},{n:'Check hook semantics',a:'Searching hook docs for the Stop event',r:2},{n:'Run the build',a:'dotnet build',r:3},{n:'Review the diff',a:'Checking ClaudePage.xaml for layout regressions',r:5}];
+const fmt=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+const orb=document.getElementById('orb'),svg=document.getElementById('osvg'),list=document.getElementById('alist'),rows=document.getElementById('rows'),cnt=document.getElementById('cnt'),panel=document.getElementById('apanel'),NS='http://www.w3.org/2000/svg';
+function sv(tag,at){const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);svg.appendChild(e);return e}
+const ring=sv('ellipse',{fill:'none',stroke:'#2e2e2e','stroke-dasharray':'3 5'});
+const glow=sv('circle',{fill:'none',stroke:'#378ADD','stroke-width':1.5});
+const flash=sv('circle',{fill:'none','stroke-width':1.5,r:0,opacity:0});
+const RX=118,RY=58;
+function mkC(cols,rws,S,z){const c=document.createElement('canvas');c.width=cols*S;c.height=rws*S;c.style.position='absolute';c.style.left='0';c.style.top='0';c.style.zIndex=z;c.style.willChange='transform,opacity';orb.appendChild(c);const ctx=c.getContext('2d');ctx.S=S;return ctx}
+const mainCtx=mkC(22,20,5,5);mainCtx.canvas.style.transformOrigin='50% 50%';
+let mode='team',mainScale=0.62,bumpT=9,bumpCol='#fff',ringOp=1,agents=[],secs=42,hi=null,pending=0;
+const activeAgents=()=>agents.filter(a=>a.leave<0);
+function updCount(){const n=activeAgents().length;cnt.textContent=n?n+' running':'none running'}
+function spawn(pi,instant){const P=POOL[pi],R=ROLES[P.r];
+  const a={pi,P,R,spawn:instant?1:0,leave:-1,s:Math.floor(Math.random()*20)+2,ang:null,ctx:mkC(20,18,2,1),mqT:-Math.random()*1.5,ov:0};
+  a.ctx.canvas.style.transformOrigin='20px 26px';
+  a.tag=document.createElement('div');a.tag.className='tag';a.tag.style.setProperty('--c',R.col[0]);a.tag.innerHTML='<i></i><span class="sc"><b></b></span>';
+  a.sc=a.tag.querySelector('.sc');a.txt=a.tag.querySelector('b');a.txt.textContent=P.a;orb.appendChild(a.tag);
+  requestAnimationFrame(()=>{a.ov=Math.max(0,a.txt.scrollWidth-a.sc.clientWidth)});
+  a.line=sv('line',{stroke:R.col[0],'stroke-dasharray':'2 4'});a.pulse=sv('circle',{r:2.5,fill:R.col[0]});
+  a.row=document.createElement('div');a.row.className='ar';
+  a.row.innerHTML=`<div><div class="ari"><span style="width:7px;height:7px;border-radius:50%;background:${R.col[0]};flex:none"></span><span style="flex:none">${P.n}</span><span class="mu" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">· ${P.a}</span><span class="mu tm">${fmt(a.s)}</span></div></div>`;
+  rows.appendChild(a.row);if(instant)a.row.classList.add('in');else setTimeout(()=>a.row.classList.add('in'),180);
+  a.row.onmouseenter=()=>hi=a;a.row.onmouseleave=()=>hi=null;agents.push(a);updCount()}
+function setMode(m){mode=m;const al=m==='alone';orb.classList.toggle('alone',al);list.classList.toggle('gone',al);panel.classList.toggle('alone',al)}
+function addAgent(){const used=agents.map(a=>a.pi);const free=[0,1,2,3].find(i=>!used.includes(i));if(free===undefined)return;
+  if(activeAgents().length===0&&mode==='alone'){setMode('team');pending++;setTimeout(()=>{pending--;spawn(free)},650)}else spawn(free)}
+function finish(a){if(!a||a.leave>=0)return;a.leave=0;a.row.classList.remove('in');updCount();
+  if(activeAgents().length===0)setTimeout(()=>{if(activeAgents().length===0&&!pending)setMode('alone')},900)}
+document.getElementById('bAdd').onclick=addAgent;
+document.getElementById('bOne').onclick=()=>finish(activeAgents()[0]);
+document.getElementById('bAll').onclick=()=>activeAgents().forEach((a,i)=>setTimeout(()=>finish(a),i*260));
+[0,1,2].forEach(i=>spawn(i,true));
+
+// ============================ TICKS ============================
+setInterval(()=>{t++;
+  rc.forEach((ctx,i)=>{const r=ROLES[i];ghost(ctx,r.col,{oy:Math.floor((t+i*3)/6)%2?3:4,blink:((t+i*7)%34)<2,outfit:r.outfit})});
+  sc.forEach((ctx,i)=>drawState(ctx,i));
+  ghost(mainCtx,['#378ADD','#185FA5'],{oy:t%4<2?3:2,blink:(t%28)<2,extra:d=>laptop(d,t,13,7,'#185FA5')});
+  agents.forEach((a,i)=>ghost(a.ctx,a.R.col,{oy:4,blink:((t+i*7)%34)<2,outfit:a.R.outfit}));
+},125);
+setInterval(()=>{secs++;document.getElementById('mt').textContent=fmt(secs);agents.forEach(a=>{a.s++;const e=a.row.querySelector('.tm');if(e)e.textContent=fmt(a.s)})},1000);
+
+// ============================ EASING + MARQUEE ============================
+const outQuint=x=>1-Math.pow(1-x,5),outCubic=x=>1-Math.pow(1-x,3),inOutCubic=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2,
+      inOutSine=x=>-(Math.cos(Math.PI*x)-1)/2,smooth=x=>x*x*(3-2*x),cl=x=>Math.max(0,Math.min(1,x));
+const HOLD=1.4,FADE_OUT=0.18,FADE_IN=0.22,EDGE=8;
+function marquee(a,dt){
+  a.mqT+=dt;const ov=a.ov;
+  if(ov<=1){a.txt.style.transform='';a.txt.style.opacity='1';a.sc.style.setProperty('--l','0px');a.sc.style.setProperty('--r','0px');return}
+  const mv=Math.min(4.5,Math.max(1.4,ov/22));const cyc=HOLD+mv+HOLD+FADE_OUT+FADE_IN;
+  const u=((a.mqT%cyc)+cyc)%cyc;let pos,op=1;
+  if(u<HOLD){pos=0}                                                  // hold at start
+  else if(u<HOLD+mv){pos=ov*inOutSine((u-HOLD)/mv)}                  // slow → fast → slow
+  else if(u<2*HOLD+mv){pos=ov}                                       // hold at end
+  else if(u<2*HOLD+mv+FADE_OUT){pos=ov;op=1-smooth((u-2*HOLD-mv)/FADE_OUT)} // quick fade out
+  else{pos=0;op=smooth((u-2*HOLD-mv-FADE_OUT)/FADE_IN)}              // cut to start, fade in
+  a.txt.style.transform=`translateX(${(-pos).toFixed(2)}px)`;a.txt.style.opacity=op.toFixed(3);
+  a.sc.style.setProperty('--l',Math.min(EDGE,pos).toFixed(2)+'px');a.sc.style.setProperty('--r',Math.min(EDGE,ov-pos).toFixed(2)+'px');
+}
+
+// ============================ FRAME LOOP ============================
+let last=performance.now(),T=0;
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;T+=dt;
+  const H=orb.clientHeight,CX=orb.clientWidth/2,CY=H/2-6;
+  ring.setAttribute('cx',CX);ring.setAttribute('cy',CY);ring.setAttribute('rx',RX);ring.setAttribute('ry',RY);
+  ringOp+=((mode==='alone'?0:1)-ringOp)*(1-Math.exp(-dt*3));ring.setAttribute('stroke-dashoffset',-T*6);ring.setAttribute('opacity',ringOp.toFixed(3));
+  mainScale+=((mode==='alone'?1.12:0.62)-mainScale)*(1-Math.exp(-dt*3.2));
+  bumpT+=dt;const bump=bumpT<0.6?Math.sin(bumpT/0.6*Math.PI)*0.08:0;const ms=mainScale*(1+bump);
+  mainCtx.canvas.style.transform=`translate(${(CX-55).toFixed(2)}px,${(CY-52).toFixed(2)}px) scale(${ms.toFixed(4)})`;
+  const gp=(T%2.4)/2.4;glow.setAttribute('cx',CX);glow.setAttribute('cy',CY);glow.setAttribute('r',((28+18*gp)*ms/0.62).toFixed(2));glow.setAttribute('stroke-opacity',(.28*(1-gp)*(mode==='alone'?0.6:1)).toFixed(3));
+  const fp=cl(bumpT/0.9);flash.setAttribute('cx',CX);flash.setAttribute('cy',CY);flash.setAttribute('stroke',bumpCol);flash.setAttribute('r',(20+40*outCubic(fp)).toFixed(2));flash.setAttribute('opacity',(0.7*(1-fp)).toFixed(3));
+  const act=activeAgents(),n=act.length;
+  agents.slice().forEach(a=>{
+    if(a.spawn<1)a.spawn=Math.min(1,a.spawn+dt/1.0);
+    const idx=act.indexOf(a);
+    if(idx>=0){const tgt=T*0.22+idx*2*Math.PI/n;if(a.ang===null)a.ang=tgt;const df=((tgt-a.ang+Math.PI)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)-Math.PI;a.ang+=df*(1-Math.exp(-dt*1.6))}
+    else{a.leave=Math.min(1,a.leave+dt/0.95);a.ang+=dt*(0.22+1.6*inOutCubic(a.leave))}
+    let rf,sc0,op0,tagO;
+    if(a.leave>=0){const L=a.leave;rf=1-inOutCubic(L);sc0=1-smooth(cl((L-0.35)/0.65));op0=1-smooth(cl((L-0.55)/0.45));tagO=1-smooth(cl(L/0.35))}
+    else{const S=a.spawn;rf=outCubic(S);sc0=outQuint(cl(S*1.15));op0=smooth(cl(S*1.6));tagO=smooth(cl((S-0.45)/0.55))}
+    const bob=Math.sin(T*2.4+a.pi*1.7)*3*rf;const x=CX+RX*rf*Math.cos(a.ang),y=CY+RY*rf*Math.sin(a.ang)+bob;
+    const depth=(Math.sin(a.ang)+1)/2;
+    a.hl=(a.hl||0)+(((hi===a)?1:0)-(a.hl||0))*(1-Math.exp(-dt*8));a.dm=(a.dm||0)+(((hi&&hi!==a)?1:0)-(a.dm||0))*(1-Math.exp(-dt*8));
+    const scl=Math.max(0.001,(0.8+0.3*depth)*sc0*(1+0.15*a.hl));const op=(0.6+0.4*depth)*(1-0.65*a.dm)*op0;const front=Math.sin(a.ang)>0;
+    const c=a.ctx.canvas;c.style.transform=`translate(${(x-20).toFixed(2)}px,${(y-26).toFixed(2)}px) scale(${scl.toFixed(4)})`;c.style.opacity=op.toFixed(3);c.style.zIndex=front?8:2;
+    a.tag.style.transform=`translate(calc(${x.toFixed(2)}px - 50%),${(y+12*scl+(1-tagO)*6).toFixed(2)}px)`;a.tag.style.opacity=(tagO*(1-0.65*a.dm)*(0.75+0.25*depth)*op0).toFixed(3);a.tag.style.zIndex=front?9:3;
+    if(tagO>0.01)marquee(a,dt);
+    a.line.setAttribute('x1',CX);a.line.setAttribute('y1',CY);a.line.setAttribute('x2',x.toFixed(2));a.line.setAttribute('y2',y.toFixed(2));a.line.setAttribute('stroke-dashoffset',T*8);a.line.setAttribute('stroke-opacity',((0.3+0.5*a.hl)*op0*smooth(rf)).toFixed(3));
+    const p=((T/1.6)+a.pi*0.33)%1;a.pulse.setAttribute('cx',(x+(CX-x)*p).toFixed(2));a.pulse.setAttribute('cy',(y+(CY-y)*p).toFixed(2));
+    a.pulse.setAttribute('opacity',(Math.sin(p*Math.PI)*(a.leave>=0?1-cl(a.leave*3):smooth(cl((a.spawn-0.7)/0.3)))).toFixed(3));
+    if(a.leave>=1){c.remove();a.tag.remove();a.line.remove();a.pulse.remove();setTimeout(()=>a.row.remove(),700);agents.splice(agents.indexOf(a),1);bumpT=0;bumpCol=a.R.col[0];if(hi===a)hi=null}
+  });
+  requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

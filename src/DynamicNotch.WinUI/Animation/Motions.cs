@@ -56,6 +56,56 @@ public static class Motions
         v.ImplicitAnimations = set;
     }
 
+    /// <summary>
+    /// Like <see cref="SlideIntoPlace"/>, but the glide is a spring (a natural-motion animation, so an interrupted glide
+    /// keeps its speed and turns around smoothly). Its period and damping come from <paramref name="preset"/> after the
+    /// feel / speed settings (<see cref="Motion.Tune"/>).
+    /// </summary>
+    public static void SpringIntoPlace(UIElement el, SpringPreset preset)
+    {
+        // The spring's 0 → 1 curve as expression keyframes between where the visual is (StartingValue) and where layout
+        // put it (FinalValue): it always lands on the new spot, from wherever an earlier glide had got to. (A natural-motion
+        // implicit animation without an explicit FinalValue doesn't follow layout and can leave the visual behind.)
+        var v = Anim.VisualOf(el);
+        var c = v.Compositor;
+        var model = new SpringModel(preset, 0) { Precision = 0.5 };
+        model.SetTarget(1);
+        double d = Math.Max(0.05, model.SettleDuration());
+        double start = SpringModel.Now;
+        var linear = c.CreateLinearEasingFunction();
+        var glide = c.CreateVector3KeyFrameAnimation();
+        glide.Target = "Offset";
+        const int keys = 30;
+        for (int i = 1; i < keys; i++)
+        {
+            float t = (float)i / keys;
+            glide.InsertExpressionKeyFrame(t, $"this.StartingValue + (this.FinalValue - this.StartingValue) * {Anim.F(model.ValueAt(start + d * t))}", linear);
+        }
+        glide.InsertExpressionKeyFrame(1, "this.FinalValue", linear);
+        glide.Duration = TimeSpan.FromSeconds(d);
+        var set = c.CreateImplicitAnimationCollection();
+        set["Offset"] = glide;
+        v.ImplicitAnimations = set;
+    }
+
+    /// <summary>
+    /// Hover lift: the element rises <paramref name="dy"/> DIPs (a spring on Translation.Y) while the pointer is over it,
+    /// and settles back when it leaves or is pressed. <paramref name="enabled"/> is read on each hover (e.g. the
+    /// animation intensity), so turning it off never leaves an element lifted.
+    /// </summary>
+    public static void HoverLift(UIElement el, Func<double> dy, Func<bool>? enabled = null)
+    {
+        var visual = VisualWithTranslation(el);
+        var (spring, set) = Value(visual.Compositor, Motion.Hover, 0, precision: 10);
+        visual.StartAnimation("Translation", Anim.Expr(visual.Compositor, "Vector3(0, -p.v, 0)", ("p", set)));
+        el.PointerEntered += (_, _) => { if (enabled?.Invoke() != false) spring.SetTarget(dy(), Motion.Hover); };
+        el.PointerExited += (_, _) => spring.SetTarget(0, Motion.Hover);
+        el.PointerCaptureLost += (_, _) => spring.SetTarget(0, Motion.Hover);
+        el.PointerPressed += (_, _) => spring.SetTarget(0, Motion.Press);
+    }
+
+    private static Visual VisualWithTranslation(UIElement el) => Anim.VisualOf(el, translation: true);
+
     /// <summary>A hover fill whose opacity springs 0 ⇄ 1 while <paramref name="source"/> is under the pointer.</summary>
     public static CompSpring HoverFade(UIElement source, UIElement fill, Func<bool>? enabled = null)
     {

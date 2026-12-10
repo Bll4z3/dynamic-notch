@@ -99,7 +99,10 @@ public sealed partial class NotchWindow : Window
         BuildScreenshots();
         BuildPhone();
         BuildOverlays();
+        BuildPermissions();
         BuildLyrics();
+        BuildClaude();
+        BuildClaudePage();
         BuildBatteryIndicators();
         BuildUsageRings();
         BuildPillIcon();
@@ -309,7 +312,8 @@ public sealed partial class NotchWindow : Window
         // Collapsed layer: fades with its spring (and gives way to the lyric line); the side groups hug the body edges.
         float cpw = (float)Theme.CollapsedPlayingWidth;
         _lyricShow = new CompSpring(n, "Lyric", Motion.LyricSwap, 0);
-        Anim.VisualOf(CollapsedLayer).StartAnimation("Opacity", Anim.Expr(c, "Clamp(N.Collapsed, 0, 1) * (1 - Clamp(N.Lyric, 0, 1))", ("N", n)));
+        n.InsertScalar("Claude", 0); // the Claude Code strip instead of the usual content (NotchWindow.Claude.cs)
+        Anim.VisualOf(CollapsedLayer).StartAnimation("Opacity", Anim.Expr(c, "Clamp(N.Collapsed, 0, 1) * (1 - Clamp(N.Lyric, 0, 1)) * (1 - Clamp(N.Claude, 0, 1))", ("N", n)));
         var right = Anim.Expr(c, "Vector3((N.W - CPW) / 2, 0, 0)", ("N", n));
         right.SetScalarParameter("CPW", cpw);
         Anim.VisualOf(CollapsedRight, translation: true).StartAnimation("Translation", right);
@@ -341,6 +345,7 @@ public sealed partial class NotchWindow : Window
         _keys = keys;
         keys.KeyPressed += OnHookKey;
         keys.DigitPressed += GoToPageNumber;
+        keys.PromptKeyPressed += OnPromptKey;
         keys.OutsideClick += () =>
         {
             if (!_pinned || Vm.Ask.IsBusy || _selecting || DevHoldOpen) return; // keep an in-flight answer on screen
@@ -398,10 +403,12 @@ public sealed partial class NotchWindow : Window
     }
 
     /// <summary>Expanded size for the current page: Ask sizes itself to its state and content.</summary>
-    private (double Width, double Height) ExpandedTarget() => Vm.IsAskPage ? _frame.Ask.DesiredNotchSize
+    private (double Width, double Height) ExpandedTarget() => _permShowing ? _frame.Permission.DesiredNotchSize
+        : Vm.IsAskPage ? _frame.Ask.DesiredNotchSize
         : Vm.IsPaletteOpen ? _frame.Palette.DesiredNotchSize
         : (Theme.ExpandedWidth, Vm.IsMusicPage && !_frame.Popup.IsOpen
             ? (_frame.Music.IsLyricsLayout ? Theme.LyricsExpandedHeight : Theme.MusicExpandedHeight + (Vm.SpotifyLibrary.IsOpen ? Theme.SpotifyPanelHeight : 0))
+            : ClaudePageTall ? ClaudePageHeight
             : Theme.ExpandedHeight);
 
     private void ApplyTargets(bool immediate = false)
@@ -409,6 +416,7 @@ public sealed partial class NotchWindow : Window
         bool minimal = Vm.MinimalNotch;
         bool playing = Vm.Music.IsPlaying;
         bool timer = CompactTimerShown; // the focus timer takes the collapsed right side over the music bits
+        UpdateClaudeLayout(); // before the lyric line: the Claude strip takes the closed notch over it
         double? lyricWidth = ApplyCollapsedLyric();
 
         var expanded = ExpandedTarget();
@@ -428,7 +436,8 @@ public sealed partial class NotchWindow : Window
         {
             case NotchState.Expanded:
                 (w, h) = expanded;
-                if (Vm.IsPaletteOpen && _expandedRevealed) preset = Motion.PaletteResize;
+                if (_permShowing && _expandedRevealed) preset = Motion.AskResize;
+                else if (Vm.IsPaletteOpen && _expandedRevealed) preset = Motion.PaletteResize;
                 else if (Vm.IsAskPage && _expandedRevealed) preset = Motion.AskResize;
                 else if (_spotifyResize && _expandedRevealed) preset = _frame.Music.SpringyResize ? Motion.SpotifyQueueResize : Motion.SpotifyPanelResize; // one glide down / up (springier for the queue)
                 else if (_lyricsResize && _expandedRevealed && Math.Abs(h - _height.Target) > 0.5)
@@ -449,8 +458,9 @@ public sealed partial class NotchWindow : Window
             default:
                 w = minimal ? Theme.MinimalWidth : playing || timer ? Theme.CollapsedPlayingWidth : Theme.CollapsedWidth;
                 h = minimal ? Theme.MinimalHeight : Theme.CollapsedHeight;
-                if (lyricWidth is { } lw) w = lw; // the line being sung: the notch fits it
-                else w += 2 * (ClosedUsageExtra + ClosedHoverExtra); // the battery + usage indicators (and a widened one): widen both sides (the clock stays centred)
+                if (ClaudeStripShown && !minimal) w = ClaudeMotion.StripWidth; // the Claude Code progress strip
+                else if (lyricWidth is { } lw) w = lw; // the line being sung: the notch fits it
+                else w += 2 * (ClosedUsageExtra + ClosedHoverExtra + ClaudeCompactExtra); // the battery + usage indicators (and a widened one): widen both sides (the clock stays centred)
                 // Click to open: hovering swells the closed notch a touch, so it reads as clickable.
                 if (ClickToOpen && _mouseOver) { w += Theme.ClickHoverGrowWidth; h += Theme.ClickHoverGrowHeight; }
                 break;
@@ -504,7 +514,8 @@ public sealed partial class NotchWindow : Window
         PillLayer.IsHitTestVisible = _state == NotchState.Pill && !_hint;
         ActivityLayer.IsHitTestVisible = _state == NotchState.Activity;
         UpdateCompactActivity();
-        _frame.SetSurfaces(_state == NotchState.Expanded && Vm.IsAskPage, _state == NotchState.Expanded && Vm.IsPaletteOpen);
+        _frame.SetSurfaces(_state == NotchState.Expanded && Vm.IsAskPage, _state == NotchState.Expanded && Vm.IsPaletteOpen, _state == NotchState.Expanded && _permShowing);
+        TrackPermissionVisible();
 
         Bars.IsPlaying = _state == NotchState.Collapsed && playing && !minimal && !timer && lyricWidth == null;
         _theme?.SetAlbumColor(_albumColor, _state == NotchState.Expanded && Vm.IsMusicPage, Vm.Music.IsPlaying);
@@ -785,6 +796,8 @@ public sealed partial class NotchWindow : Window
         if (_pinned || _dragIn || _dragToPhone || _pickingFiles || _outgoingDrag || _selecting) return;
         // Typing into Ask, or waiting on an answer: stay open even if the mouse wandered off.
         if (_hasFocus || Vm.Ask.IsBusy) return;
+        // A permission prompt waits for an answer: the notch stays open on it (Esc closes it and leaves it waiting).
+        if (_permShowing && _state == NotchState.Expanded) return;
         if (IsPointerOverNotch()) { ScheduleCollapseCheck(); return; } // still there
         _hover = false;
         UpdateState();
@@ -794,6 +807,7 @@ public sealed partial class NotchWindow : Window
     {
         if (_state is NotchState.Pill or NotchState.Activity) return; // pills handle their own click (dismiss)
         if (ClosedPressStart(e)) return; // a press on a closed indicator is its own click (battery settings, Claude Usage)
+        ClaudeClosedPress(); // the closed Claude strip opens on the Claude page
         if (ClickToOpen && _state != NotchState.Expanded)
         {
             // Click to open: the click opens it exactly as a hover would (not pinned), so moving away, clicking
@@ -844,7 +858,8 @@ public sealed partial class NotchWindow : Window
         // 1..N only while you're on the open notch (never while typing, and never swallowed for other apps otherwise).
         _keys.DigitsActive = !_hasFocus && open && _mouseOver;
         _keys.PlayPauseActive = !_hasFocus && _mouseOver && open && Vm.IsMusicPage && Vm.Music.HasMedia;
-        _keys.EscapeActive = !_hasFocus && _pinned;
+        _keys.EscapeActive = !_hasFocus && (_pinned || open && _permShowing);
+        UpdatePromptKeys();
     }
 
     /// <summary>Number keys 1..N jump to that page (from the hook while the open notch is hovered, or while it has focus).</summary>

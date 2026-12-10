@@ -56,6 +56,53 @@ public sealed class AppSettings
 
     // ---- Notch Link (Settings ▸ Notch Link): the PC ↔ phone link server, off until turned on ----
     public bool NotchLinkEnabled { get; set; }
+    /// <summary>Settings ▸ Claude Code: receive Claude Code's hook events (the hooks themselves are installed separately).</summary>
+    public bool ClaudeCodeEnabled { get; set; } = true;
+    /// <summary>Claude Code on the closed notch: the progress strip while a session works (Settings ▸ Claude Code).</summary>
+    public bool ClaudeProgressEnabled { get; set; } = true;
+    /// <summary>What wins the closed notch while Claude works: "claude", "balanced" (a running timer keeps it) or "content".</summary>
+    public string ClaudeClosedPriority { get; set; } = "balanced";
+    /// <summary>The completion moment (flash, glow, tick) when a session finishes its turn.</summary>
+    public bool ClaudeCompletionMoment { get; set; } = true;
+    /// <summary>How much life the Claude Code animations have: "subtle", "standard" or "expressive" (Settings ▸ Claude Code ▸ Animation).</summary>
+    public string ClaudeAnimationIntensity { get; set; } = "standard";
+    /// <summary>The highlight sweeping along the closed strip's fill while Claude works.</summary>
+    public bool ClaudeShimmerEnabled { get; set; } = true;
+    /// <summary>The Claude page's "Stop after this step" button (answers the PostToolBatch hook with continue: false).</summary>
+    public bool ClaudeStopEnabled { get; set; } = true;
+    /// <summary>Permission prompts in the notch: Claude Code's PermissionRequest hook waits for Allow / Deny here.</summary>
+    public bool ClaudePromptsEnabled { get; set; } = true;
+    /// <summary>Claude's multiple-choice questions (AskUserQuestion) answered in the notch, with options as buttons.</summary>
+    public bool ClaudeQuestionsEnabled { get; set; } = true;
+    /// <summary>Seconds a prompt waits in the notch before Claude Code's own dialog takes over (15–120).</summary>
+    public int ClaudePromptTimeoutSeconds { get; set; } = 45;
+    /// <summary>Seconds the prompt's buttons stay disabled after it appears, against accidental clicks (0–2).</summary>
+    public double ClaudePromptArmDelay { get; set; } = 0.6;
+    /// <summary>Where "Always allow" rules go: "local" (project, .claude\settings.local.json), "project" (.claude\settings.json) or "user".</summary>
+    public string ClaudeRuleDestination { get; set; } = "local";
+    /// <summary>Set once the person has confirmed their first "Always allow" (later ones apply at once).</summary>
+    public bool ClaudeAlwaysAllowConfirmed { get; set; }
+    /// <summary>Keyboard shortcuts for Allow / Deny while a prompt shows (off by default).</summary>
+    public bool ClaudePromptKeysEnabled { get; set; }
+    /// <summary>Allow shortcut: RegisterHotKey-style modifiers (Alt 1, Ctrl 2, Shift 4, Win 8) and a virtual-key code.</summary>
+    public uint ClaudeAllowKeyModifiers { get; set; } = 0x0003; // Ctrl+Alt
+    public uint ClaudeAllowKey { get; set; } = 0x0D;            // Enter
+    public uint ClaudeDenyKeyModifiers { get; set; } = 0x0003;  // Ctrl+Alt
+    public uint ClaudeDenyKey { get; set; } = 0x08;             // Backspace
+    /// <summary>The Claude page's pixel mascots and orbit Agents panel (off = the plain agent list).</summary>
+    public bool ClaudeMascotsEnabled { get; set; } = true;
+    /// <summary>Mascot size: "small", "normal" or "large".</summary>
+    public string ClaudeMascotSize { get; set; } = "normal";
+    /// <summary>How fast agents orbit the main ghost: "slow", "normal" or "fast".</summary>
+    public string ClaudeOrbitSpeed { get; set; } = "normal";
+    /// <summary>Agents travel round the orbit (off = they stay put, evenly spaced).</summary>
+    public bool ClaudeOrbitMotion { get; set; } = true;
+    /// <summary>Long agent tags scroll (off = cut with an ellipsis).</summary>
+    public bool ClaudeScrollingTags { get; set; } = true;
+    /// <summary>Mascot role per subagent name (its type, e.g. "db-migrator" → "Coder"); wins over the automatic mapping.</summary>
+    public Dictionary<string, string> ClaudeMascotRoles { get; set; } = new();
+    /// <summary>Minutes without any event before an idle main ghost falls asleep (1–60).</summary>
+    public int ClaudeMascotSleepMinutes { get; set; } = 5;
 
     // ---- Notifications + Quick actions page ----
     /// <summary>The notch's own Do Not Disturb: app notification pills are held back (they still go to the history).</summary>
@@ -140,6 +187,11 @@ public sealed class SettingsService
         catch { Current = new AppSettings(); }
         Current.FocusRoutine = FocusRoutine.Sanitize(Current.FocusRoutine); // a hand-edited file can't break the timer
         Current.Custom = (Current.Custom ?? new CustomSettings()).Sanitize();
+        if (Current.ClaudeClosedPriority is not ("claude" or "balanced" or "content")) Current.ClaudeClosedPriority = "balanced";
+        if (Current.ClaudeAnimationIntensity is not ("subtle" or "standard" or "expressive")) Current.ClaudeAnimationIntensity = "standard";
+        if (Current.ClaudeRuleDestination is not ("local" or "project" or "user")) Current.ClaudeRuleDestination = "local";
+        Current.ClaudePromptTimeoutSeconds = Math.Clamp(Current.ClaudePromptTimeoutSeconds, 15, 120);
+        Current.ClaudePromptArmDelay = double.IsFinite(Current.ClaudePromptArmDelay) ? Math.Clamp(Current.ClaudePromptArmDelay, 0, 2) : 0.6;
         Current.ScreenshotKeep = Math.Clamp(Current.ScreenshotKeep, 3, 30);
         Current.Palette ??= new PaletteSettings();
         Current.Palette.Shortcuts ??= new();

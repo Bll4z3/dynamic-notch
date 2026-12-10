@@ -178,6 +178,20 @@ public sealed class PillButton : Grid
         }
     }
 
+    /// <summary>A dark pill with a red border and red text (Allow on a dangerous permission prompt).</summary>
+    public bool Danger
+    {
+        set
+        {
+            if (!value) return;
+            _back.Background = Theme.QuietPillBrush;
+            _back.BorderBrush = Theme.DangerBrush;
+            _back.BorderThickness = new Thickness(1);
+            _icon.Foreground = Theme.DangerBrush;
+            _label.Foreground = Theme.DangerBrush;
+        }
+    }
+
     /// <summary>Small pills (24 px rows): caption-size label and icon, tighter sides.</summary>
     public bool Compact
     {

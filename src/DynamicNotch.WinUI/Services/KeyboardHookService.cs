@@ -49,6 +49,27 @@ public sealed class KeyboardHookService : IDisposable
     /// <summary>Raised on the UI thread after Caps Lock was toggled (true = on). Never at start-up.</summary>
     public event Action<bool>? CapsLockChanged;
 
+    /// <summary>Raised on the UI thread for a swallowed permission-prompt shortcut: true = Allow, false = Deny.</summary>
+    public event Action<bool>? PromptKeyPressed;
+
+    // Permission-prompt shortcuts: modifiers (Alt 1, Ctrl 2, Shift 4, Win 8) and virtual keys; written by the UI thread.
+    private volatile bool _promptActive;
+    private volatile int _allowMods, _allowVk, _denyMods, _denyVk;
+
+    /// <summary>A permission prompt is on screen with its buttons awake: its two shortcuts are taken.</summary>
+    public bool PromptKeysActive { get => _promptActive; set => _promptActive = value; }
+
+    public void SetPromptKeys(uint allowMods, uint allowVk, uint denyMods, uint denyVk)
+    {
+        _allowMods = (int)allowMods; _allowVk = (int)allowVk; _denyMods = (int)denyMods; _denyVk = (int)denyVk;
+    }
+
+    /// <summary>The modifiers held right now, in RegisterHotKey's bits.</summary>
+    private static int HeldModifiers() =>
+        ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ? 1 : 0) | ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ? 2 : 0) |
+        ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 ? 4 : 0) |
+        ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0 ? 8 : 0);
+
     public bool IsInstalled => _kbHook != IntPtr.Zero;
 
     private long _lastKeyTick = long.MinValue / 2;
@@ -158,6 +179,18 @@ public sealed class KeyboardHookService : IDisposable
             }
 
             bool passAll = _typing || (Volatile.Read(ref _passThroughWindow) is var pw && pw != IntPtr.Zero && GetForegroundWindow() == pw);
+            // Permission-prompt shortcuts (they carry modifiers, so they come before the no-modifier keys below).
+            if (down && !passAll && _promptActive && vk != 0 && (vk == _allowVk || vk == _denyVk))
+            {
+                int held = HeldModifiers();
+                bool? allow = vk == _allowVk && held == _allowMods ? true : vk == _denyVk && held == _denyMods ? false : null;
+                if (allow is bool a)
+                {
+                    _swallowedDown[vk] = true;
+                    _ui.TryEnqueue(DispatcherQueuePriority.High, () => PromptKeyPressed?.Invoke(a));
+                    return (IntPtr)1;
+                }
+            }
             if (down && !passAll && !ModifierHeld())
             {
                 NotchKey? key = vk switch
@@ -216,7 +249,7 @@ public sealed class KeyboardHookService : IDisposable
 
     public void Dispose()
     {
-        _arrowsActive = _playPauseActive = _escapeActive = _typing = false;
+        _arrowsActive = _playPauseActive = _escapeActive = _typing = _promptActive = false;
         if (_threadId != 0) PostThreadMessage(_threadId, WM_QUIT, 0, IntPtr.Zero);
         _thread?.Join(500);
         _thread = null;

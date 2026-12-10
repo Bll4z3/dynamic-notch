@@ -16,6 +16,78 @@
 - `Views/`: code-built UI (pages, pills, settings tabs in `SettingsWindow.cs` / `*TabView.cs`). `ViewModels/`: view models.
 - Dev builds share the real `settings.json` with the installed app.
 
+## Claude Code integration (branch `claude-integration`, built in phases)
+
+- Code in `Services/ClaudeCode/`. Hooks in `~/.claude/settings.json` run `DynamicNotch.exe --claude-hook` (exec form,
+  `ClaudeHookRelay`). The relay hands the event to the notch over a current-user-only named pipe (`ClaudeHookPipe`,
+  `ClaudeHookServer`) and prints the notch's answer. It always exits 0 silently when the notch isn't running. Don't use
+  `http` hooks: an unreachable one shows "hook problem" in every Claude Code session.
+- `ClaudeHookInstaller` adds or removes only our entries (args hold `--claude-hook`), backs the file up to
+  `claude-settings-backups` in the data folder, and keeps the file's line endings. Bump `HooksVersion` when its `Spec`
+  changes. `ClaudeSessions` tracks the state of each session. Settings ▸ Claude Code is `ClaudeCodeTabView`.
+- Test without closing the user's notch or touching their settings: `DynamicNotch.exe --claude-hooks-server --pipe DNdev
+  --seconds N`, a scratch settings file made with `--claude-hooks-install --claude-settings <file>` plus `"--pipe",
+  "DNdev"` added to the args, then `claude -p "…" --model haiku --settings <file>`. Read the result in
+  `logs/claude-code.log`. `--claude-hooks-status|uninstall` work the same way. The uninstaller runs
+  `--claude-hooks-uninstall`.
+- Phase 2, the closed-notch progress strip: `ClaudeTaskTracker` reads task lists (TodoWrite, TaskCreate/TaskUpdate and
+  TaskCreated/TaskCompleted, the desktop app's `mcp__ccd_turn__update_plan`, `mcp__plan-progress__plan_progress`) into
+  `ClaudeSessionInfo.Progress`; `ClaudeStageText` turns tool calls into the stage line (file names only, never logged).
+  Hooks v2 take Pre/PostToolUse for every tool. UI: `NotchWindow.Claude.cs` (which session, strip vs compact, the
+  "Claude" spring beside "Lyric"), `Views/ClaudeProgressView.cs`, `Views/MarqueeText.cs`, every value in
+  `Views/ClaudeMotion.cs`. Settings: `ClaudeProgressEnabled`, `ClaudeClosedPriority` (claude|balanced|content),
+  `ClaudeCompletionMoment`. Test: `--claude-hooks-selftest` (headless parsing checks, exit 1 on failure) and
+  `--claude-demo [run|notasks|permission|input|error|all]` (fake sessions into the strip, nothing stored).
+- Phase 3, the Claude page (`PageId.Claude`): `Views/ClaudePage.cs` (session tabs, context ring, Stop, activity line,
+  task and agent rows; `ClaudeRing`) + `ViewModels/ClaudePageViewModel.cs` + `NotchWindow.ClaudePage.cs` (visibility,
+  wheel cycling over the closed strip, `--claude-demo page`). Snapshots carry `Progress.Items`, `Agents`, `Activity`
+  (`ClaudeStageText.NextActivity`), `Context` (`ClaudeContextReader`: transcript tail, tokens only) and `StopRequested`.
+  Stop = hooks v3's one synchronous hook, `PostToolBatch`: `ClaudeCodeService.AnswerFor` returns `continue: false` and
+  the session is marked finished (Claude Code sends no Stop event then). Test it with the dev server's
+  `--stop-after N` and a `claude -p` run (see above). Try the page with `--open claude --claude-demo page`.
+- Phase 4, permission prompts: hooks v4 make PermissionRequest synchronous (130 s timeout). `ClaudePermissions` is the
+  queue (`Ask` waits for the card's answer, the countdown, or the relay hanging up) and builds the decision JSON;
+  `ClaudePermissionRisk` (dangerous commands, paths outside the project), `ClaudePermissionRule` ("Always allow": Claude
+  Code's own suggestion, else built from the input, sent as `updatedPermissions` so Claude Code writes the rule itself),
+  `ClaudeDiff` (Edit/MultiEdit/Write previews). UI: `Views/ClaudePermissionCard.cs` + `Views/ClaudeDiffView.cs` on their
+  own "PermOv" layer in `ExpandedFrame`, driven by `NotchWindow.Permissions.cs`; shortcuts through
+  `KeyboardHookService.PromptKeysActive`. Claude Code shows its own prompt at the same time and whichever answer comes
+  first counts (checked with v2.1.340). Settings: `ClaudePrompts*`, `ClaudeRuleDestination`,
+  `ClaudeAlwaysAllowConfirmed`, `ClaudeAllow/DenyKey*`. Test: the dev server's `--answer none|allow|deny|always [--hold N]`
+  with a `claude -p` run from a scratch folder (an untrusted folder stops interactive `claude` at the trust prompt; your
+  default may be auto mode, so pass `--permission-mode default`), and `--open claude --claude-demo prompts` for the card.
+- Phase 5, questions: AskUserQuestion fires PermissionRequest (even in auto mode), so the same synchronous hook carries
+  it. The answer goes back as `decision: {behavior: "allow", updatedInput: {questions (verbatim), answers: {"<question
+  text>": "<label>" | "A, B" | "own text"}}}`: checked with v2.1.340, it closes the terminal's question dialog and Claude
+  gets the answer. No fallback needed. `ClaudeQuestion` (parse, answer text, updatedInput); `PendingPermission.Questions`;
+  `Views/ClaudeQuestionView.cs` (option cards, chips for 2–4 questions, own-answer box that takes focus) inside the prompt
+  card. A question waits `ClaudeCodeService.QuestionSeconds` (120 s). ExitPlanMode's Allow echoes its input as
+  `updatedInput`. Setting `ClaudeQuestionsEnabled`. Test: dev server `--answer allow` (first option) or `--answer
+  text:<word>`, and `--open claude --claude-demo questions[-single|-multi|-preview]`.
+
+- Motion polish (after Phase 5): every Claude motion value is in `Views/ClaudeMotion.cs`, including the intensity
+  helpers (`Intensity`, `Spring(preset)`, `Rich`, `GlowScale`, `ParticleCount`, `HoverLift`) read from the settings
+  `ClaudeAnimationIntensity` (subtle|standard|expressive) and `ClaudeShimmerEnabled`. `ClaudeMotion.Plain` (performance
+  mode, Windows animations off, Reduced feel) beats them all. One-shot effects (particle burst, ripple, entrance blur)
+  are `Views/ClaudeEffects.cs`; the morphing row mark is `Views/ClaudeStatusGlyph.cs`; the gliding selection pill (tabs,
+  question chips) is `Views/ClaudeGlidePill.cs`; `Motions.HoverLift` / `Motions.SpringIntoPlace` are opt-in. Loops run
+  only while their surface is on screen. Test: `--claude-demo stress` (rapid updates and interruptions) and
+  `--open claude --claude-demo prompts-auto` (answers Allow, Deny, Allow by itself to show the confirms). The closed
+  strip doesn't show while a maximised window is in front; captures need the desktop or a normal window behind.
+- Mascots (the Claude page's Agents panel): `docs/mascot/nib-mascot-spec.html` is the source of truth (sprites, colours,
+  layout, timings, easing), ported 1:1. Sprite engine in `Views/Mascot/` (namespace `DynamicNotch.Mascots`):
+  `MascotData` + `MascotPainter` (pure, frames keyed by `MascotFrameKey`), `MascotFrameCache` (one texture atlas per sprite,
+  pre-baked at idle, nearest-neighbour cells; never draw while animating), `MascotClock` (shared 8 fps tick), `MascotVisual` / `MascotSprite` (reusable), `MascotEasing`
+  (`CssTransition` = CSS transitions incl. reversal shortening), every number in `MascotMotion`. The panel is
+  `Views/ClaudeAgentsPanel.cs` (the spec's `loop()` on `CompositionTarget.Rendering`, only while the page is visible) +
+  `Views/ClaudeAgentTag.cs`; it makes the Claude page taller (`ClaudePage.TargetExtraHeight` → `ExpandedTarget`), the
+  pager page grows below like Lyrics/Spotify. Data: `MascotStates` (main ghost state), `MascotRoles`, subagent
+  `PreToolUse` → `ClaudeAgentInfo.Action`, `ClaudeSessionInfo.ToolFailedAt`. Settings `ClaudeMascots*`,
+  `ClaudeOrbit*`, `ClaudeScrollingTags`. Test: `--claude-hooks-selftest`; `--mascot-dump <dir>` +
+  `scripts/mascot-spec-hashes.js` (run on the spec page) + `scripts/mascot-compare.ps1` (pixel check, must match);
+  `--mascot-lab [tour|stress|transitions|alloc|openclose] [--static] [--low]` (openclose: frame gaps after going live, %TEMP%\mascot-open.txt) (galleries + the real page on a fake session,
+  runs beside the notch); `--open claude --claude-demo mascots|mascots-stress` in the notch.
+
 ## Notch Link (PC ↔ phone link)
 
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.
