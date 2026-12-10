@@ -43,6 +43,8 @@ public static class MascotMotion
     public const double GlowR0 = 28, GlowRGrow = 18, GlowOpacity = 0.28, GlowAloneOpacity = 0.6, GlowStroke = 1.5;
     public const double FlashR0 = 20, FlashRGrow = 40, FlashOpacity = 0.7, FlashStroke = 1.5;
     public const double PulseR = 2.5;
+    /// <summary>The expanding rings' soft glow (not in the spec, asked for): stroke width and blur (DIPs) under the line, and how much stronger than the line it starts.</summary>
+    public const double HaloWidth = 6, HaloBlur = 4, HaloGain = 1.6;
     /// <summary>Tag offset under the agent (× its scale) and the slide-up while it fades in.</summary>
     public const double TagDrop = 12, TagSlide = 6;
 

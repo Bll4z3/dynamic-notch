@@ -62,9 +62,42 @@ public sealed class MascotVisual
             _pixel = value;
             var size = new Vector2((float)(Columns * value), (float)(Rows * value));
             _a.Size = _b.Size = Root.Size = size;
+            Place(Front, _cur);
+            Place(Back, _prev);
         }
     }
     private double _pixel;
+
+    /// <summary>
+    /// Centred: the root's origin is the mascot's anchor (place and scale the root there, centre point 0). The anchor is
+    /// the middle of the ghost's own body at rest, not its canvas or its animation (hats, props, bobs and jumps don't
+    /// move it), except for the laptop sprites (the main ghost Coding, the Coder agent), which keep the spec's placement
+    /// because the laptop balances them. Off (default): the canvas's top-left is the origin, as in the spec's cards.
+    /// </summary>
+    public bool Centered
+    {
+        get => _centered;
+        set { _centered = value; Place(Front, _cur); Place(Back, _prev); }
+    }
+    private bool _centered;
+
+    /// <summary>The ghost's body at rest (oy 4): columns 2–13, rows 7–17 of the canvas, so its middle is (8, 12.5).</summary>
+    public static readonly Vector2 BodyCentre = new(8, 12.5f);
+
+    /// <summary>Where a look is anchored, in sprite pixels (see <see cref="Centered"/>).</summary>
+    private Vector2 Anchor(in Look l)
+    {
+        // The spec's placements: main canvas centre 2 px above the orbit centre (translate(CX−55, CY−52)); agents at (20, 26).
+        if (l.IsState && l.State == MascotState.Coding) return new Vector2(Columns / 2f, Rows / 2f + 2 / (float)_pixel);
+        if (!l.IsState && l.Role == MascotRole.Coder) return Columns == MascotPainter.AgentW ? new Vector2(10, 13) : new Vector2(Columns / 2f, Rows / 2f);
+        return BodyCentre;
+    }
+
+    private void Place(SpriteVisual v, in Look l)
+    {
+        var a = _centered ? Anchor(l) * (float)_pixel : Vector2.Zero;
+        v.Offset = new Vector3(-a.X, -a.Y, 0);
+    }
 
     public Vector2 Size => Root.Size;
     public bool IsState => _cur.IsState;
@@ -90,6 +123,7 @@ public sealed class MascotVisual
         {
             _cur = look;
             _fadeEnds = 0;
+            Place(Front, _cur);
             Front.StopAnimation("Opacity");
             Back.StopAnimation("Opacity");
             Front.Opacity = 1;
@@ -101,7 +135,8 @@ public sealed class MascotVisual
         if (Environment.TickCount64 < _fadeEnds) { Back.StopAnimation("Opacity"); Front.StopAnimation("Opacity"); Back.Opacity = 0; Front.Opacity = 1; }
         _prev = _cur;
         _cur = look;
-        _aFront = !_aFront; // the old front becomes the back (fading out)
+        _aFront = !_aFront; // the old front becomes the back (fading out, where it was)
+        Place(Front, _cur);
         _fadeEnds = Environment.TickCount64 + MascotMotion.CrossFadeMs;
         Tick();
         _ease ??= _c.CreateCubicBezierEasingFunction(new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1f));

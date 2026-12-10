@@ -119,8 +119,9 @@ public sealed class ClaudeAgentsPanel : Grid
         _frontAgents = _c.CreateContainerVisual();
         _frontTags = _c.CreateContainerVisual();
         foreach (var v in new Visual[] { _shapes, _backAgents, _backTags, _mainLayer, _frontAgents, _frontTags }) _scene.Children.InsertAtTop(v);
+        BuildHalo();
         _main = new MascotVisual(_c, MascotPainter.MainW, MascotPainter.MainH, M.MainS);
-        _main.Root.CenterPoint = new Vector3(55, 50, 0);
+        _main.Centered = true; // placed and scaled at the ghost's own middle (the Coding laptop keeps the spec's placement)
         _mainLayer.Children.InsertAtTop(_main.Root);
         ElementCompositionPreview.SetElementChildVisual(_orb, _scene);
 
@@ -298,7 +299,7 @@ public sealed class ClaudeAgentsPanel : Grid
         var a = new Agent { Id = info.Id, Info = info, Pi = pi, Role = role, Col = col, Spawn = instant ? 1 : 0 };
         a.Sprite = new MascotVisual(_c, MascotPainter.AgentW, MascotPainter.AgentH, M.AgentS);
         a.Sprite.SetRole(role, MascotPattern.Orbit, pi);
-        a.Sprite.Root.CenterPoint = new Vector3(20, 26, 0);
+        a.Sprite.Centered = true;
         a.Sprite.Root.Opacity = 0;
         a.Tag = new ClaudeAgentTag(_c, col, -_rng.NextDouble() * 1.5);
         a.Tag.SetText(TagTextFor(info), DpiScale, animate: false);
@@ -604,7 +605,7 @@ public sealed class ClaudeAgentsPanel : Grid
         _bumpT += dt;
         double bump = _bumpT < M.BumpDur ? Math.Sin(_bumpT / M.BumpDur * Math.PI) * M.BumpAmount : 0;
         double ms = _mainScale * (1 + bump) * size;
-        _main.Root.Offset = new Vector3((float)(CX - 55), (float)(CY - 52), 0);
+        _main.Root.Offset = new Vector3((float)CX, (float)CY, 0);
         _main.Root.Scale = new Vector3((float)ms, (float)ms, 1);
         double gp = (T % M.GlowPeriod) / M.GlowPeriod;
         _glowGeo.Center = _ringGeo.Center;
@@ -614,6 +615,13 @@ public sealed class ClaudeAgentsPanel : Grid
         _flashGeo.Center = _ringGeo.Center;
         _flashGeo.Radius = new Vector2((float)(M.FlashR0 + M.FlashRGrow * OutCubic(fp)));
         _flashBrush.Color = WithAlpha(_bumpCol, M.FlashOpacity * (1 - fp));
+        if (_halo != null)
+        {
+            // The rings' soft glow follows their own colour and fade (same geometry), a little stronger before the blur.
+            _halo.IsVisible = !low;
+            _glowHaloBrush!.Color = WithAlpha(M.Glow, Math.Min(1, _glowBrush.Color.A / 255.0 * M.HaloGain));
+            _flashHaloBrush!.Color = WithAlpha(_bumpCol, Math.Min(1, M.FlashOpacity * (1 - fp) * M.HaloGain));
+        }
 
         _act.Clear();
         foreach (var a in _agents) if (a.Leave < 0) _act.Add(a);
@@ -661,7 +669,7 @@ public sealed class ClaudeAgentsPanel : Grid
             double op = (M.DepthOpacity0 + M.DepthOpacityRange * depth) * (1 - M.HoverDim * a.Dm) * op0;
             PlaceLayer(a, Math.Sin(a.Ang) > 0);
             var root = a.Sprite.Root;
-            root.Offset = new Vector3((float)(x - 20), (float)(y - 26), 0);
+            root.Offset = new Vector3((float)x, (float)y, 0);
             root.Scale = new Vector3((float)scl, (float)scl, 1);
             root.Opacity = (float)op;
             var tag = a.Tag;
@@ -687,6 +695,45 @@ public sealed class ClaudeAgentsPanel : Grid
                 if (_hi == a) _hi = null;
             }
         }
+    }
+
+    // ---- The expanding rings' glow --------------------------------------------------------------------------------------
+    private LayerVisual? _halo;
+    private CompositionColorBrush? _glowHaloBrush, _flashHaloBrush;
+
+    /// <summary>
+    /// A soft glow under the pulsing glow ring and the arrival flash: wider strokes on the same geometry, blurred as one
+    /// layer, beneath the crisp 1.5 px lines. Not in performance mode.
+    /// </summary>
+    private void BuildHalo()
+    {
+        try
+        {
+            var shapes = _c.CreateShapeVisual();
+            shapes.Size = _shapes.Size;
+            _glowHaloBrush = _c.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+            _flashHaloBrush = _c.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
+            foreach (var (geo, brush) in new[] { (_glowGeo, _glowHaloBrush), (_flashGeo, _flashHaloBrush) })
+            {
+                var s = _c.CreateSpriteShape(geo);
+                s.StrokeBrush = brush;
+                s.StrokeThickness = (float)M.HaloWidth;
+                shapes.Shapes.Add(s);
+            }
+            var blur = new Microsoft.Graphics.Canvas.Effects.GaussianBlurEffect
+            {
+                BlurAmount = (float)M.HaloBlur, BorderMode = Microsoft.Graphics.Canvas.Effects.EffectBorderMode.Soft,
+                Source = new CompositionEffectSourceParameter("source"),
+            };
+            var layer = _c.CreateLayerVisual();
+            layer.Size = _shapes.Size;
+            layer.Offset = _shapes.Offset;
+            layer.Effect = _c.CreateEffectFactory(blur).CreateBrush();
+            layer.Children.InsertAtTop(shapes);
+            _scene.Children.InsertAtBottom(layer);
+            _halo = layer;
+        }
+        catch (Exception ex) { App.LogError(new InvalidOperationException("Ring glow unavailable", ex)); _halo = null; }
     }
 
     // ---- Helpers ------------------------------------------------------------------------------------------------------
