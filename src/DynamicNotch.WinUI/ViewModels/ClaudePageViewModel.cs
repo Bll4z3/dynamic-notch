@@ -73,9 +73,34 @@ public sealed class ClaudePageViewModel
 
     public bool IsOff => _source == null;
 
-    /// <summary>Open sessions, oldest first so the tabs don't reshuffle as sessions take turns.</summary>
+    /// <summary>Open sessions the person hasn't hidden, oldest first so the tabs don't reshuffle as sessions take turns.</summary>
     public IReadOnlyList<ClaudeSessionInfo> Sessions =>
-        _source?.All.Where(s => s.IsOpen).OrderBy(s => s.StartedAt).ToList() ?? (IReadOnlyList<ClaudeSessionInfo>)Array.Empty<ClaudeSessionInfo>();
+        _source?.All.Where(s => s.IsOpen && !IsHidden(s)).OrderBy(s => s.StartedAt).ToList() ?? (IReadOnlyList<ClaudeSessionInfo>)Array.Empty<ClaudeSessionInfo>();
+
+    /// <summary>Sessions taken off the page (the × on a tab), with when. Nothing happens to the chat itself.</summary>
+    private readonly Dictionary<string, DateTime> _hidden = new();
+
+    /// <summary>
+    /// Hidden until it's used again: a new prompt, or it needs the person (a permission prompt or a question). Then it
+    /// comes back on its own.
+    /// </summary>
+    private bool IsHidden(ClaudeSessionInfo s)
+    {
+        if (!_hidden.TryGetValue(s.Id, out var at)) return false;
+        bool usedAgain = s.WorkStartedAt > at
+            || s.State is ClaudeSessionState.NeedsPermission or ClaudeSessionState.NeedsInput && s.StateChangedAt > at;
+        if (usedAgain) _hidden.Remove(s.Id);
+        return !usedAgain;
+    }
+
+    /// <summary>Takes a session off the page (the × on its tab). Doesn't end or delete the chat.</summary>
+    public void Hide(string id)
+    {
+        _hidden[id] = DateTime.UtcNow;
+        if (_pickedId == id) _pickedId = null;
+        if (_heldId == id) _heldId = null;
+        Raise();
+    }
 
     /// <summary>The session the page shows: the picked tab, else the one the closed notch follows, else the most recent.</summary>
     public ClaudeSessionInfo? Selected

@@ -18,13 +18,15 @@ public sealed class ClaudeMascotDemo
     private int _nextAgent = 1;
     private CancellationTokenSource? _chatter;
 
-    public ClaudeMascotDemo(ClaudeSessions sessions, string? sessionId = null)
+    public ClaudeMascotDemo(ClaudeSessions sessions, string? sessionId = null, string title = "Pixel mascots")
     {
         _sessions = sessions;
         SessionId = sessionId ?? Guid.NewGuid().ToString();
+        _title = title;
     }
 
     public string SessionId { get; }
+    private readonly string _title;
 
     /// <summary>A subagent type and description per role (the automatic mapping turns each into that role).</summary>
     public static readonly (MascotRole Role, string Type, string Description)[] Roles =
@@ -67,7 +69,7 @@ public sealed class ClaudeMascotDemo
     /// <summary>Opens the session (idle, named) and starts a turn.</summary>
     public void Start()
     {
-        Send("SessionStart", extra: new() { ["source"] = "startup", ["model"] = "claude-opus-5-5", ["session_title"] = "Pixel mascots" });
+        Send("SessionStart", extra: new() { ["source"] = "startup", ["model"] = "claude-opus-5-5", ["session_title"] = _title });
         Send("UserPromptSubmit");
         Send("PreToolUse", "mcp__ccd_turn__update_plan", "{\"items\":[" +
             "{\"content\":\"Look at the notch pages\",\"status\":\"completed\"},{\"content\":\"Extend the session data\",\"status\":\"completed\"}," +

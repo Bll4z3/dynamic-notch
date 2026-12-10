@@ -678,8 +678,10 @@ public sealed class ClaudeProgressView : Grid
         {
             _p.StopAnimation("rgb");
             _p.InsertVector3("rgb", rgb);
-            _stateBrush.Color = color;
-            _tintBrush.Color = color;
+            // Through the shared helper: it stops a finished animation's held colour first (it kept the spark and the
+            // number Done-green while the bar was already orange again).
+            ClaudePage.AnimateBrush(_stateBrush, color, animate: false);
+            ClaudePage.AnimateBrush(_tintBrush, color, animate: false);
             return;
         }
         // Both start from wherever the colour is now (a change mid-change carries on) and use the same curve as the XAML
@@ -688,24 +690,8 @@ public sealed class ClaudeProgressView : Grid
         a.InsertKeyFrame(1, rgb, _c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1)));
         a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs);
         _p.StartAnimation("rgb", a);
-        AnimateBrush(_stateBrush, color);
-        AnimateBrush(_tintBrush, color);
-    }
-
-    private static void AnimateBrush(SolidColorBrush brush, Color to)
-    {
-        var anim = new ColorAnimation
-        {
-            To = to,
-            Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
-        };
-        Storyboard.SetTarget(anim, brush);
-        Storyboard.SetTargetProperty(anim, "Color");
-        var sb = new Storyboard();
-        sb.Children.Add(anim);
-        sb.Begin();
+        ClaudePage.AnimateBrush(_stateBrush, color, animate: true);
+        ClaudePage.AnimateBrush(_tintBrush, color, animate: true);
     }
 
     /// <summary>The completion moment: fill flash, glow pulse, the tick drawing itself in.</summary>

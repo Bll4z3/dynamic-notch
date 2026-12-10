@@ -33,7 +33,7 @@ namespace DynamicNotch.Views;
 /// current position AND velocity, so clicks, keys and scrolls can interrupt at any moment and it keeps flowing. One more
 /// spring, "Open", morphs the whole thing between dots and bar; every position is an expression over these few values.
 ///
-/// Also: a faint hover pill and a name label that follow the pointer, an icon pop on selection, press feedback (the
+/// Also: a faint hover pill that follows the pointer (the page-name label above it is off), an icon pop on selection, press feedback (the
 /// button squashes and bounces back, a soft light blooms under the finger, the pill under it gives a little), wheel /
 /// touchpad paging, "something new" badges (<see cref="PageBadges"/>) and keyboard focus rings. Performance mode or
 /// reduced motion: short critically damped springs and plain fades (<see cref="NavigatorTuning.Reduced"/>).
@@ -716,7 +716,7 @@ public sealed class PageNavigator : Grid
         if (was != i) SetIconOpacity(i, animate: true);
         if (!_measured) return;
         if (i == _selected) HideHover(animate: true); else ShowHover(i);
-        ShowTip(i);
+        // No name label above the bar (removed at the user's request); the icons keep their accessible names.
     }
 
     private void Unhover()

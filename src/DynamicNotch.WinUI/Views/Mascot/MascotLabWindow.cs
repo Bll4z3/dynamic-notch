@@ -99,6 +99,12 @@ public sealed class MascotLabWindow : Window
         else if (auto == "stress") _ = _demo.StressAsync();
         else if (auto == "transitions") _ = TransitionsAsync();
         else if (auto == "openclose") _ = OpenCloseAsync();
+        else if (auto == "tabs")
+        {
+            // Seven chats: more tabs than fit, for the tab scroller, its fades and the × that hides a chat.
+            foreach (var name in new[] { "Notch Link phone app", "Spotify playlists", "Lyrics timing", "Settings search", "Release 2.12", "Usage rings" })
+                new ClaudeMascotDemo(_sessions, title: name).Start();
+        }
         else if (auto is "three" or "alloc")
         {
             ClaudeAgentsPanel.AllocProbe = auto == "alloc";

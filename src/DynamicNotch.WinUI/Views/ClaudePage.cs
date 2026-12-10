@@ -73,15 +73,16 @@ public sealed class ClaudePage : UserControl
         _top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _top.MinHeight = Theme.PillButtonHeight;
         // The tabs sit on one layer with the selection pill behind them (it glides between tabs, see MovePill).
-        _tabLayer.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _tabLayer.HorizontalAlignment = HorizontalAlignment.Left;
         _tabLayer.VerticalAlignment = VerticalAlignment.Center;
         _tabLayer.Height = ClaudeMotion.TabHeight;
         _tabLayer.Children.Add(_pill);
         _tabLayer.Children.Add(_tabs);
         _tabs.VerticalAlignment = VerticalAlignment.Stretch;
         _tabs.HorizontalAlignment = HorizontalAlignment.Left;
-        _tabs.LayoutUpdated += (_, _) => MovePill(animate: _vm.IsVisible && !ClaudeMotion.Plain);
-        _top.Children.Add(_tabLayer);
+        _tabs.LayoutUpdated += (_, _) => { MovePill(animate: _vm.IsVisible && !ClaudeMotion.Plain); KeepSelectedTabInView(_vm.IsVisible); };
+        BuildTabScroller();
+        _top.Children.Add(_tabArea);
 
         _contextRing.VerticalAlignment = VerticalAlignment.Center;
         _contextPart.Children.Add(_contextRing);
@@ -91,7 +92,8 @@ public sealed class ClaudePage : UserControl
         _contextText.Margin = new Thickness(Theme.S1 + 2, 0, 0, 0);
         _contextPart.Children.Add(_contextText);
         _contextPart.Margin = new Thickness(Theme.S3, 0, 0, 0);
-        _contextPart.Background = Theme.TransparentBrush;
+        // Black behind the meter, so nothing from the tabs row can ever show through it.
+        _contextPart.Background = Theme.NotchBrush;
         Grid.SetColumn(_contextPart, 1);
         _top.Children.Add(_contextPart);
 
@@ -367,6 +369,7 @@ public sealed class ClaudePage : UserControl
             {
                 tab = new SessionTab();
                 tab.Clicked += () => _vm.Pick(tab.Id);
+                tab.Hidden += () => _vm.Hide(tab.Id);
                 _tabViews[s.Id] = tab;
                 int at = Math.Min(LiveIndex(_tabs, i), _tabs.Children.Count);
                 _tabs.Children.Insert(at, tab);
@@ -375,6 +378,72 @@ public sealed class ClaudePage : UserControl
             tab.Apply(s, s.Id == selected?.Id, sessions.Count > 1, animate);
         }
         MovePill(animate);
+        KeepSelectedTabInView(animate);
+    }
+
+    // ---- The tabs' scroller ------------------------------------------------------------------------------------------
+    private readonly Grid _tabArea = new();
+    private readonly ScrollViewer _tabScroll = new();
+    private readonly Microsoft.UI.Xaml.Shapes.Rectangle _fadeLeft = new(), _fadeRight = new();
+    private const double TabFade = 28;
+    private string? _scrolledTo;
+
+    /// <summary>
+    /// The tabs scroll sideways inside their column (they used to run on under the context meter): the mouse wheel and
+    /// the touchpad scroll them, the chosen tab is kept in view, and the side with tabs out of sight fades into the notch's
+    /// black.
+    /// </summary>
+    private void BuildTabScroller()
+    {
+        _tabScroll.Content = _tabLayer;
+        _tabScroll.HorizontalScrollMode = ScrollMode.Enabled;
+        _tabScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        _tabScroll.VerticalScrollMode = ScrollMode.Disabled;
+        _tabScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        _tabScroll.ZoomMode = ZoomMode.Disabled;
+        _tabScroll.VerticalAlignment = VerticalAlignment.Center;
+        _tabArea.Children.Add(_tabScroll);
+        foreach (var (fade, left) in new[] { (_fadeLeft, true), (_fadeRight, false) })
+        {
+            var clear = Color.FromArgb(0, Theme.NotchColor.R, Theme.NotchColor.G, Theme.NotchColor.B);
+            var brush = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0.5), EndPoint = new Windows.Foundation.Point(1, 0.5) };
+            brush.GradientStops.Add(new GradientStop { Color = left ? Theme.NotchColor : clear, Offset = 0 });
+            brush.GradientStops.Add(new GradientStop { Color = left ? clear : Theme.NotchColor, Offset = 1 });
+            fade.Fill = brush;
+            fade.Width = TabFade;
+            fade.IsHitTestVisible = false;
+            fade.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            fade.Opacity = 0;
+            _tabArea.Children.Add(fade);
+        }
+        _tabScroll.ViewChanged += (_, _) => UpdateTabFades();
+        _tabScroll.SizeChanged += (_, _) => UpdateTabFades();
+        _tabs.SizeChanged += (_, _) => UpdateTabFades();
+        // A vertical wheel scrolls the tabs sideways (when there's anywhere to go; otherwise it's left to the notch).
+        _tabScroll.AddHandler(PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, e) =>
+        {
+            if (_tabScroll.ScrollableWidth <= 0) return;
+            var props = e.GetCurrentPoint(_tabScroll).Properties;
+            double delta = props.IsHorizontalMouseWheel ? props.MouseWheelDelta : -props.MouseWheelDelta;
+            _tabScroll.ChangeView(Math.Clamp(_tabScroll.HorizontalOffset + delta, 0, _tabScroll.ScrollableWidth), null, null, disableAnimation: ClaudeMotion.Plain);
+            e.Handled = true;
+        }), handledEventsToo: true);
+    }
+
+    private void UpdateTabFades()
+    {
+        double off = _tabScroll.HorizontalOffset, max = _tabScroll.ScrollableWidth;
+        _fadeLeft.Opacity = max > 0.5 ? Math.Clamp(off / TabFade, 0, 1) : 0;
+        _fadeRight.Opacity = max > 0.5 ? Math.Clamp((max - off) / TabFade, 0, 1) : 0;
+    }
+
+    /// <summary>The chosen tab scrolls into view (when it changes).</summary>
+    private void KeepSelectedTabInView(bool animate)
+    {
+        var tab = _tabViews.Values.FirstOrDefault(t => t.Selected && t.Tag is not "leaving");
+        if (tab == null || tab.Id == _scrolledTo || tab.ActualWidth <= 0) return;
+        _scrolledTo = tab.Id;
+        tab.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = animate && !ClaudeMotion.Plain, HorizontalAlignmentRatio = 0.5 });
     }
 
     // ---- The selection pill behind the tabs (it glides between them with the navigator's jelly) ---------------------
@@ -709,14 +778,28 @@ public sealed class ClaudePage : UserControl
         v.StartAnimation("Opacity", a);
     }
 
-    /// <summary>A XAML brush's colour change, from wherever it is now (so a change mid-change carries on).</summary>
-    internal static void AnimateBrush(SolidColorBrush brush, Color to, bool animate)
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SolidColorBrush, Microsoft.UI.Xaml.Media.Animation.Storyboard> BrushAnimations = new();
+
+    /// <summary>
+    /// A XAML brush's colour change, from wherever it is now (so a change mid-change carries on). A finished Storyboard
+    /// keeps holding its last value over the brush's own, so a later change without animation was ignored: the strip's
+    /// spark and number stayed Done-green while Claude worked again. The previous animation is now stopped (at its current
+    /// colour) before every change, and each one hands its end colour back to the brush when it finishes.
+    /// </summary>
+    internal static void AnimateBrush(SolidColorBrush brush, Color to, bool animate, int ms = ClaudeMotion.ColorMs)
     {
+        if (BrushAnimations.TryGetValue(brush, out var running))
+        {
+            var now = brush.Color; // the animated value
+            running.Stop();
+            BrushAnimations.Remove(brush);
+            brush.Color = now;
+        }
         if (!animate || ClaudeMotion.Plain) { brush.Color = to; return; }
         var anim = new Microsoft.UI.Xaml.Media.Animation.ColorAnimation
         {
             To = to,
-            Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs),
+            Duration = TimeSpan.FromMilliseconds(ms),
             EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
             EnableDependentAnimation = true,
         };
@@ -724,6 +807,14 @@ public sealed class ClaudePage : UserControl
         Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "Color");
         var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
         sb.Children.Add(anim);
+        sb.Completed += (_, _) =>
+        {
+            if (!BrushAnimations.TryGetValue(brush, out var current) || !ReferenceEquals(current, sb)) return;
+            brush.Color = to;
+            sb.Stop();
+            BrushAnimations.Remove(brush);
+        };
+        BrushAnimations.AddOrUpdate(brush, sb);
         sb.Begin();
     }
 
@@ -820,7 +911,7 @@ public sealed class ClaudePage : UserControl
             _hover.CornerRadius = new CornerRadius(ClaudeMotion.TabHeight / 2);
             _hover.Background = Theme.CardHoverBrush;
             _body.Children.Add(_hover);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5, 0, Theme.S3, 0), VerticalAlignment = VerticalAlignment.Center };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
             var disc = new Grid { Width = ClaudeMotion.TabRing, Height = ClaudeMotion.TabRing, VerticalAlignment = VerticalAlignment.Center };
             disc.Children.Add(_ring);
             disc.Children.Add(new ClaudeLogo(ClaudeMotion.TabLogo, _logoBrush) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
@@ -828,17 +919,30 @@ public sealed class ClaudePage : UserControl
             _name.Margin = new Thickness(Theme.S1 + 2, 0, 0, 0);
             _name.MaxWidth = 190;
             row.Children.Add(_name);
+            // × : takes the chat off the page (it isn't ended or deleted). Shows while the pointer is over the tab.
+            var closeIcon = new VectorIcon { Data = Icons.Close, Size = 8, Foreground = Theme.TertiaryText, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var closeFill = new Border { CornerRadius = new CornerRadius(8), Background = Theme.CardHoverBrush };
+            var close = new Grid { Width = 16, Height = 16, Margin = new Thickness(Theme.S1, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Background = Theme.TransparentBrush };
+            close.Children.Add(closeFill);
+            close.Children.Add(closeIcon);
+            ToolTipService.SetToolTip(close, "Remove from this page (the chat isn't closed)");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, "Remove from the Claude page");
+            Motions.HoverFade(close, closeFill);
+            Motions.HoverFade(this, closeIcon);
+            close.Tapped += (_, e) => { e.Handled = true; Hidden?.Invoke(); };
+            row.Children.Add(close);
             _body.Children.Add(row);
             Children.Add(_body);
-            Motions.HoverFade(this, _hover, () => IsHitTestVisible && !Selected);
-            Motions.HoverLift(_body, () => ClaudeMotion.HoverLift, () => ClaudeMotion.Rich && IsHitTestVisible);
+            Motions.HoverFade(this, _hover, () => _several && !Selected);
+            Motions.HoverLift(_body, () => ClaudeMotion.HoverLift, () => ClaudeMotion.Rich && _several && IsHitTestVisible);
             Motions.PressScale(_body);
-            Tapped += (_, e) => { e.Handled = true; Clicked?.Invoke(); };
+            Tapped += (_, e) => { e.Handled = true; if (_several) Clicked?.Invoke(); };
         }
 
+        private bool _several;
         public string Id { get; private set; } = "";
         public bool Selected { get; private set; }
-        public event Action? Clicked;
+        public event Action? Clicked, Hidden;
 
         public void Apply(ClaudeSessionInfo s, bool selected, bool several, bool animate)
         {
@@ -857,7 +961,8 @@ public sealed class ClaudePage : UserControl
             }
             ToolTipService.SetToolTip(this, s.DisplayName == s.ProjectName ? $"{s.ProjectName} · {ClaudeCodeTabViewModel.StateText(s)}"
                 : $"{s.DisplayName}\n{s.ProjectName} · {ClaudeCodeTabViewModel.StateText(s)}");
-            IsHitTestVisible = several;
+            // A lone tab still takes the pointer (for its ×), but there's nothing to switch to.
+            _several = several;
         }
     }
 
