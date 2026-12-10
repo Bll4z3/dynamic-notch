@@ -63,16 +63,28 @@ public static class Motions
     /// </summary>
     public static void SpringIntoPlace(UIElement el, SpringPreset preset)
     {
+        // The spring's 0 → 1 curve as expression keyframes between where the visual is (StartingValue) and where layout
+        // put it (FinalValue): it always lands on the new spot, from wherever an earlier glide had got to. (A natural-motion
+        // implicit animation without an explicit FinalValue doesn't follow layout and can leave the visual behind.)
         var v = Anim.VisualOf(el);
         var c = v.Compositor;
-        var p = Motion.Tune(preset);
-        double w = Math.Sqrt(p.Stiffness / p.Mass);
-        var spring = c.CreateSpringVector3Animation();
-        spring.Target = "Offset";
-        spring.Period = TimeSpan.FromSeconds(2 * Math.PI / w);
-        spring.DampingRatio = (float)Math.Clamp(p.Damping / (2 * Math.Sqrt(p.Stiffness * p.Mass)), 0.3, 1);
+        var model = new SpringModel(preset, 0) { Precision = 0.5 };
+        model.SetTarget(1);
+        double d = Math.Max(0.05, model.SettleDuration());
+        double start = SpringModel.Now;
+        var linear = c.CreateLinearEasingFunction();
+        var glide = c.CreateVector3KeyFrameAnimation();
+        glide.Target = "Offset";
+        const int keys = 30;
+        for (int i = 1; i < keys; i++)
+        {
+            float t = (float)i / keys;
+            glide.InsertExpressionKeyFrame(t, $"this.StartingValue + (this.FinalValue - this.StartingValue) * {Anim.F(model.ValueAt(start + d * t))}", linear);
+        }
+        glide.InsertExpressionKeyFrame(1, "this.FinalValue", linear);
+        glide.Duration = TimeSpan.FromSeconds(d);
         var set = c.CreateImplicitAnimationCollection();
-        set["Offset"] = spring;
+        set["Offset"] = glide;
         v.ImplicitAnimations = set;
     }
 
