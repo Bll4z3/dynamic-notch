@@ -382,6 +382,26 @@ public sealed partial class NotchWindow
             await Task.Delay(1500);
             if (which == "stress") { await Stress(); return; }
             if (which == "page") { await ClaudePageDemoAsync(sessions); return; }
+            if (which == "chats")
+            {
+                // Eight fake chats on the Claude page for 30 minutes (tabs, scrolling, the × that hides one), some with
+                // agents at work; then the real sessions come back.
+                var chats = new List<ClaudeMascotDemo>();
+                string[] names = { "Pixel mascots", "Notch Link phone app", "Spotify playlists", "Lyrics timing", "Settings search", "Release 2.12", "Usage rings", "Focus timer" };
+                for (int i = 0; i < names.Length; i++)
+                {
+                    var chat = new ClaudeMascotDemo(sessions, title: names[i]);
+                    chats.Add(chat);
+                    chat.Start();
+                    if (i % 3 == 0) { chat.AddAgent((Mascots.MascotRole)(i % 7)); chat.AddAgent((Mascots.MascotRole)((i + 2) % 7)); chat.StartChatter(); }
+                    else if (i % 3 == 1) chat.SetState(Mascots.MascotState.Coding);
+                    else chat.SetState(Mascots.MascotState.Idle);
+                    await Task.Delay(150);
+                }
+                try { await Task.Delay(TimeSpan.FromMinutes(30)); }
+                finally { foreach (var chat in chats) chat.StopChatter(); }
+                return;
+            }
             if (which is "mascots" or "mascots-stress")
             {
                 // The Claude page's mascots: every main state and agent role (with --open claude), or rapid events.
