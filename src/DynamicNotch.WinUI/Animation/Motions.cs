@@ -56,6 +56,44 @@ public static class Motions
         v.ImplicitAnimations = set;
     }
 
+    /// <summary>
+    /// Like <see cref="SlideIntoPlace"/>, but the glide is a spring (a natural-motion animation, so an interrupted glide
+    /// keeps its speed and turns around smoothly). Its period and damping come from <paramref name="preset"/> after the
+    /// feel / speed settings (<see cref="Motion.Tune"/>).
+    /// </summary>
+    public static void SpringIntoPlace(UIElement el, SpringPreset preset)
+    {
+        var v = Anim.VisualOf(el);
+        var c = v.Compositor;
+        var p = Motion.Tune(preset);
+        double w = Math.Sqrt(p.Stiffness / p.Mass);
+        var spring = c.CreateSpringVector3Animation();
+        spring.Target = "Offset";
+        spring.Period = TimeSpan.FromSeconds(2 * Math.PI / w);
+        spring.DampingRatio = (float)Math.Clamp(p.Damping / (2 * Math.Sqrt(p.Stiffness * p.Mass)), 0.3, 1);
+        var set = c.CreateImplicitAnimationCollection();
+        set["Offset"] = spring;
+        v.ImplicitAnimations = set;
+    }
+
+    /// <summary>
+    /// Hover lift: the element rises <paramref name="dy"/> DIPs (a spring on Translation.Y) while the pointer is over it,
+    /// and settles back when it leaves or is pressed. <paramref name="enabled"/> is read on each hover (e.g. the
+    /// animation intensity), so turning it off never leaves an element lifted.
+    /// </summary>
+    public static void HoverLift(UIElement el, Func<double> dy, Func<bool>? enabled = null)
+    {
+        var visual = VisualWithTranslation(el);
+        var (spring, set) = Value(visual.Compositor, Motion.Hover, 0, precision: 10);
+        visual.StartAnimation("Translation", Anim.Expr(visual.Compositor, "Vector3(0, -p.v, 0)", ("p", set)));
+        el.PointerEntered += (_, _) => { if (enabled?.Invoke() != false) spring.SetTarget(dy(), Motion.Hover); };
+        el.PointerExited += (_, _) => spring.SetTarget(0, Motion.Hover);
+        el.PointerCaptureLost += (_, _) => spring.SetTarget(0, Motion.Hover);
+        el.PointerPressed += (_, _) => spring.SetTarget(0, Motion.Press);
+    }
+
+    private static Visual VisualWithTranslation(UIElement el) => Anim.VisualOf(el, translation: true);
+
     /// <summary>A hover fill whose opacity springs 0 ⇄ 1 while <paramref name="source"/> is under the pointer.</summary>
     public static CompSpring HoverFade(UIElement source, UIElement fill, Func<bool>? enabled = null)
     {

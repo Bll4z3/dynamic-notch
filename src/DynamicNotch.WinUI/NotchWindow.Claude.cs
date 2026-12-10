@@ -29,6 +29,7 @@ public sealed partial class NotchWindow
     private ClaudeProgressView _claudeStrip = null!, _claudeCompact = null!;
     private CompSpring _claudeShow = null!;
     private bool _claudeStripOn, _claudeCompactOn;
+    private ClaudeStripState? _claudeLastShownState;
     private ClaudeStripModel? _claudeModel;
     private string? _claudeFocusId, _claudeTextFocus;
     private DateTime _claudeTextAt, _claudeFocusAt;
@@ -64,6 +65,8 @@ public sealed partial class NotchWindow
         var q = DispatcherQueue.GetForCurrentThread();
         _claudeExpiry = OneShot(q, 1000, RefreshClaude);
         _claudeDwell = OneShot(q, ClaudeMotion.StageDwellMs, RefreshClaude);
+        ClaudeMotion.Apply(Vm.Settings.Current);
+        Vm.Settings.Changed += () => ClaudeMotion.Apply(Vm.Settings.Current);
         Vm.Settings.Changed += RefreshClaude;
     }
 
@@ -236,8 +239,11 @@ public sealed partial class NotchWindow
         }
         _claudeStripOn = strip;
         _claudeCompactOn = compact;
+        // After the completion moment the strip shrinks away softly (the Leave spring) instead of the quick fade.
         if (_state == NotchState.Collapsed || !strip)
-            _claudeShow.SetTarget(strip ? 1 : 0, strip ? ClaudeMotion.Show : Motion.FadeOut);
+            _claudeShow.SetTarget(strip ? 1 : 0, strip ? ClaudeMotion.Show
+                : _claudeLastShownState == ClaudeStripState.Done && !ClaudeMotion.Plain ? ClaudeMotion.Leave : Motion.FadeOut);
+        if (strip && m != null) _claudeLastShownState = m.State;
         _claudeCompact.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UpdateClaudeActive();
     }
@@ -331,9 +337,49 @@ public sealed partial class NotchWindow
             Send("Stop");
             await Task.Delay(ClaudeMotion.DoneHoldMs + 1500);
         }
+        // Rapid back-to-back updates and interruptions: everything should retarget, never snap or flicker.
+        async Task Stress()
+        {
+            Send("SessionStart", extra: new() { ["source"] = "startup" });
+            Send("UserPromptSubmit");
+            await Task.Delay(800);
+            string[] files = { "A.cs", "B.cs", "C.cs", "D.cs" };
+            for (int done = 0; done <= 4; done++)
+            {
+                await Tool("TodoWrite", Todos(done), 60);
+                // Stage text changing every ~100 ms (the dwell keeps the line readable).
+                foreach (var f in files) await Tool("Read", $"{{\"file_path\":\"C:\\\\p\\\\{f}\"}}", 100);
+            }
+            // The list jumping back and forth faster than the fill can settle.
+            for (int i = 0; i < 6; i++) await Tool("TodoWrite", Todos(i % 2 == 0 ? 1 : 4), 120);
+            // Working ⇄ permission flips inside 200 ms.
+            for (int i = 0; i < 4; i++)
+            {
+                Send("PreToolUse", "Bash", Input("{\"description\":\"Run the tests\"}"));
+                Send("PermissionRequest", "Bash");
+                await Task.Delay(180);
+                Send("PostToolUse", "Bash");
+                await Task.Delay(150);
+            }
+            await Tool("TodoWrite", Todos(5), 60);
+            // Done, interrupted mid-celebration by a new prompt.
+            Send("Stop");
+            await Task.Delay(450);
+            Send("UserPromptSubmit");
+            await Tool("TodoWrite", Todos(0), 60);
+            await Tool("Edit", "{\"file_path\":\"C:\\\\p\\\\E.cs\"}", 600);
+            await Tool("TodoWrite", Todos(3), 60);
+            Send("StopFailure");
+            await Task.Delay(700);
+            Send("UserPromptSubmit");
+            await Tool("TodoWrite", Todos(5), 900);
+            Send("Stop");
+            await Task.Delay(ClaudeMotion.DoneHoldMs + 1500);
+        }
         try
         {
             await Task.Delay(1500);
+            if (which == "stress") { await Stress(); return; }
             if (which == "page") { await ClaudePageDemoAsync(sessions); return; }
             if (which.StartsWith("prompts")) { ClaudePromptsDemo(which.Length > 8 ? which[8..] : null); return; }
             if (which.StartsWith("questions")) { ClaudePromptsDemo(which.Length > 10 ? which[10..] : null, questions: true); return; }

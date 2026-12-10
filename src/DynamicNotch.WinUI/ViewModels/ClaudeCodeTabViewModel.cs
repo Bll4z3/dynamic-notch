@@ -59,6 +59,36 @@ public sealed class ClaudeCodeTabViewModel : ObservableObject
         }
     }
 
+    /// <summary>Animation intensity: "subtle", "standard" or "expressive".</summary>
+    public string Intensity
+    {
+        get => _settings.Current.ClaudeAnimationIntensity;
+        set
+        {
+            if (value == Intensity) return;
+            _settings.Update(s => s.ClaudeAnimationIntensity = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public static string IntensityText(string id) => id switch
+    {
+        "subtle" => "Smooth and quiet: the same motion without overshoot, glows, particles or hover lift.",
+        "expressive" => "A little more bounce and glow, and a bigger burst when a task finishes.",
+        _ => "Springy, layered motion with soft glows and a small celebration when a task finishes.",
+    };
+
+    public bool ShimmerEnabled
+    {
+        get => _settings.Current.ClaudeShimmerEnabled;
+        set
+        {
+            if (value == ShimmerEnabled) return;
+            _settings.Update(s => s.ClaudeShimmerEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
     public bool CompletionMoment
     {
         get => _settings.Current.ClaudeCompletionMoment;

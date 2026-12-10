@@ -57,14 +57,43 @@ internal sealed class ClaudeCodeTabView : Grid
         notch.Children.Add(priorityTitle);
         notch.Children.Add(priorityText);
         notch.Children.Add(priority);
-        notch.Children.Add(SettingsUi.RowDivider());
-        notch.Children.Add(SettingsUi.ToggleRow("Celebrate when a task finishes",
-            "A short flash and tick at 100 % before the notch goes back to normal",
-            () => vm.CompletionMoment, v => vm.CompletionMoment = v, vm, nameof(vm.CompletionMoment)));
         var style = Caption("The bar follows Customise ▸ Progress style (Ring or Pill), like the battery and usage indicators.");
         style.Margin = new Thickness(0, Theme.S1, 0, Theme.S1);
         notch.Children.Add(style);
         stack.Children.Add(SettingsUi.Card(notch));
+
+        // ---- Animation ----
+        stack.Children.Add(SettingsUi.SectionHeader("Animation"));
+        var motion = new StackPanel();
+        var intensityTitle = new TextBlock
+        {
+            Text = "Intensity", Style = SettingsUi.StyleOf("BaseText"), FontFamily = Theme.FontSemiBold, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, Theme.S1, 0, 0),
+        };
+        var intensityText = Caption(ClaudeCodeTabViewModel.IntensityText(vm.Intensity));
+        intensityText.Margin = Theme.GapTopS1;
+        var intensity = new Segmented(("subtle", "Subtle"), ("standard", "Standard"), ("expressive", "Expressive"))
+        {
+            Margin = new Thickness(0, Theme.S2, 0, Theme.S1),
+            Value = vm.Intensity,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(intensity, "Animation intensity");
+        intensity.Selected += v => { vm.Intensity = v; intensityText.Text = ClaudeCodeTabViewModel.IntensityText(v); };
+        motion.Children.Add(intensityTitle);
+        motion.Children.Add(intensityText);
+        motion.Children.Add(intensity);
+        motion.Children.Add(SettingsUi.RowDivider());
+        motion.Children.Add(SettingsUi.ToggleRow("Celebrate when a task finishes",
+            "A short flash, glow and tick at 100 % before the notch goes back to normal",
+            () => vm.CompletionMoment, v => vm.CompletionMoment = v, vm, nameof(vm.CompletionMoment)));
+        motion.Children.Add(SettingsUi.RowDivider());
+        motion.Children.Add(SettingsUi.ToggleRow("Shimmer",
+            "A soft highlight sweeping along the progress bar while Claude works (a little quicker near the end)",
+            () => vm.ShimmerEnabled, v => vm.ShimmerEnabled = v, vm, nameof(vm.ShimmerEnabled)));
+        var motionNote = Caption("Follows Customise ▸ Motion (style and speed). Performance mode and Windows' animation effects setting switch to simpler motion.");
+        motionNote.Margin = new Thickness(0, Theme.S1, 0, Theme.S1);
+        motion.Children.Add(motionNote);
+        stack.Children.Add(SettingsUi.Card(motion));
 
         // ---- The Claude page ----
         stack.Children.Add(SettingsUi.SectionHeader("Claude page"));

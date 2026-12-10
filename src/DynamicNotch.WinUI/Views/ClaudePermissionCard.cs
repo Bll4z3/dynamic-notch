@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using DynamicNotch.Animation;
 using DynamicNotch.ClaudeCode;
 using DynamicNotch.Design;
@@ -5,6 +7,7 @@ using DynamicNotch.Services;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.UI;
@@ -35,7 +38,19 @@ public sealed class ClaudePermissionCard : UserControl
     private readonly IconButton _prev, _next;
     private readonly TextBlock _position = new();
     private readonly ClaudeRing _ring = new(ClaudeMotion.PromptRing, ClaudeMotion.PromptRingThickness);
-    private readonly TextBlock _seconds = new();
+    private readonly SolidColorBrush _secondsBrush = new(Theme.SecondaryText.Color);
+    private readonly RollingNumber _seconds;
+    private readonly Grid _shell = new();
+    private readonly Border _edge = new() { IsHitTestVisible = false }, _tint = new() { IsHitTestVisible = false };
+    private readonly SolidColorBrush _edgeBrush = new(ClaudeMotion.Permission), _tintBrush = new(ClaudeMotion.Error);
+    private readonly Canvas _fxHost = new() { IsHitTestVisible = false };
+    private Microsoft.UI.Composition.ContainerVisual? _fx;
+    private Color _edgeColour = ClaudeMotion.Permission;
+    private DateTime _confirmUntil;
+    private int _lastIndex;
+    // The body's slide on a prompt switch, and each button row's wake-up (opacity and a 1 px rise).
+    private CompSpring _rootO = null!, _rootX = null!;
+    private readonly Dictionary<FrameworkElement, (CompSpring o, CompSpring y)> _rowWake = new();
     private readonly StackPanel _warn = new() { Orientation = Orientation.Horizontal };
     private readonly TextBlock _warnText = new();
     private readonly TextBlock _description = new(), _fileLine = new();
@@ -66,12 +81,16 @@ public sealed class ClaudePermissionCard : UserControl
     public ClaudePermissionCard(SettingsService settings)
     {
         _settings = settings;
+        _seconds = new RollingNumber(_secondsBrush);
         Background = Theme.TransparentBrush;
-        Content = _frame;
-        _frame.Width = ClaudeMotion.PromptWidth - 2 * Theme.S2;
-        _frame.HorizontalAlignment = HorizontalAlignment.Center;
-        _frame.VerticalAlignment = VerticalAlignment.Top;
-        _frame.Margin = new Thickness(0, Theme.S1, 0, 0);
+        // The shell holds the card and its layers: the edge glow, the answer tint and the confirm ripple.
+        Content = _shell;
+        _shell.Width = ClaudeMotion.PromptWidth - 2 * Theme.S2;
+        _shell.HorizontalAlignment = HorizontalAlignment.Center;
+        _shell.VerticalAlignment = VerticalAlignment.Top;
+        _shell.Margin = new Thickness(0, Theme.S1, 0, 0);
+        _shell.Children.Add(_frame);
+        BuildLayers();
         _frame.CornerRadius = Theme.Radius;
         _frame.BorderThickness = new Thickness(1);
         _frame.Padding = new Thickness(ClaudeMotion.PromptPadX - Theme.S2, ClaudeMotion.PromptPadTop - Theme.S1, ClaudeMotion.PromptPadX - Theme.S2, ClaudeMotion.PromptPadBottom - Theme.S1);
@@ -119,9 +138,8 @@ public sealed class ClaudePermissionCard : UserControl
 
         var ringBox = new Grid { Width = ClaudeMotion.PromptRing, Height = ClaudeMotion.PromptRing, VerticalAlignment = VerticalAlignment.Center };
         ringBox.Children.Add(_ring);
-        _seconds.FontFamily = Theme.FontSemiBold;
-        _seconds.FontSize = Theme.FontCaption - 1;
-        _seconds.Foreground = Theme.SecondaryText;
+        // The seconds roll down one by one (not jump), inside the draining ring.
+        _seconds.SetFontSize(Theme.FontCaption - 1);
         _seconds.HorizontalAlignment = HorizontalAlignment.Center;
         _seconds.VerticalAlignment = VerticalAlignment.Center;
         ringBox.Children.Add(_seconds);
@@ -249,6 +267,27 @@ public sealed class ClaudePermissionCard : UserControl
         settings.Changed += UpdateHint;
         UpdateHint();
         ApplyAlignment();
+
+        // Springs: the body's slide on a switch, the button rows waking, and a hover lift on every button.
+        var rv = Anim.VisualOf(_root, translation: true);
+        var rc = rv.Compositor;
+        var rp = rc.CreatePropertySet();
+        _rootO = new CompSpring(rp, "o", Motion.FadeIn, 1);
+        _rootX = new CompSpring(rp, "x", Motion.FadeIn, 0, precision: 10);
+        rv.StartAnimation("Opacity", Anim.Expr(rc, "Clamp(p.o, 0, 1)", ("p", rp)));
+        rv.StartAnimation("Translation", Anim.Expr(rc, "Vector3(p.x, 0, 0)", ("p", rp)));
+        foreach (var row in new FrameworkElement[] { _buttons, _confirmButtons, _qButtons })
+        {
+            var v = Anim.VisualOf(row, translation: true);
+            var set = rc.CreatePropertySet();
+            var o = new CompSpring(set, "o", Motion.FadeIn, ClaudeMotion.PromptAsleepOpacity);
+            var y = new CompSpring(set, "y", Motion.FadeIn, 1, precision: 10);
+            v.StartAnimation("Opacity", Anim.Expr(rc, "Clamp(p.o, 0, 1)", ("p", set)));
+            v.StartAnimation("Translation", Anim.Expr(rc, "Vector3(0, p.y, 0)", ("p", set)));
+            _rowWake[row] = (o, y);
+        }
+        foreach (var b in new[] { _deny, _always, _allow, _allowDanger, _confirmNo, _confirmYes, _qTerminal, _qBack, _qNext })
+            Motions.HoverLift(b, () => ClaudeMotion.HoverLift, () => ClaudeMotion.Rich);
     }
 
     /// <summary>A prompt was answered here (or by a shortcut): its id and the choice.</summary>
@@ -276,7 +315,7 @@ public sealed class ClaudePermissionCard : UserControl
     {
         get
         {
-            double h = _frame.ActualHeight + _frame.Margin.Top + Theme.S1;
+            double h = _frame.ActualHeight + _shell.Margin.Top + Theme.S1;
             return (ClaudeMotion.PromptWidth, Math.Clamp(h, ClaudeMotion.PromptMinHeight, Theme.ExpandedMaxHeight));
         }
     }
@@ -324,9 +363,23 @@ public sealed class ClaudePermissionCard : UserControl
         _next.Enabled = index < _queue.Count - 1;
         if (same) return;
         if (_current?.IsQuestion == true) ReleaseFocusRequested?.Invoke(); // the question that had the answer box is gone
+        bool switching = _current != null || ConfirmHolding;
+        int dir = index >= _lastIndex ? 1 : -1;
+        _lastIndex = index;
         _current = p;
         _expanded = false;
         _confirming = false;
+        // Another prompt (‹ ›, or the next one after an answer): the body slides in from the side it comes from, and the
+        // edge takes the new prompt's colour.
+        SetEdgeColour(EdgeColourFor(p), animate: switching);
+        if (switching && !ClaudeMotion.Plain)
+        {
+            _rootO.Snap(Math.Min(_rootO.Value, 0.2));
+            _rootX.Snap(_rootX.Value + dir * ClaudeMotion.PromptSwitchSlide);
+            _rootO.SetTarget(1, Motion.FadeIn);
+            _rootX.SetTarget(0, ClaudeMotion.Spring(SpringPreset.FromResponse(0.34, 0.86)));
+            PulseEdge(1);
+        }
 
         bool danger = p.Risk.Dangerous;
         _frame.Background = danger ? new SolidColorBrush(ClaudeMotion.DangerTint) : null;
@@ -557,6 +610,17 @@ public sealed class ClaudePermissionCard : UserControl
     private void Answer(ClaudePermissionAnswer answer)
     {
         if (_current is not { } p) return;
+        // The feedback starts from the button that matches the answer (also for a keyboard shortcut).
+        bool positive = answer.Choice is ClaudePermissionChoice.Allow or ClaudePermissionChoice.AlwaysAllow;
+        FrameworkElement? from = answer.Choice switch
+        {
+            _ when p.IsQuestion => _qNext,
+            ClaudePermissionChoice.AlwaysAllow => _confirming ? _confirmYes : _always,
+            ClaudePermissionChoice.Allow => p.Risk.Dangerous ? _allowDanger : _allow,
+            ClaudePermissionChoice.Deny => _deny,
+            _ => null,
+        };
+        if (from != null) PlayConfirm(positive, from);
         SetArmed(false); // nothing more until the next prompt shows
         Answered?.Invoke(p.Id, answer);
     }
@@ -599,13 +663,12 @@ public sealed class ClaudePermissionCard : UserControl
         foreach (var row in new FrameworkElement[] { _buttons, _confirmButtons, _qButtons })
         {
             row.IsHitTestVisible = on;
-            var v = Anim.VisualOf(row);
-            float to = on ? 1f : (float)ClaudeMotion.PromptAsleepOpacity;
-            if (!on || ClaudeMotion.Plain) { v.StopAnimation("Opacity"); v.Opacity = to; continue; }
-            var a = v.Compositor.CreateScalarKeyFrameAnimation();
-            a.InsertKeyFrame(1, to);
-            a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.PromptArmFadeMs);
-            v.StartAnimation("Opacity", a);
+            // Asleep: dimmed and 1 px low; waking, they brighten and rise into place (a spring, so it can turn around).
+            var (o, y) = _rowWake[row];
+            double to = on ? 1 : ClaudeMotion.PromptAsleepOpacity;
+            if (!on || ClaudeMotion.Plain) { o.Snap(to); y.Snap(on || ClaudeMotion.Plain ? 0 : 1); continue; }
+            o.SetTarget(to, Motion.FadeIn);
+            y.SetTarget(0, Motion.FadeIn);
         }
         if (changed) ArmedChanged?.Invoke();
     }
@@ -664,9 +727,127 @@ public sealed class ClaudePermissionCard : UserControl
         if (left < TimeSpan.Zero) left = TimeSpan.Zero;
         bool warn = left.TotalSeconds <= ClaudeMotion.PromptCountdownWarn;
         Color colour = warn || p.Risk.Dangerous ? ClaudeMotion.Error : p.IsQuestion || p.IsPlan ? ClaudeMotion.Input : ClaudeMotion.Permission;
-        if (restart) { _ring.Countdown(left, p.Total, colour); _warnColour = warn; }
-        else if (warn != _warnColour) { _ring.SetColor(colour); _warnColour = warn; }
-        _seconds.Text = ((int)Math.Ceiling(left.TotalSeconds)).ToString();
-        _seconds.Foreground = warn ? Theme.DangerBrush : Theme.SecondaryText;
+        if (restart)
+        {
+            _ring.Countdown(left, p.Total, colour);
+            _warnColour = warn;
+            _secondsBrush.Color = warn ? Theme.DangerBrush.Color : Theme.SecondaryText.Color;
+        }
+        else if (warn != _warnColour)
+        {
+            // The last seconds: the ring and number cross-fade to red and the edge pulses twice more.
+            _ring.FadeColor(colour);
+            _warnColour = warn;
+            ClaudePage.AnimateBrush(_secondsBrush, warn ? Theme.DangerBrush.Color : Theme.SecondaryText.Color, true);
+            if (warn) { SetEdgeColour(ClaudeMotion.Error, animate: true); PulseEdge(2); }
+        }
+        _seconds.SetText(((int)Math.Ceiling(left.TotalSeconds)).ToString(CultureInfo.CurrentCulture), restart ? 0 : -1, ClaudeMotion.Plain);
+    }
+
+    // ---- Layers: edge glow, answer tint, confirm ripple, entrance --------------------------------------------------
+
+    private void BuildLayers()
+    {
+        foreach (var b in new[] { _edge, _tint }) b.CornerRadius = Theme.Radius;
+        _edge.BorderThickness = new Thickness(1.5);
+        _edge.BorderBrush = _edgeBrush;
+        Anim.VisualOf(_edge).Opacity = 0;
+        _shell.Children.Add(_edge);
+        _tint.Background = _tintBrush;
+        Anim.VisualOf(_tint).Opacity = 0;
+        _shell.Children.Add(_tint);
+        _shell.Children.Add(_fxHost);
+        var c = Anim.VisualOf(_fxHost).Compositor;
+        _fx = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_fxHost, _fx);
+    }
+
+    /// <summary>The colour the edge glows in for this prompt: lavender for a question / plan, red when dangerous, else amber.</summary>
+    private static Color EdgeColourFor(PendingPermission p) =>
+        p.Risk.Dangerous ? ClaudeMotion.Error : p.IsQuestion || p.IsPlan ? ClaudeMotion.Input : ClaudeMotion.Permission;
+
+    private void SetEdgeColour(Color c, bool animate)
+    {
+        if (c == _edgeColour) return;
+        _edgeColour = c;
+        ClaudePage.AnimateBrush(_edgeBrush, c, animate);
+    }
+
+    /// <summary>
+    /// The edge glow pulses <paramref name="times"/> times and then rests at a low steady level (no endless loop). With
+    /// the Subtle intensity (or performance mode) it just rests there.
+    /// </summary>
+    private void PulseEdge(int times)
+    {
+        var v = Anim.VisualOf(_edge);
+        float rest = (float)(0.28 * ClaudeMotion.GlowScale);
+        if (!ClaudeMotion.Rich) { v.StopAnimation("Opacity"); v.Opacity = rest; return; }
+        var c = v.Compositor;
+        var a = c.CreateScalarKeyFrameAnimation();
+        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1));
+        float peak = (float)Math.Min(1, 0.85 * ClaudeMotion.GlowScale);
+        int keys = times * 2 + 1;
+        for (int i = 1; i <= times; i++)
+        {
+            a.InsertKeyFrame((2f * i - 1) / keys, peak, ease);
+            a.InsertKeyFrame(2f * i / keys, i == times ? rest : 0.3f, ease);
+        }
+        a.InsertKeyFrame(1, rest, ease);
+        a.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(ClaudeMotion.EdgePulsePeriod * times + 0.3));
+        v.StartAnimation("Opacity", a);
+    }
+
+    /// <summary>The card came into view: a brief blur that clears (the richer intensities) and the edge's arrival pulses.</summary>
+    public void PlayEntrance()
+    {
+        if (_current == null) return;
+        if (ClaudeMotion.Rich) ClaudeEffects.ClearBlur(_frame, ClaudeMotion.CardBlur, ClaudeMotion.CardBlurMs);
+        PulseEdge(3);
+    }
+
+    /// <summary>While the answer's confirm plays, the notch keeps the card on screen this little bit longer.</summary>
+    public bool ConfirmHolding => DateTime.UtcNow < _confirmUntil;
+    public DateTime ConfirmUntil => _confirmUntil;
+
+    /// <summary>
+    /// The answer's feedback. Allow (and Always allow, Submit): a green ripple spreads from the button and the edge flashes
+    /// green. Deny: the card takes a faint red tint that fades with it. No shake either way. The answer itself has already
+    /// gone; this only holds the card ~160 ms so it's seen.
+    /// </summary>
+    private void PlayConfirm(bool positive, FrameworkElement? from)
+    {
+        if (ClaudeMotion.Plain) return;
+        _confirmUntil = DateTime.UtcNow.AddMilliseconds(ClaudeMotion.ConfirmHoldMs);
+        var c = Anim.VisualOf(_shell).Compositor;
+        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.8f), new Vector2(0.3f, 1f));
+        if (positive)
+        {
+            SetEdgeColour(ClaudeMotion.Done, animate: false);
+            var ev = Anim.VisualOf(_edge);
+            var flash = c.CreateScalarKeyFrameAnimation();
+            flash.InsertKeyFrame(0, 1);
+            flash.InsertKeyFrame(1, 0.2f, ease);
+            flash.Duration = TimeSpan.FromMilliseconds(420);
+            ev.StartAnimation("Opacity", flash);
+            if (ClaudeMotion.Rich && from != null && _fx != null && from.ActualWidth > 0)
+            {
+                try
+                {
+                    var pt = from.TransformToVisual(_shell).TransformPoint(new Windows.Foundation.Point(from.ActualWidth / 2, from.ActualHeight / 2));
+                    ClaudeEffects.Ripple(_fx, new Vector2((float)pt.X, (float)pt.Y), Math.Max(80, from.ActualWidth * 1.6), ClaudeMotion.Done);
+                }
+                catch (ArgumentException) { /* not in the tree any more */ }
+            }
+        }
+        else
+        {
+            var tv = Anim.VisualOf(_tint);
+            var tint = c.CreateScalarKeyFrameAnimation();
+            tint.InsertKeyFrame(0, 0);
+            tint.InsertKeyFrame(0.3f, 0.14f, ease);
+            tint.InsertKeyFrame(1, 0, ease);
+            tint.Duration = TimeSpan.FromMilliseconds(460);
+            tv.StartAnimation("Opacity", tint);
+        }
     }
 }

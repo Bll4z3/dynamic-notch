@@ -30,6 +30,7 @@ public sealed class MarqueeText : Grid
     private bool _aFront = true;
     private string _text = "";
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _cleanup;
+    private readonly CompSpring _oa, _ob, _ya, _yb;
 
     public MarqueeText()
     {
@@ -48,7 +49,8 @@ public sealed class MarqueeText : Grid
         Children.Add(_fadeRight);
         Anim.VisualOf(_fadeLeft).Opacity = 0;
         Anim.VisualOf(_fadeRight).Opacity = 0;
-        Anim.VisualOf(_hb).Opacity = 0;
+        (_oa, _ya) = Bind(_ha, 1);
+        (_ob, _yb) = Bind(_hb, 0);
         IsHitTestVisible = false;
         SizeChanged += (_, e) =>
         {
@@ -70,6 +72,26 @@ public sealed class MarqueeText : Grid
     private TextBlock Back => _aFront ? _b : _a;
     private Canvas HostOf(TextBlock t) => ReferenceEquals(t, _a) ? _ha : _hb;
 
+    /// <summary>The swap: how far the lines rise (DIPs) and their springs (the outgoing line leaves quicker than the new one arrives).</summary>
+    private const double Rise = 8;
+    private static readonly SpringPreset TextIn = SpringPreset.FromResponse(0.36, 0.8), TextOut = SpringPreset.FromResponse(0.26, 1.0);
+    private static readonly SpringPreset TextFadeIn = SpringPreset.FromResponse(0.3, 1.0), TextFadeOut = SpringPreset.FromResponse(0.2, 1.0);
+
+    private (CompSpring o, CompSpring y) SpringsOf(TextBlock t) => ReferenceEquals(t, _a) ? (_oa, _ya) : (_ob, _yb);
+
+    /// <summary>The line's canvas follows its two springs: opacity "o" and rise "y".</summary>
+    private static (CompSpring o, CompSpring y) Bind(Canvas host, double opacity)
+    {
+        var v = Anim.VisualOf(host, translation: true);
+        var c = v.Compositor;
+        var set = c.CreatePropertySet();
+        var o = new CompSpring(set, "o", Motion.FadeIn, opacity, precision: 0.5);
+        var y = new CompSpring(set, "y", Motion.FadeIn, 0, precision: 10);
+        v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.o, 0, 1)", ("p", set)));
+        v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, p.y, 0)", ("p", set)));
+        return (o, y);
+    }
+
     private static void Centre(TextBlock t, Canvas host) => Canvas.SetTop(t, Math.Round((host.ActualHeight - t.ActualHeight) / 2));
 
     public string Text
@@ -83,7 +105,9 @@ public sealed class MarqueeText : Grid
             if (!IsLoaded || Front.Text.Length == 0)
             {
                 Front.Text = value;
-                Anim.VisualOf(HostOf(Front)).Opacity = 1;
+                var (o, y) = SpringsOf(Front);
+                o.Snap(1);
+                y.Snap(0);
                 Restart();
                 return;
             }
@@ -91,21 +115,25 @@ public sealed class MarqueeText : Grid
             StopScroll(outgoing, keepPosition: true);
             _aFront = !_aFront;
             var incoming = Front;
+            var (io, iy) = SpringsOf(incoming);
+            var (oo, oy) = SpringsOf(outgoing);
+            // A change while the previous one is still fading out: that oldest line goes at once (its text is about to be
+            // replaced); the line that was arriving turns around from wherever it is.
+            if (io.Value > 0.02) io.Snap(0);
             incoming.Text = value;
             StopScroll(incoming);
-            var vi = Anim.VisualOf(HostOf(incoming), translation: true);
-            var vo = Anim.VisualOf(HostOf(outgoing), translation: true);
             if (ClaudeMotion.Plain)
             {
-                vi.Opacity = 1;
-                vo.Opacity = 0;
+                io.Snap(1); iy.Snap(0);
+                oo.Snap(0); oy.Snap(0);
             }
             else
             {
-                Anim.SpringTo(vi, "Opacity", 0, 1, Motion.Reveal);
-                Anim.SpringTo(vo, "Opacity", 1, 0, Motion.Reveal);
-                Anim.SpringTo(vi, "Translation.Y", 7, 0, Motion.Reveal, precision: 10);
-                Anim.SpringTo(vo, "Translation.Y", 0, -7, Motion.Reveal, precision: 10);
+                iy.Snap(Rise);
+                iy.SetTarget(0, ClaudeMotion.Spring(TextIn));
+                io.SetTarget(1, TextFadeIn);
+                oy.SetTarget(-Rise, TextOut);
+                oo.SetTarget(0, TextFadeOut);
             }
             _cleanup ??= DispatcherQueue.CreateTimer();
             _cleanup.Stop();

@@ -65,6 +65,16 @@
   `updatedInput`. Setting `ClaudeQuestionsEnabled`. Test: dev server `--answer allow` (first option) or `--answer
   text:<word>`, and `--open claude --claude-demo questions[-single|-multi|-preview]`.
 
+- Motion polish (after Phase 5): every Claude motion value is in `Views/ClaudeMotion.cs`, including the intensity
+  helpers (`Intensity`, `Spring(preset)`, `Rich`, `GlowScale`, `ParticleCount`, `HoverLift`) read from the settings
+  `ClaudeAnimationIntensity` (subtle|standard|expressive) and `ClaudeShimmerEnabled`. `ClaudeMotion.Plain` (performance
+  mode, Windows animations off, Reduced feel) beats them all. One-shot effects (particle burst, ripple, entrance blur)
+  are `Views/ClaudeEffects.cs`; the morphing row mark is `Views/ClaudeStatusGlyph.cs`; the gliding selection pill (tabs,
+  question chips) is `Views/ClaudeGlidePill.cs`; `Motions.HoverLift` / `Motions.SpringIntoPlace` are opt-in. Loops run
+  only while their surface is on screen. Test: `--claude-demo stress` (rapid updates and interruptions) and
+  `--open claude --claude-demo prompts-auto` (answers Allow, Deny, Allow by itself to show the confirms). The closed
+  strip doesn't show while a maximised window is in front; captures need the desktop or a normal window behind.
+
 ## Notch Link (PC ↔ phone link)
 
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.

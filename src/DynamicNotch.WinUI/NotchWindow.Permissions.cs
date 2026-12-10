@@ -21,6 +21,7 @@ public sealed partial class NotchWindow
     private CompSpring _permOv = null!;
     private ClaudePermissions? _permSource, _claudeDemoPermissions;
     private bool _permShowing, _permOpened, _permWasVisible;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _permHold;
 
     private ClaudePermissions? PermSource => _claudeDemoPermissions ?? _claude?.Permissions;
 
@@ -54,11 +55,20 @@ public sealed partial class NotchWindow
         {
             var list = PermSource?.Pending ?? (IReadOnlyList<PendingPermission>)Array.Empty<PendingPermission>();
             _frame.Permission.SetQueue(list);
-            bool want = list.Count > 0;
+            // Just answered: the card stays a moment longer so its confirm is seen (the answer has already gone).
+            bool holding = list.Count == 0 && _permShowing && _frame.Permission.ConfirmHolding;
+            if (holding)
+            {
+                _permHold ??= OneShot(DispatcherQueue, ClaudeMotion.ConfirmHoldMs, OnPermissionsChanged);
+                _permHold.Stop();
+                _permHold.Interval = TimeSpan.FromMilliseconds(Math.Max(16, (_frame.Permission.ConfirmUntil - DateTime.UtcNow).TotalMilliseconds + 10));
+                _permHold.Start();
+            }
+            bool want = list.Count > 0 || holding;
             if (want != _permShowing)
             {
                 _permShowing = want;
-                _permOv.SetTarget(want ? 1 : 0, want ? Motion.HeaderPopupOpen : Motion.HeaderPopupClose);
+                _permOv.SetTarget(want ? 1 : 0, want ? ClaudeMotion.CardIn : Motion.HeaderPopupClose);
                 if (want)
                 {
                     _frame.Popup.CloseAll();
@@ -92,7 +102,7 @@ public sealed partial class NotchWindow
     private void TrackPermissionVisible()
     {
         bool visible = _state == NotchState.Expanded && _permShowing;
-        if (visible && !_permWasVisible) _frame.Permission.Rearm();
+        if (visible && !_permWasVisible) { _frame.Permission.Rearm(); _frame.Permission.PlayEntrance(); }
         _permWasVisible = visible;
     }
 
@@ -118,6 +128,22 @@ public sealed partial class NotchWindow
     /// </summary>
     private void ClaudePromptsDemo(string? only = null, bool questions = false)
     {
+        // "prompts-auto": the command, edit and danger prompts, answered by themselves (Allow, Deny, Allow) through the
+        // shortcut path, to watch the confirm ripple / tint without clicking.
+        bool auto = only == "auto";
+        if (auto)
+        {
+            only = null;
+            int step = 0;
+            var answerTimer = DispatcherQueue.CreateTimer();
+            answerTimer.Interval = TimeSpan.FromSeconds(3.2);
+            answerTimer.Tick += (_, _) =>
+            {
+                if (_claudeDemoPermissions?.Pending.Count is not > 0 || step >= 3) { answerTimer.Stop(); return; }
+                _frame.Permission.AnswerByKey(allow: step++ != 1);
+            };
+            answerTimer.Start();
+        }
         var demo = new ClaudePermissions(a => DispatcherQueue.TryEnqueue(() => a()));
         _claudeDemoPermissions = demo;
         AttachPermissions(demo);

@@ -218,7 +218,7 @@ public sealed class ExpandedFrame : Grid
         // ---- Claude Code permission prompts: their own layer above Ask and the palette (never a page), covering
         // whatever is showing until the prompt is answered.
         Permission = new ClaudePermissionCard(vm.Settings);
-        AddOverlayLayer(_permLayer, Permission, "PermOv", "PermIdx", other: "0");
+        AddOverlayLayer(_permLayer, Permission, "PermOv", "PermIdx", other: "0", drop: true);
         // Ask / the palette as a page: their own page dots switch pages like the footer's.
         Ask.Dots.PageClicked += i => _vm.PageIndex = i;
         Palette.Dots.PageClicked += i => _vm.PageIndex = i;
@@ -241,6 +241,8 @@ public sealed class ExpandedFrame : Grid
         foreach (var (el, order) in Screenshots.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Phone.StaggerBlocks) Stagger.Add(el, order);
         foreach (var (el, order) in Claude.StaggerBlocks) Stagger.Add(el, order);
+        // On the Claude page the task rows then cascade in after their card.
+        Stagger.Played += shown => { if (shown && _selectedPage == PageId.Claude) Claude.PlayEntrance(); };
         foreach (var (el, order) in Notifications.StaggerBlocks) Stagger.Add(el, order);
         Stagger.Add(_footerInner, 11); // page dots and devices: last, fading up gently
 
@@ -470,7 +472,7 @@ public sealed class ExpandedFrame : Grid
 
     /// <param name="other">The other overlay's spring: while it slides in over this layer (e.g. the palette opened
     /// on the Ask page), this one fades out underneath so the two never show at once.</param>
-    private void AddOverlayLayer(Grid layer, FrameworkElement view, string key, string idx, string other)
+    private void AddOverlayLayer(Grid layer, FrameworkElement view, string key, string idx, string other, bool drop = false)
     {
         layer.Width = Theme.ExpandedWidth;
         layer.Height = Theme.ExpandedMaxHeight;
@@ -479,6 +481,19 @@ public sealed class ExpandedFrame : Grid
         Children.Add(layer);
         _n.InsertScalar(idx, -100);
         var v = Anim.VisualOf(layer, translation: true);
+        if (drop)
+        {
+            // The permission card: it drops in from just above and grows from slightly small about its top centre, settling
+            // with the card spring (its small overshoot shows, unclamped) instead of sliding in from the side. With the
+            // shell growing from the closed strip at the same time, the strip seems to grow into the card.
+            v.CenterPoint = new System.Numerics.Vector3((float)Theme.ExpandedWidth / 2, 0, 0);
+            string s = $"({Anim.F(ClaudeMotion.CardStartScale)} + {Anim.F(1 - ClaudeMotion.CardStartScale)} * Max(0, N.{key}))";
+            v.StartAnimation("Translation", Anim.Expr(_n.Compositor, $"Vector3(0, (1 - N.{key}) * -{Anim.F(ClaudeMotion.CardDrop)}, 0)", ("N", _n)));
+            v.StartAnimation("Scale", Anim.Expr(_n.Compositor, $"Vector3({s}, {s}, 1)", ("N", _n)));
+            v.StartAnimation("Opacity", Anim.Expr(_n.Compositor,
+                $"Clamp(N.{key} * 1.4, 0, 1) * (1 - Clamp(({other}) * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
+            return;
+        }
         v.StartAnimation("Translation", Anim.Expr(_n.Compositor,
             $"Vector3(N.{idx} >= 0 ? (N.{idx} - N.Page) * N.Slot : (1 - Clamp(N.{key}, 0, 1)) * {Anim.F(Motion.HeaderPopupSlide)}, 0, 0)", ("N", _n)));
         v.StartAnimation("Opacity", Anim.Expr(_n.Compositor,

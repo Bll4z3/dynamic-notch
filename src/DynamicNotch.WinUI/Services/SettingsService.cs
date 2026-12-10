@@ -64,6 +64,10 @@ public sealed class AppSettings
     public string ClaudeClosedPriority { get; set; } = "balanced";
     /// <summary>The completion moment (flash, glow, tick) when a session finishes its turn.</summary>
     public bool ClaudeCompletionMoment { get; set; } = true;
+    /// <summary>How much life the Claude Code animations have: "subtle", "standard" or "expressive" (Settings ▸ Claude Code ▸ Animation).</summary>
+    public string ClaudeAnimationIntensity { get; set; } = "standard";
+    /// <summary>The highlight sweeping along the closed strip's fill while Claude works.</summary>
+    public bool ClaudeShimmerEnabled { get; set; } = true;
     /// <summary>The Claude page's "Stop after this step" button (answers the PostToolBatch hook with continue: false).</summary>
     public bool ClaudeStopEnabled { get; set; } = true;
     /// <summary>Permission prompts in the notch: Claude Code's PermissionRequest hook waits for Allow / Deny here.</summary>
@@ -170,6 +174,7 @@ public sealed class SettingsService
         Current.FocusRoutine = FocusRoutine.Sanitize(Current.FocusRoutine); // a hand-edited file can't break the timer
         Current.Custom = (Current.Custom ?? new CustomSettings()).Sanitize();
         if (Current.ClaudeClosedPriority is not ("claude" or "balanced" or "content")) Current.ClaudeClosedPriority = "balanced";
+        if (Current.ClaudeAnimationIntensity is not ("subtle" or "standard" or "expressive")) Current.ClaudeAnimationIntensity = "standard";
         if (Current.ClaudeRuleDestination is not ("local" or "project" or "user")) Current.ClaudeRuleDestination = "local";
         Current.ClaudePromptTimeoutSeconds = Math.Clamp(Current.ClaudePromptTimeoutSeconds, 15, 120);
         Current.ClaudePromptArmDelay = double.IsFinite(Current.ClaudePromptArmDelay) ? Math.Clamp(Current.ClaudePromptArmDelay, 0, 2) : 0.6;

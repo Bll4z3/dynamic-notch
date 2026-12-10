@@ -78,7 +78,7 @@ public sealed class ClaudeProgressView : Grid
         VerticalAlignment = VerticalAlignment.Center;
         _c = ElementCompositionPreview.GetElementVisual(this).Compositor;
         _p = _c.CreatePropertySet();
-        foreach (var name in new[] { "s", "s2", "spin", "ph", "shim", "fl", "gb", "ga", "gp", "on" }) _p.InsertScalar(name, 0);
+        foreach (var name in new[] { "s", "s2", "spin", "ph", "shim", "fl", "gb", "ga", "gp", "on", "rich", "pg", "tp" }) _p.InsertScalar(name, 0);
         _p.InsertVector3("rgb", Rgb(ClaudeMotion.Working));
         _level = new CompSpring(_p, "v", ClaudeMotion.Fill, 0, precision: 0.25);
         _ind = new CompSpring(_p, "ind", Motion.FadeIn, 0, precision: 0.25);
@@ -120,17 +120,36 @@ public sealed class ClaudeProgressView : Grid
         _clock = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
         _clock.Interval = TimeSpan.FromSeconds(1);
         _clock.Tick += (_, _) => UpdateNumber(animate: false);
+        // The percentage follows the fill spring while it moves (stops as soon as it settles).
+        _countTimer = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _countTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _countTimer.Tick += (_, _) => StepCount();
+        _nudge = new CompSpring(_p, "nx", ClaudeMotion.Nudge, 0, precision: 10);
+        Anim.VisualOf(this, translation: true).StartAnimation("Translation", Anim.Expr(_c, "Vector3(p.nx, 0, 0)", ("p", _p)));
 
         Loaded += (_, _) =>
         {
             if (_loaded) return;
             _loaded = true;
             ProgressIndicator.GlobalStyleChanged += OnStyleChanged;
+            ClaudeMotion.Changed += OnIntensityChanged;
             _style = ProgressIndicator.GlobalStyle;
             ApplyStyle(animate: false);
         };
-        Unloaded += (_, _) => { _loaded = false; ProgressIndicator.GlobalStyleChanged -= OnStyleChanged; SetActive(false); };
+        Unloaded += (_, _) =>
+        {
+            _loaded = false;
+            ProgressIndicator.GlobalStyleChanged -= OnStyleChanged;
+            ClaudeMotion.Changed -= OnIntensityChanged;
+            SetActive(false);
+        };
     }
+
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _countTimer;
+    private readonly CompSpring _nudge;
+    private double _countFrom, _countTo;
+
+    private void OnIntensityChanged() => UpdateLoops();
 
     /// <summary>The width this view needs on the closed notch.</summary>
     public double LayoutWidth => _compact
@@ -154,6 +173,7 @@ public sealed class ClaudeProgressView : Grid
             Height = Theme.CollapsedHeight;
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            SetColumnSpan(_glowHost, 2);
             Children.Add(_glowHost);
             Children.Add(_sparkBox);
             SetColumn(_numberBox, 1);
@@ -165,6 +185,8 @@ public sealed class ClaudeProgressView : Grid
         Padding = new Thickness(Theme.S3 + 2, 0, Theme.S3 + 2, 0);
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto })
             ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        // The glow spans every column, so its bloom is never cut square by the narrow first column's layout clip.
+        SetColumnSpan(_glowHost, 5);
         Children.Add(_glowHost);
         Children.Add(_sparkBox);
         _text.Margin = new Thickness(ClaudeMotion.Gap, 0, ClaudeMotion.Gap, 0);
@@ -212,7 +234,7 @@ public sealed class ClaudeProgressView : Grid
 
     private ContainerVisual BuildBar()
     {
-        float w = (float)ClaudeMotion.BarWidth, h = (float)ClaudeMotion.BarHeight, sw = 22;
+        float w = (float)ClaudeMotion.BarWidth, h = (float)ClaudeMotion.BarHeight, sw = 28;
         _barHost.Width = w;
         _barHost.Height = h;
         _barHost.VerticalAlignment = VerticalAlignment.Center;
@@ -242,10 +264,10 @@ public sealed class ClaudeProgressView : Grid
         fill.StartAnimation("Opacity", Anim.Expr(_c, "1 - Clamp(p.ind, 0, 1)", ("p", _p)));
         bar.Children.InsertAtTop(fill);
 
-        // The highlight sweeping the filled part (inside the fill, so it's clipped to it).
+        // The highlight sweeping the filled part (inside the fill, so it's clipped to it): a soft five-stop band.
         var shimmer = _c.CreateSpriteVisual();
         shimmer.Size = new Vector2(sw, h);
-        shimmer.Brush = Highlight(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF));
+        shimmer.Brush = SoftHighlight(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF));
         var sweep = Anim.Expr(_c, "Vector3(W * (1 - Clamp(p.v, 0, 1)) + (W * Clamp(p.v, 0, 1) + SW) * p.s - SW, 0, 0)", ("p", _p));
         sweep.SetScalarParameter("W", w);
         sweep.SetScalarParameter("SW", sw);
@@ -270,15 +292,55 @@ public sealed class ClaudeProgressView : Grid
         band.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.ind, 0, 1)", ("p", _p)));
         bar.Children.InsertAtTop(band);
 
-        ElementCompositionPreview.SetElementChildVisual(_barHost, bar);
+        // A soft glow riding the fill's leading edge (outside the bar's clip, so it can spill a little past the bar).
+        // Only with the richer intensities, and never at 0 % / 100 % or while indeterminate.
+        var root = _c.CreateContainerVisual();
+        root.Size = new Vector2(w, h);
+        root.Children.InsertAtTop(bar);
+        float hg = (float)ClaudeMotion.HeadGlowSize;
+        var head = _c.CreateSpriteVisual();
+        head.Size = new Vector2(hg);
+        var hb = _c.CreateRadialGradientBrush();
+        var hi = _c.CreateColorGradientStop(0, _color);
+        var ho = _c.CreateColorGradientStop(1, Color.FromArgb(0, _color.R, _color.G, _color.B));
+        hi.StartAnimation("Color", Anim.Expr(_c, "ColorRGB(255, p.rgb.X, p.rgb.Y, p.rgb.Z)", ("p", _p)));
+        ho.StartAnimation("Color", Anim.Expr(_c, "ColorRGB(0, p.rgb.X, p.rgb.Y, p.rgb.Z)", ("p", _p)));
+        hb.ColorStops.Add(hi);
+        hb.ColorStops.Add(ho);
+        head.Brush = hb;
+        var headMove = Anim.Expr(_c, "Vector3(Clamp(p.v, 0, 1) * W - HG / 2, (H - HG) / 2, 0)", ("p", _p));
+        headMove.SetScalarParameter("W", w);
+        headMove.SetScalarParameter("H", h);
+        headMove.SetScalarParameter("HG", hg);
+        head.StartAnimation("Offset", headMove);
+        head.StartAnimation("Opacity", Anim.Expr(_c,
+            $"p.rich * {Anim.F(ClaudeMotion.HeadGlowOpacity)} * (1 - Clamp(p.ind, 0, 1)) * {Anim.Ramp(0.02, 0.08, "p.v")} * (1 - {Anim.Ramp(0.96, 1, "p.v")})", ("p", _p)));
+        root.Children.InsertAtTop(head);
+
+        ElementCompositionPreview.SetElementChildVisual(_barHost, root);
         return bar;
+    }
+
+    /// <summary>A soft horizontal band (transparent → colour → transparent with eased shoulders): the shimmer.</summary>
+    private CompositionLinearGradientBrush SoftHighlight(Color color)
+    {
+        var b = _c.CreateLinearGradientBrush();
+        b.StartPoint = new Vector2(0, 0.5f);
+        b.EndPoint = new Vector2(1, 0.5f);
+        foreach (var (at, a) in new[] { (0f, 0.0), (0.28f, 0.35), (0.5f, 1.0), (0.72f, 0.35), (1f, 0.0) })
+            b.ColorStops.Add(_c.CreateColorGradientStop(at, Color.FromArgb((byte)(color.A * a), color.R, color.G, color.B)));
+        return b;
     }
 
     private void BuildGlow()
     {
         double size = _compact ? 30 : Theme.ActivityGlowSize;
-        _glowHost.Width = _glowHost.Height = size;
-        double over = (size - RingSize) / 2;
+        // The host is twice as wide as the glow, with the glow centred in it: the done bloom scales the glow up ~1.8×
+        // and anything past the host's own bounds is cut off square.
+        double pad = size / 2;
+        _glowHost.Width = size + 2 * pad;
+        _glowHost.Height = size;
+        double over = (size - RingSize) / 2 + pad;
         _glowHost.Margin = new Thickness(-over, 0, 0, 0);
         _glowHost.HorizontalAlignment = HorizontalAlignment.Left;
         _glowHost.VerticalAlignment = VerticalAlignment.Center;
@@ -295,9 +357,35 @@ public sealed class ClaudeProgressView : Grid
         glow.Brush = brush;
         glow.CenterPoint = new Vector3((float)size / 2, (float)size / 2, 0);
         glow.StartAnimation("Opacity", Anim.Expr(_c, $"Clamp(p.gb + p.ga * p.on * {ProgressAmbient.Breath("p.ph")} + p.gp, 0, 1)", ("p", _p)));
-        glow.StartAnimation("Scale", Anim.Expr(_c, "Vector3(1 + p.gp * 0.5, 1 + p.gp * 0.5, 1)", ("p", _p)));
-        ElementCompositionPreview.SetElementChildVisual(_glowHost, glow);
+        glow.StartAnimation("Scale", Anim.Expr(_c, "Vector3(1 + p.gp * 0.8, 1 + p.gp * 0.8, 1)", ("p", _p)));
+
+        // The ping: a soft ring of the state colour that spreads out and fades once when the strip starts asking for the
+        // person (permission, a question, an error). "pg" runs 0 → 1 once; at 0 the ring is invisible.
+        var ring = _c.CreateSpriteVisual();
+        ring.Size = new Vector2((float)size);
+        ring.CenterPoint = glow.CenterPoint;
+        var rb = _c.CreateRadialGradientBrush();
+        foreach (var (at, a) in new[] { (0f, 0), (0.5f, 0), (0.72f, 170), (0.86f, 60), (1f, 0) })
+        {
+            var stop = _c.CreateColorGradientStop(at, Color.FromArgb((byte)a, _color.R, _color.G, _color.B));
+            stop.StartAnimation("Color", Anim.Expr(_c, $"ColorRGB({a}, p.rgb.X, p.rgb.Y, p.rgb.Z)", ("p", _p)));
+            rb.ColorStops.Add(stop);
+        }
+        ring.Brush = rb;
+        ring.StartAnimation("Scale", Anim.Expr(_c, "Vector3(0.45 + p.pg * 0.75, 0.45 + p.pg * 0.75, 1)", ("p", _p)));
+        ring.StartAnimation("Opacity", Anim.Expr(_c, "p.pg > 0.001 ? (1 - p.pg) * Min(1, p.pg * 6) : 0", ("p", _p)));
+
+        glow.Offset = ring.Offset = new Vector3((float)pad, 0, 0);
+        var host = _c.CreateContainerVisual();
+        host.Size = new Vector2((float)(size + 2 * pad), (float)size);
+        host.Children.InsertAtTop(glow);
+        host.Children.InsertAtTop(ring);
+        ElementCompositionPreview.SetElementChildVisual(_glowHost, host);
     }
+
+    /// <summary>The done moment's particles fly from here (the spark box's own child visual, not clipped by it).</summary>
+    private readonly Canvas _fxHost = new() { IsHitTestVisible = false };
+    private ContainerVisual? _fx;
 
     private void BuildSpark()
     {
@@ -330,20 +418,27 @@ public sealed class ClaudeProgressView : Grid
         _tickShown = new CompSpring(_p, "ts", ClaudeMotion.Morph, 0);
         _alertShown = new CompSpring(_p, "al", ClaudeMotion.Morph, 0);
         var sv = Anim.VisualOf(_spark);
-        sv.StartAnimation("RotationAngleInDegrees", Anim.Expr(_c, "p.on * p.turn * 360", ("p", _p)));
+        // It also turns a little (45°) as it shrinks away, so it morphs into the next glyph rather than just fading.
+        sv.StartAnimation("RotationAngleInDegrees", Anim.Expr(_c, "p.on * p.turn * 360 + (1 - Clamp(p.ss, 0, 1)) * 45", ("p", _p)));
         string breath = ProgressAmbient.Breath("p.ph");
         // The spark shrinks away when it hands over to the tick or an alert, and breathes while working.
         sv.StartAnimation("Scale", Anim.Expr(_c, $"Vector3(p.ss * (1 + p.br * p.on * 0.12 * {breath}), p.ss * (1 + p.br * p.on * 0.12 * {breath}), 1)", ("p", _p)));
         sv.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.ss, 0, 1)", ("p", _p)));
         var tv = Anim.VisualOf(_tick);
         tv.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.ts, 0, 1)", ("p", _p)));
-        tv.StartAnimation("Scale", Anim.Expr(_c, "Vector3(0.4 + 0.6 * p.ts, 0.4 + 0.6 * p.ts, 1)", ("p", _p)));
+        // "tp": a small pop as the tick finishes drawing (0 → 1 → 0 once).
+        tv.StartAnimation("Scale", Anim.Expr(_c, "Vector3(0.4 + 0.6 * p.ts + 0.22 * p.tp, 0.4 + 0.6 * p.ts + 0.22 * p.tp, 1)", ("p", _p)));
         // The tick draws itself in from the left (an inset clip opening up).
         _tickClip = _c.CreateInsetClip();
         tv.Clip = _tickClip;
         var av = Anim.VisualOf(_alert);
         av.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.al, 0, 1)", ("p", _p)));
         av.StartAnimation("Scale", Anim.Expr(_c, "Vector3(0.5 + 0.5 * p.al, 0.5 + 0.5 * p.al, 1)", ("p", _p)));
+
+        _fxHost.Width = _fxHost.Height = size;
+        _sparkBox.Children.Add(_fxHost);
+        _fx = _c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_fxHost, _fx);
     }
 
     private CompSpring _sparkShown = null!, _tickShown = null!, _alertShown = null!;
@@ -473,18 +568,39 @@ public sealed class ClaudeProgressView : Grid
     {
         if (_model is not { } m) return;
         string text;
-        if (m.Fraction is { } f) text = Math.Round(Math.Clamp(m.State == ClaudeStripState.Done ? 1 : f, 0, 1) * 100).ToString(CultureInfo.CurrentCulture) + "%";
+        double? pct = m.Fraction is { } f ? Math.Clamp(m.State == ClaudeStripState.Done ? 1 : f, 0, 1) : null;
+        if (pct is { } p) text = Percent(p);
         else if (m.Since is { } since) text = Elapsed(DateTime.UtcNow - since);
         else text = "";
-        int dir = 0;
-        if (animate && m.Fraction is not null && _number.Text.EndsWith('%')
-            && double.TryParse(_number.Text.TrimEnd('%'), NumberStyles.Number, CultureInfo.CurrentCulture, out double old))
-        {
-            double now = Math.Round(Math.Clamp(m.Fraction.Value, 0, 1) * 100);
-            dir = now > old ? 1 : now < old ? -1 : 0;
-        }
-        _number.SetText(text, dir, ClaudeMotion.Plain);
         _numberBox.Visibility = text.Length == 0 || _compact && _style == ProgressStyle.Ring ? Visibility.Collapsed : Visibility.Visible;
+
+        // A percentage counts along with the fill spring (the number and the bar always agree, and retarget together).
+        if (pct is { } to && animate && !ClaudeMotion.Plain && _active && _number.Text.EndsWith('%'))
+        {
+            if (Math.Abs(to - _countTo) < 0.0001 && _countTimer.IsRunning) return;
+            _countFrom = Math.Clamp(_level.Value, 0, 1);
+            _countTo = to;
+            if (Percent(_countFrom) == text) { _countTimer.Stop(); _number.SetText(text, 0, true); return; }
+            if (!_countTimer.IsRunning) _countTimer.Start();
+            return;
+        }
+        _countTimer.Stop();
+        _countTo = pct ?? 0;
+        _number.SetText(text, 0, ClaudeMotion.Plain);
+    }
+
+    private static string Percent(double f) => Math.Round(Math.Clamp(f, 0, 1) * 100).ToString(CultureInfo.CurrentCulture) + "%";
+
+    /// <summary>One count-up frame: the fill's live value, held between the old and new number (the fill's small overshoot
+    /// never shows as 61 % → 60 %).</summary>
+    private void StepCount()
+    {
+        double v = _level.Value;
+        double lo = Math.Min(_countFrom, _countTo), hi = Math.Max(_countFrom, _countTo);
+        bool done = _level.IsSettled || !_active;
+        string text = Percent(done ? _countTo : Math.Clamp(v, lo, hi));
+        _number.SetText(text, 0, true);
+        if (done) _countTimer.Stop();
     }
 
     internal static string Elapsed(TimeSpan t)
@@ -528,8 +644,24 @@ public sealed class ClaudeProgressView : Grid
         Morph(_tickShown, state == ClaudeStripState.Done ? 1 : 0, animate);
 
         if (state == ClaudeStripState.Done) PlayDone(animate);
-        else _tickClip.RightInset = (float)SparkSize;
-        if (state == ClaudeStripState.Error && from is not null && animate) Shake();
+        else { _tickClip.StopAnimation("RightInset"); _tickClip.RightInset = (float)SparkSize; }
+        if (state == ClaudeStripState.Error && from is not null && animate) Nudge();
+        // Asking for the person: one soft ring spreads from the glyph before the steady pulse.
+        if (state is ClaudeStripState.Permission or ClaudeStripState.Input or ClaudeStripState.Error && from is not null && animate && ClaudeMotion.Rich)
+            Ping();
+    }
+
+    private void Ping()
+    {
+        var a = _c.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(0, 0);
+        a.InsertKeyFrame(1, 1, _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.7f), new Vector2(0.3f, 1)));
+        a.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(ClaudeMotion.PingMs / 1000.0));
+        a.DelayTime = TimeSpan.FromMilliseconds(80); // as the glyph lands
+        var batch = _c.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _p.StartAnimation("pg", a);
+        batch.End();
+        batch.Completed += (_, _) => _p.InsertScalar("pg", 0);
     }
 
     private void Morph(CompSpring spring, double target, bool animate)
@@ -550,8 +682,10 @@ public sealed class ClaudeProgressView : Grid
             _tintBrush.Color = color;
             return;
         }
+        // Both start from wherever the colour is now (a change mid-change carries on) and use the same curve as the XAML
+        // brushes (CubicEase out), so the glow, fill, glyph and number tint stay in step.
         var a = _c.CreateVector3KeyFrameAnimation();
-        a.InsertKeyFrame(1, rgb, _c.CreateCubicBezierEasingFunction(new Vector2(0.25f, 0.1f), new Vector2(0.25f, 1)));
+        a.InsertKeyFrame(1, rgb, _c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1)));
         a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs);
         _p.StartAnimation("rgb", a);
         AnimateBrush(_stateBrush, color);
@@ -591,11 +725,13 @@ public sealed class ClaudeProgressView : Grid
         flash.DelayTime = TimeSpan.FromMilliseconds(220); // once the fill has reached the end
         _p.StartAnimation("fl", flash);
 
+        // The glow blooms (bigger and softer at the richer intensities) as the fill flashes.
+        bool rich = ClaudeMotion.Rich;
         var pulse = _c.CreateScalarKeyFrameAnimation();
         pulse.InsertKeyFrame(0, 0);
-        pulse.InsertKeyFrame(0.3f, 0.9f, ease);
+        pulse.InsertKeyFrame(0.3f, (float)((rich ? 1.0 : 0.9) * ClaudeMotion.GlowScale), ease);
         pulse.InsertKeyFrame(1, 0, ease);
-        pulse.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.FlashMs * 2);
+        pulse.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.FlashMs * (rich ? 1.6 : 2));
         pulse.DelayTime = TimeSpan.FromMilliseconds(220);
         _p.StartAnimation("gp", pulse);
 
@@ -605,17 +741,28 @@ public sealed class ClaudeProgressView : Grid
         draw.Duration = TimeSpan.FromMilliseconds(320);
         draw.DelayTime = TimeSpan.FromMilliseconds(140);
         _tickClip.StartAnimation("RightInset", draw);
+        if (!rich) return;
+
+        // The tick pops a little as it finishes drawing, and a few tiny dots of the done colour fly out from it.
+        var pop = _c.CreateScalarKeyFrameAnimation();
+        pop.InsertKeyFrame(0, 0);
+        pop.InsertKeyFrame(0.4f, 1, ease);
+        pop.InsertKeyFrame(1, 0, ease);
+        pop.Duration = TimeSpan.FromMilliseconds(360);
+        pop.DelayTime = TimeSpan.FromMilliseconds(380);
+        _p.StartAnimation("tp", pop);
+        if (!_compact && _fx != null)
+        {
+            float mid = (float)RingSize / 2;
+            ClaudeEffects.Burst(_fx, new Vector2(mid, mid), ClaudeMotion.Done, ClaudeMotion.ParticleCount, delayMs: 300);
+        }
     }
 
-    private void Shake()
+    /// <summary>An error: one gentle sideways nudge (a spring impulse, ±2 px), no rattle.</summary>
+    private void Nudge()
     {
         if (ClaudeMotion.Plain) return;
-        var v = Anim.VisualOf(this, translation: true);
-        var a = _c.CreateScalarKeyFrameAnimation();
-        float[] xs = { 0, -4, 4, -3, 2.5f, -1, 0 };
-        for (int i = 0; i < xs.Length; i++) a.InsertKeyFrame((float)i / (xs.Length - 1), xs[i]);
-        a.Duration = TimeSpan.FromMilliseconds(380);
-        v.StartAnimation("Translation.X", a);
+        _nudge.Impulse(ClaudeMotion.Intensity == ClaudeIntensity.Subtle ? ClaudeMotion.NudgeImpulse * 0.6 : ClaudeMotion.NudgeImpulse);
     }
 
     // ---- Loops --------------------------------------------------------------------------------------------------
@@ -650,17 +797,53 @@ public sealed class ClaudeProgressView : Grid
         _p.InsertScalar("gb", (float)gb);
         _p.InsertScalar("ga", (float)ga);
         _p.InsertScalar("br", working ? 1 : 0);
-        _p.InsertScalar("shim", run && working && !indeterminate && !Motion.LowPower ? 1 : 0);
+        bool shimmer = run && working && !indeterminate && ClaudeMotion.ShimmerEnabled;
+        _p.InsertScalar("shim", shimmer ? 1 : 0);
+        _p.InsertScalar("rich", ClaudeMotion.Rich ? 1 : 0);
 
         Loop("ph", run && ga > 0 || run && working, ClaudeMotion.Seconds(period), _phPeriod, v => _phPeriod = v);
         Loop("turn", run && working, ClaudeMotion.Seconds(ClaudeMotion.SparkTurnPeriod), _turnPeriod, v => _turnPeriod = v);
-        Loop("s", run && working && !indeterminate, ClaudeMotion.Seconds(ClaudeMotion.ShimmerPeriod), _sPeriod, v => _sPeriod = v, eased: true);
+        SetShimmer(shimmer);
         Loop("s2", _active && indeterminate && Anim.Enabled, ClaudeMotion.Seconds(Motion.ShimmerPeriod * 1.2), _s2Period, v => _s2Period = v, eased: true);
         Loop("spin", _active && indeterminate && Anim.Enabled, ClaudeMotion.Seconds(1.1), _spinPeriod, v => _spinPeriod = v);
         if (!_active || !indeterminate || !Anim.Enabled) _p.InsertScalar("s2", 0.35f); // a still band, centred
     }
 
-    private double _phPeriod, _turnPeriod, _sPeriod, _s2Period, _spinPeriod;
+    private double _phPeriod, _turnPeriod, _s2Period, _spinPeriod;
+    private bool _shimmering;
+    private int _shimmerGen;
+
+    /// <summary>
+    /// The shimmer runs as single passes (a sweep, then a short rest), each started when the last one ends, so every pass
+    /// can take its own speed: it quickens as the list nears the end. Stopping just doesn't start the next pass.
+    /// </summary>
+    private void SetShimmer(bool on)
+    {
+        if (on == _shimmering) return;
+        _shimmering = on;
+        _shimmerGen++;
+        if (on) ShimmerPass(_shimmerGen);
+        else { _p.StopAnimation("s"); _p.InsertScalar("s", 0); }
+    }
+
+    private void ShimmerPass(int gen)
+    {
+        if (gen != _shimmerGen || !_shimmering) return;
+        double f = Math.Clamp(_level.Target, 0, 1);
+        double near = Math.Clamp((f - 0.75) / 0.25, 0, 1);
+        near = near * near * (3 - 2 * near);
+        double sweep = ClaudeMotion.Seconds(ClaudeMotion.ShimmerPeriod + (ClaudeMotion.ShimmerPeriodNearDone - ClaudeMotion.ShimmerPeriod) * near);
+        double rest = ClaudeMotion.Seconds(ClaudeMotion.ShimmerRest * (1 - 0.4 * near));
+        var a = _c.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(0, 0);
+        a.InsertKeyFrame((float)(sweep / (sweep + rest)), 1, _c.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1)));
+        a.InsertKeyFrame(1, 1);
+        a.Duration = TimeSpan.FromSeconds(sweep + rest);
+        var batch = _c.CreateScopedBatch(CompositionBatchTypes.Animation);
+        _p.StartAnimation("s", a);
+        batch.End();
+        batch.Completed += (_, _) => DispatcherQueue.TryEnqueue(() => ShimmerPass(gen));
+    }
 
     /// <summary>Starts (with this period) or stops a 0 → 1 loop on <paramref name="name"/>, only when that changes.</summary>
     private void Loop(string name, bool on, double seconds, double current, Action<double> setCurrent, bool eased = false)

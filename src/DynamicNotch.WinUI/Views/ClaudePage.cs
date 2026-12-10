@@ -47,6 +47,12 @@ public sealed class ClaudePage : UserControl
     private readonly Dictionary<string, TaskRow> _taskViews = new();
     private readonly Dictionary<string, AgentRow> _agentViews = new();
     private readonly TextBlock _off = new();
+    private readonly Grid _tabLayer = new(), _stopWrap = new(), _taskLayer = new();
+    private readonly ClaudeGlidePill _pill = new(ClaudeMotion.TabHeight);
+    private readonly Grid _lane = new() { IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Top };
+    private readonly Border _laneFill = new();
+    private const double LaneInset = 5;
+    private bool _laneShown;
     private readonly DispatcherQueueTimer _tick;
     private string? _shownId;
     private bool _pulsing, _agentsShown;
@@ -66,10 +72,16 @@ public sealed class ClaudePage : UserControl
         _top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _top.MinHeight = Theme.PillButtonHeight;
-        var tabsClip = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
-        tabsClip.Children.Add(_tabs);
-        _tabs.VerticalAlignment = VerticalAlignment.Center;
-        _top.Children.Add(tabsClip);
+        // The tabs sit on one layer with the selection pill behind them (it glides between tabs, see MovePill).
+        _tabLayer.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _tabLayer.VerticalAlignment = VerticalAlignment.Center;
+        _tabLayer.Height = ClaudeMotion.TabHeight;
+        _tabLayer.Children.Add(_pill);
+        _tabLayer.Children.Add(_tabs);
+        _tabs.VerticalAlignment = VerticalAlignment.Stretch;
+        _tabs.HorizontalAlignment = HorizontalAlignment.Left;
+        _tabs.LayoutUpdated += (_, _) => MovePill(animate: _vm.IsVisible && !ClaudeMotion.Plain);
+        _top.Children.Add(_tabLayer);
 
         _contextRing.VerticalAlignment = VerticalAlignment.Center;
         _contextPart.Children.Add(_contextRing);
@@ -83,12 +95,17 @@ public sealed class ClaudePage : UserControl
         Grid.SetColumn(_contextPart, 1);
         _top.Children.Add(_contextPart);
 
-        _stop = new PillButton(Icons.Stop, "Stop after this step", quiet: true) { Compact = true, Margin = new Thickness(Theme.S3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        _stop = new PillButton(Icons.Stop, "Stop after this step", quiet: true) { Compact = true, VerticalAlignment = VerticalAlignment.Center };
         _stop.Height = ClaudeMotion.TabHeight;
         _stop.Tooltip = "Ends Claude's turn before its next step (not mid-reply)";
         _stop.Click += () => { if (_session is { } s) _vm.RequestStop(s); };
-        Grid.SetColumn(_stop, 2);
-        _top.Children.Add(_stop);
+        Motions.HoverLift(_stop, () => ClaudeMotion.HoverLift, () => ClaudeMotion.Rich);
+        // A plain wrapper takes the entrance (the button's own visual carries its hover lift and press).
+        _stopWrap.Margin = new Thickness(Theme.S3, 0, 0, 0);
+        _stopWrap.VerticalAlignment = VerticalAlignment.Center;
+        _stopWrap.Children.Add(_stop);
+        Grid.SetColumn(_stopWrap, 2);
+        _top.Children.Add(_stopWrap);
         _root.Children.Add(_top);
 
         // ---- Activity line ----
@@ -126,7 +143,14 @@ public sealed class ClaudePage : UserControl
         tasks.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         tasks.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         tasks.Children.Add(Header("Tasks", _tasksCount));
-        _tasksScroll.Content = _taskRows;
+        // The rows sit on a layer with the "lane" behind them: the active task's highlight, which glides to the next
+        // active row as the list advances.
+        BuildLane();
+        _taskRows.Margin = new Thickness(LaneInset, 0, LaneInset, 0);
+        _taskLayer.Children.Add(_lane);
+        _taskLayer.Children.Add(_taskRows);
+        _taskRows.LayoutUpdated += (_, _) => MoveLane(animate: _vm.IsVisible && !ClaudeMotion.Plain);
+        _tasksScroll.Content = _taskLayer;
         _tasksScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
         _tasksScroll.HorizontalScrollMode = ScrollMode.Disabled;
         _tasksScroll.Margin = new Thickness(0, Theme.S1, 0, 0);
@@ -178,9 +202,26 @@ public sealed class ClaudePage : UserControl
         Refresh();
     }
 
-    /// <summary>Blocks for the staggered entrance.</summary>
+    /// <summary>Blocks for the staggered entrance: the tabs, then the context meter and Stop, the activity line, the
+    /// tasks and the agents, one step apart (the task rows then cascade in, <see cref="PlayEntrance"/>).</summary>
     public IEnumerable<(FrameworkElement element, int order)> StaggerBlocks =>
-        new (FrameworkElement, int)[] { (_top, 1), (_activity, 1), (_tasksCard, 2), (_agentsCard, 3) };
+        new (FrameworkElement, int)[] { (_tabLayer, 1), (_contextPart, 2), (_stopWrap, 2), (_activity, 3), (_tasksCard, 4), (_agentsCard, 5) };
+
+    /// <summary>
+    /// The open notch's entrance is playing on this page: the visible task rows arrive one after another, and the
+    /// active task's lane stretches open from a slim bar (an echo of the closed strip's bar).
+    /// </summary>
+    public void PlayEntrance()
+    {
+        if (_session == null || ClaudeMotion.Plain || Motion.StaggerScale <= 0) return;
+        double first = 3 * Motion.StaggerStepMs / 1000.0 * Motion.StaggerScale + 0.04;
+        int i = 0;
+        // Rows past the cap arrive with the last staggered one.
+        foreach (var child in _taskRows.Children)
+            if (child is ClaudeRow { Tag: not "leaving" } row)
+                row.Enter(first + Math.Min(i++, ClaudeMotion.EntranceRowCap) * ClaudeMotion.EntranceRowStep, fromHidden: true);
+        if (_laneShown) StretchLane(first);
+    }
 
     // ---- Refresh -------------------------------------------------------------------------------
     private void Refresh()
@@ -203,7 +244,7 @@ public sealed class ClaudePage : UserControl
         foreach (var el in new UIElement[] { _top, _activity, _cards }) el.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateTabs(sessions, s, animate);
-        if (s == null) { SetPulse(false); _tick.Stop(); return; }
+        if (s == null) { SetPulse(false); _tick.Stop(); _activeRow = null; MoveLane(false); return; }
 
         bool switched = s.Id != _shownId;
         _shownId = s.Id;
@@ -231,20 +272,22 @@ public sealed class ClaudePage : UserControl
 
         // Stop.
         bool canStop = _vm.CanStop(s);
-        _stop.Visibility = canStop || s.StopRequested ? Visibility.Visible : Visibility.Collapsed;
+        _stopWrap.Visibility = canStop || s.StopRequested ? Visibility.Visible : Visibility.Collapsed;
         _stop.SetContent(Icons.Stop, s.StopRequested ? "Stopping…" : "Stop after this step");
         _stop.Active = canStop;
 
         // Activity line.
-        var color2 = StateColor(s.State);
-        _dotBrush.Color = color2;
+        AnimateBrush(_dotBrush, StateColor(s.State), animate && !switched);
         _activityText.Text = ActivityText(s);
-        SetPulse(s.State is ClaudeSessionState.Working or ClaudeSessionState.Compacting && !ClaudeMotion.Plain);
+        // Loops (the dot's breath, the lane's, spinners) run only while the page is on screen.
+        SetPulse(s.State is ClaudeSessionState.Working or ClaudeSessionState.Compacting && !ClaudeMotion.Plain && _vm.IsVisible);
         UpdateClocks();
         if (_vm.IsVisible) _tick.Start(); else _tick.Stop();
 
         UpdateTasks(s, animate && !switched);
         UpdateAgents(s, animate && !switched);
+        SetLive(_vm.IsVisible);
+        UpdateLaneBreath();
     }
 
     private static string Tokens(long n) => n >= 1_000_000 ? $"{n / 1_000_000.0:0.#}M" : n >= 1000 ? $"{n / 1000.0:0}k" : n.ToString();
@@ -311,13 +354,26 @@ public sealed class ClaudePage : UserControl
                 _tabViews[s.Id] = tab;
                 int at = Math.Min(LiveIndex(_tabs, i), _tabs.Children.Count);
                 _tabs.Children.Insert(at, tab);
-                if (animate) { Motions.SlideIntoPlace(tab, ClaudeMotion.RowGlideMs); Motions.PopIn(tab); }
+                if (animate) tab.Enter(0); else tab.Show();
             }
             tab.Apply(s, s.Id == selected?.Id, sessions.Count > 1, animate);
         }
+        MovePill(animate);
+    }
+
+    // ---- The selection pill behind the tabs (it glides between them with the navigator's jelly) ---------------------
+    /// <summary>Sends the pill to the selected tab (called after layout too; does nothing when it's already there).</summary>
+    private void MovePill(bool animate)
+    {
+        var tab = _tabViews.Values.FirstOrDefault(t => t.Selected && t.Tag is not "leaving");
+        if (tab == null || tab.ActualWidth <= 0) { _pill.Hide(animate); return; }
+        double l = tab.ActualOffset.X;
+        _pill.MoveTo(l, l + tab.ActualWidth, animate);
     }
 
     // ---- Tasks ---------------------------------------------------------------------------------
+    private TaskRow? _activeRow;
+
     private void UpdateTasks(ClaudeSessionInfo s, bool animate)
     {
         var items = s.Progress?.Items ?? (IReadOnlyList<ClaudeTaskItem>)Array.Empty<ClaudeTaskItem>();
@@ -342,12 +398,8 @@ public sealed class ClaudePage : UserControl
                 _taskViews[item.Key] = row;
                 _taskRows.Children.Insert(Math.Min(LiveIndex(_taskRows, i), _taskRows.Children.Count), row);
                 row.Apply(item, animate: false);
-                if (animate)
-                {
-                    Motions.SlideIntoPlace(row, ClaudeMotion.RowGlideMs);
-                    Motions.PopIn(row, Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
-                }
-                else ResetVisual(row);
+                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
+                else row.Show();
             }
             else
             {
@@ -357,8 +409,12 @@ public sealed class ClaudePage : UserControl
                 row.Apply(item, animate);
             }
         }
-        // Keep the task under way in view.
+        // The lane follows the task under way, and that task stays in view.
         var active = items.FirstOrDefault(i => i.Status == ClaudeTaskStatus.Active);
+        _activeRow = active != null && s.State is ClaudeSessionState.Working or ClaudeSessionState.Compacting
+            or ClaudeSessionState.NeedsPermission or ClaudeSessionState.NeedsInput
+            && _taskViews.TryGetValue(active.Key, out var ar) ? ar : null;
+        MoveLane(animate);
         if (active != null && _taskViews.TryGetValue(active.Key, out var activeRow))
             DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => ScrollIntoView(activeRow, animate));
     }
@@ -371,6 +427,76 @@ public sealed class ClaudePage : UserControl
         if (top >= view && bottom <= view + height) return;
         double to = Math.Max(0, top - height / 3);
         _tasksScroll.ChangeView(null, to, null, disableAnimation: !animate);
+    }
+
+    // ---- The active task's lane --------------------------------------------------------------------
+    private CompositionPropertySet _laneP = null!;
+    private CompSpring _laneY = null!, _laneO = null!, _laneSx = null!, _laneSy = null!;
+    private double _laneToY = double.NaN, _laneH;
+    private bool _laneBreathing;
+
+    private void BuildLane()
+    {
+        _laneFill.CornerRadius = Theme.RadiusSmall;
+        _laneFill.Background = new SolidColorBrush(Color.FromArgb(ClaudeMotion.LaneAlpha, ClaudeMotion.Working.R, ClaudeMotion.Working.G, ClaudeMotion.Working.B));
+        _lane.Children.Add(_laneFill);
+        _lane.Height = ClaudeMotion.RowHeight;
+        var v = Anim.VisualOf(_lane, translation: true);
+        var c = v.Compositor;
+        _laneP = c.CreatePropertySet();
+        _laneY = new CompSpring(_laneP, "y", ClaudeMotion.LaneMove, 0, precision: 10);
+        _laneO = new CompSpring(_laneP, "o", Motion.FadeIn, 0);
+        _laneSx = new CompSpring(_laneP, "sx", ClaudeMotion.RowEnter, 1);
+        _laneSy = new CompSpring(_laneP, "sy", ClaudeMotion.RowEnter, 1);
+        v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, p.y, 0)", ("p", _laneP)));
+        v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.o, 0, 1)", ("p", _laneP)));
+        v.StartAnimation("Scale", Anim.Expr(c, "Vector3(Max(0, p.sx), Max(0, p.sy), 1)", ("p", _laneP)));
+        _lane.SizeChanged += (_, e) => v.CenterPoint = new Vector3(0, (float)e.NewSize.Height / 2, 0);
+    }
+
+    /// <summary>Sends the lane to the active row (or fades it when there is none); called after layout too, so it follows
+    /// rows pushed by an insert. Does nothing when it's already there.</summary>
+    private void MoveLane(bool animate)
+    {
+        var row = _activeRow;
+        if (row == null || row.Tag is "leaving" || row.ActualHeight <= 0)
+        {
+            if (_laneShown) { _laneShown = false; if (animate) _laneO.SetTarget(0, Motion.FadeOut); else _laneO.Snap(0); }
+            _laneToY = double.NaN;
+            UpdateLaneBreath();
+            return;
+        }
+        double y = row.ActualOffset.Y, h = row.ActualHeight;
+        if (Math.Abs(h - _laneH) > 0.5) { _laneH = h; _lane.Height = h; }
+        if (_laneShown && Math.Abs(y - _laneToY) < 0.5) return;
+        if (!_laneShown || double.IsNaN(_laneToY) || !animate)
+        {
+            _laneY.Snap(y);
+            if (animate) _laneO.SetTarget(1, Motion.FadeIn); else _laneO.Snap(1);
+        }
+        else _laneY.SetTarget(y, ClaudeMotion.Spring(ClaudeMotion.LaneMove));
+        _laneShown = true;
+        _laneToY = y;
+        UpdateLaneBreath();
+    }
+
+    /// <summary>The entrance: the lane opens out from a slim bar, like the closed strip's bar stretching into the row.</summary>
+    private void StretchLane(double delay)
+    {
+        _laneSx.Snap(0.25);
+        _laneSy.Snap(0.3);
+        var p = ClaudeMotion.Spring(ClaudeMotion.RowEnter);
+        _laneSx.SetTarget(1, p, delay);
+        _laneSy.SetTarget(1, p, delay + 0.04);
+    }
+
+    /// <summary>The lane breathes softly, only while the page is on screen.</summary>
+    private void UpdateLaneBreath()
+    {
+        bool on = _laneShown && _vm.IsVisible && !ClaudeMotion.Plain;
+        if (on == _laneBreathing) return;
+        _laneBreathing = on;
+        Pulse(_laneFill, on, ClaudeMotion.LaneBreathPeriod, ClaudeMotion.LaneBreathLow);
     }
 
     // ---- Agents --------------------------------------------------------------------------------
@@ -394,11 +520,8 @@ public sealed class ClaudePage : UserControl
                 row = new AgentRow();
                 _agentViews[a.Id] = row;
                 _agentRows.Children.Add(row);
-                if (animate)
-                {
-                    Motions.SlideIntoPlace(row, ClaudeMotion.RowGlideMs);
-                    Motions.PopIn(row, Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
-                }
+                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
+                else row.Show();
             }
             row.Apply(a, animate);
         }
@@ -420,6 +543,13 @@ public sealed class ClaudePage : UserControl
         else _agentsCard.Visibility = Visibility.Collapsed;
     }
 
+    /// <summary>Spinners turn only while the page is on screen.</summary>
+    private void SetLive(bool live)
+    {
+        foreach (var r in _taskViews.Values) r.SetLive(live);
+        foreach (var r in _agentViews.Values) r.SetLive(live);
+    }
+
     // ---- Helpers -------------------------------------------------------------------------------
     /// <summary>Position among the children that aren't leaving (leaving ones stay until their fade ends).</summary>
     private static int LiveIndex(Panel panel, int liveIndex)
@@ -434,11 +564,11 @@ public sealed class ClaudePage : UserControl
         return panel.Children.Count;
     }
 
-    private void RemoveAnimated(Panel panel, FrameworkElement el, bool animate)
+    private void RemoveAnimated(Panel panel, ClaudeRow el, bool animate)
     {
         if (!animate) { panel.Children.Remove(el); return; }
         el.Tag = "leaving";
-        Motions.Leave(el);
+        el.Leave();
         After(ClaudeMotion.RowLeaveMs, () => panel.Children.Remove(el));
     }
 
@@ -506,6 +636,24 @@ public sealed class ClaudePage : UserControl
         v.StartAnimation("Opacity", a);
     }
 
+    /// <summary>A XAML brush's colour change, from wherever it is now (so a change mid-change carries on).</summary>
+    internal static void AnimateBrush(SolidColorBrush brush, Color to, bool animate)
+    {
+        if (!animate || ClaudeMotion.Plain) { brush.Color = to; return; }
+        var anim = new Microsoft.UI.Xaml.Media.Animation.ColorAnimation
+        {
+            To = to,
+            Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs),
+            EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut },
+            EnableDependentAnimation = true,
+        };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(anim, brush);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(anim, "Color");
+        var sb = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        sb.Children.Add(anim);
+        sb.Begin();
+    }
+
     internal static TextBlock Caption(Brush fg) => new()
     {
         Style = PhonePage.StyleOf("CaptionText"), Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis,
@@ -513,10 +661,79 @@ public sealed class ClaudePage : UserControl
     };
 
     // ---- Pieces --------------------------------------------------------------------------------
-    /// <summary>One session's tab: logo in the state's colour inside a ring of its progress, and the project name.</summary>
-    private sealed class SessionTab : Grid
+    /// <summary>
+    /// A row on the page (tab, task, agent) whose arrival and exit are springs on its own property set: it rises in from
+    /// a little below while growing slightly, leaves sliding left, and when layout moves it (a row inserted above, one
+    /// removed) it glides to its new spot on a spring. Every move retargets from where the row is.
+    /// </summary>
+    private abstract class ClaudeRow : Grid
     {
-        private readonly Border _back = new();
+        private readonly CompSpring _o, _y, _x, _s;
+
+        protected ClaudeRow()
+        {
+            var v = Anim.VisualOf(this, translation: true);
+            var c = v.Compositor;
+            var m = c.CreatePropertySet();
+            _o = new CompSpring(m, "o", Motion.FadeIn, 1);
+            _y = new CompSpring(m, "y", Motion.FadeIn, 0, precision: 10);
+            _x = new CompSpring(m, "x", Motion.FadeIn, 0, precision: 10);
+            _s = new CompSpring(m, "s", Motion.FadeIn, 1);
+            v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(m.o, 0, 1)", ("m", m)));
+            v.StartAnimation("Translation", Anim.Expr(c, "Vector3(m.x, m.y, 0)", ("m", m)));
+            v.StartAnimation("Scale", Anim.Expr(c, "Vector3(m.s, m.s, 1)", ("m", m)));
+            Motions.CentreOrigin(this);
+            // The glide is attached once the row has its first place, so it never flies in from the corner.
+            void First(object sender, SizeChangedEventArgs e)
+            {
+                SizeChanged -= First;
+                DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => Motions.SpringIntoPlace(this, ClaudeMotion.RowPush));
+            }
+            SizeChanged += First;
+        }
+
+        /// <summary>Arrives after <paramref name="delay"/> s (from hidden, or from wherever it is mid-way).</summary>
+        public void Enter(double delay, bool fromHidden = false)
+        {
+            if (ClaudeMotion.Plain) { Show(); return; }
+            if (fromHidden || _o.Value < 0.02)
+            {
+                _o.Snap(0);
+                _y.Snap(ClaudeMotion.RowRise);
+                _x.Snap(0);
+                _s.Snap(ClaudeMotion.RowStartScale);
+            }
+            var p = ClaudeMotion.Spring(ClaudeMotion.RowEnter);
+            _o.SetTarget(1, Motion.FadeIn, delay);
+            _y.SetTarget(0, p, delay);
+            _x.SetTarget(0, p, delay);
+            _s.SetTarget(1, p, delay);
+        }
+
+        public void Show()
+        {
+            _o.Snap(1);
+            _y.Snap(0);
+            _x.Snap(0);
+            _s.Snap(1);
+        }
+
+        public void Leave()
+        {
+            IsHitTestVisible = false;
+            if (ClaudeMotion.Plain) { _o.Snap(0); return; }
+            _o.SetTarget(0, Motion.FadeOut);
+            _x.SetTarget(-ClaudeMotion.RowLeaveSlide, Motion.RowLeave);
+        }
+
+        public virtual void SetLive(bool live) { }
+    }
+
+    /// <summary>One session's tab: logo in the state's colour inside a ring of its progress, and the project name.</summary>
+    private sealed class SessionTab : ClaudeRow
+    {
+        private readonly Grid _body = new();
+        private readonly Border _hover = new();
         private readonly ClaudeRing _ring = new(ClaudeMotion.TabRing, ClaudeMotion.TabRingThickness);
         private readonly SolidColorBrush _logoBrush = new(ClaudeMotion.Working);
         private readonly TextBlock _name = Caption(Theme.SecondaryText);
@@ -526,9 +743,10 @@ public sealed class ClaudePage : UserControl
         {
             Height = ClaudeMotion.TabHeight;
             Background = Theme.TransparentBrush;
-            _back.CornerRadius = new CornerRadius(ClaudeMotion.TabHeight / 2);
-            _back.BorderThickness = new Thickness(1);
-            Children.Add(_back);
+            // The body carries the hover lift and the soft hover fill; the selected look is the shared pill behind.
+            _hover.CornerRadius = new CornerRadius(ClaudeMotion.TabHeight / 2);
+            _hover.Background = Theme.CardHoverBrush;
+            _body.Children.Add(_hover);
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5, 0, Theme.S3, 0), VerticalAlignment = VerticalAlignment.Center };
             var disc = new Grid { Width = ClaudeMotion.TabRing, Height = ClaudeMotion.TabRing, VerticalAlignment = VerticalAlignment.Center };
             disc.Children.Add(_ring);
@@ -537,29 +755,32 @@ public sealed class ClaudePage : UserControl
             _name.Margin = new Thickness(Theme.S1 + 2, 0, 0, 0);
             _name.MaxWidth = 190;
             row.Children.Add(_name);
-            Children.Add(row);
-            Motions.PressScale(this);
+            _body.Children.Add(row);
+            Children.Add(_body);
+            Motions.HoverFade(this, _hover, () => IsHitTestVisible && !Selected);
+            Motions.HoverLift(_body, () => ClaudeMotion.HoverLift, () => ClaudeMotion.Rich && IsHitTestVisible);
+            Motions.PressScale(_body);
             Tapped += (_, e) => { e.Handled = true; Clicked?.Invoke(); };
         }
 
         public string Id { get; private set; } = "";
+        public bool Selected { get; private set; }
         public event Action? Clicked;
 
         public void Apply(ClaudeSessionInfo s, bool selected, bool several, bool animate)
         {
             Id = s.Id;
+            Selected = selected;
             _name.Text = s.DisplayName;
             _name.Foreground = selected ? Theme.PrimaryText : Theme.SecondaryText;
-            _back.Background = selected ? Theme.TileBrush : Theme.TransparentBrush;
-            _back.BorderBrush = selected ? Theme.TileBorderBrush : Theme.TransparentBrush;
             var color = StateColor(s.State);
-            _logoBrush.Color = color;
+            AnimateBrush(_logoBrush, color, animate);
             _ring.Set(s.Progress?.Fraction ?? 0, color, animate);
             if (s.State != _state)
             {
                 _state = s.State;
                 // Waiting on the person: the tab breathes so a session needing you in the background is noticed.
-                Pulse(this, s.State is ClaudeSessionState.NeedsPermission or ClaudeSessionState.NeedsInput && !selected, ClaudeMotion.PermissionPulse, 0.55);
+                Pulse(_body, s.State is ClaudeSessionState.NeedsPermission or ClaudeSessionState.NeedsInput && !selected, ClaudeMotion.PermissionPulse, 0.55);
             }
             ToolTipService.SetToolTip(this, s.DisplayName == s.ProjectName ? $"{s.ProjectName} · {ClaudeCodeTabViewModel.StateText(s)}"
                 : $"{s.DisplayName}\n{s.ProjectName} · {ClaudeCodeTabViewModel.StateText(s)}");
@@ -567,11 +788,13 @@ public sealed class ClaudePage : UserControl
         }
     }
 
-    /// <summary>One task: a status glyph and its label.</summary>
-    private sealed class TaskRow : Grid
+    /// <summary>One task: a status mark that morphs between states, its label, and a strike-through once done.</summary>
+    private sealed class TaskRow : ClaudeRow
     {
-        private readonly Grid _glyph = new() { Width = ClaudeMotion.GlyphBox, Height = ClaudeMotion.GlyphBox, VerticalAlignment = VerticalAlignment.Center };
+        private readonly ClaudeStatusGlyph _glyph = new();
         private readonly TextBlock _label = Caption(Theme.SecondaryText);
+        private readonly Rectangle _strike = new() { Height = 1, IsHitTestVisible = false };
+        private readonly CompSpring _k, _d; // strike-through 0..1, label opacity
         private ClaudeTaskStatus? _status;
 
         public TaskRow()
@@ -580,11 +803,31 @@ public sealed class ClaudePage : UserControl
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Children.Add(_glyph);
+            var text = new Grid { Margin = new Thickness(Theme.S2, 0, 0, 0) };
             _label.FontSize = Theme.FontBody - 1;
-            _label.Margin = new Thickness(Theme.S2, 0, 0, 0);
-            SetColumn(_label, 1);
-            Children.Add(_label);
+            _label.HorizontalAlignment = HorizontalAlignment.Left;
+            text.Children.Add(_label);
+            _strike.Fill = Theme.TertiaryText;
+            _strike.HorizontalAlignment = HorizontalAlignment.Left;
+            _strike.VerticalAlignment = VerticalAlignment.Center;
+            _strike.Margin = new Thickness(-1, 1, 0, 0);
+            text.Children.Add(_strike);
+            _label.SizeChanged += (_, e) => _strike.Width = e.NewSize.Width + 2;
+            SetColumn(text, 1);
+            Children.Add(text);
+
+            var lv = Anim.VisualOf(_label);
+            var c = lv.Compositor;
+            var m = c.CreatePropertySet();
+            _k = new CompSpring(m, "k", ClaudeMotion.Strike, 0);
+            _d = new CompSpring(m, "d", Motion.FadeIn, 1);
+            lv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(m.d, 0, 1)", ("m", m)));
+            var sv = Anim.VisualOf(_strike);
+            sv.StartAnimation("Scale", Anim.Expr(c, "Vector3(Clamp(m.k, 0, 1), 1, 1)", ("m", m)));
+            sv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(m.k * 4, 0, 1) * 0.7", ("m", m)));
         }
+
+        public override void SetLive(bool live) => _glyph.SetLive(live);
 
         public void Apply(ClaudeTaskItem item, bool animate)
         {
@@ -598,36 +841,33 @@ public sealed class ClaudePage : UserControl
                 _ => Theme.SecondaryText,
             };
             _label.FontFamily = item.Status == ClaudeTaskStatus.Active ? Theme.FontSemiBold : Theme.Font;
-            FadeTo(_label, item.Status == ClaudeTaskStatus.Done ? ClaudeMotion.DoneOpacity : 1, animate);
-
-            _glyph.Children.Clear();
-            FrameworkElement g = item.Status switch
+            _glyph.Set(item.Status switch
             {
-                ClaudeTaskStatus.Done => new VectorIcon { Data = Icons.Check, Size = 12, Foreground = new SolidColorBrush(ClaudeMotion.Done) },
-                ClaudeTaskStatus.Active => ActiveGlyph(),
-                _ => new Ellipse { Width = 9, Height = 9, Stroke = Theme.TertiaryText, StrokeThickness = 1.4 },
-            };
-            g.HorizontalAlignment = HorizontalAlignment.Center;
-            g.VerticalAlignment = VerticalAlignment.Center;
-            _glyph.Children.Add(g);
-            if (animate) Motions.PopIn(g);
-        }
+                ClaudeTaskStatus.Done => ClaudeGlyphState.Done,
+                ClaudeTaskStatus.Active => ClaudeGlyphState.Active,
+                _ => ClaudeGlyphState.Pending,
+            }, animate);
 
-        private static FrameworkElement ActiveGlyph()
-        {
-            var g = new Grid { Width = 14, Height = 14 };
-            g.Children.Add(new Ellipse { Width = 14, Height = 14, Stroke = new SolidColorBrush(ClaudeMotion.Working), StrokeThickness = 1.4, Opacity = 0.4 });
-            var core = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(ClaudeMotion.Working), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            g.Children.Add(core);
-            g.Loaded += (_, _) => Pulse(core, true, Motion.ThinkingPulsePeriod);
-            return g;
+            bool done = item.Status == ClaudeTaskStatus.Done;
+            animate &= !ClaudeMotion.Plain;
+            // Done: once the tick has drawn, the strike sweeps across from the left and the label dims after it.
+            if (animate)
+            {
+                _k.SetTarget(done ? 1 : 0, ClaudeMotion.Strike, done ? 0.22 : 0);
+                _d.SetTarget(done ? ClaudeMotion.DoneOpacity : 1, Motion.FadeIn, done ? 0.32 : 0);
+            }
+            else
+            {
+                _k.Snap(done ? 1 : 0);
+                _d.Snap(done ? ClaudeMotion.DoneOpacity : 1);
+            }
         }
     }
 
-    /// <summary>One subagent: a spinner while it runs (a tick once done), what it's doing, and for how long.</summary>
-    private sealed class AgentRow : Grid
+    /// <summary>One subagent: a spinner while it runs (morphing into a tick once done), what it's doing, and for how long.</summary>
+    private sealed class AgentRow : ClaudeRow
     {
-        private readonly Grid _glyph = new() { Width = ClaudeMotion.GlyphBox, Height = ClaudeMotion.GlyphBox, VerticalAlignment = VerticalAlignment.Center };
+        private readonly ClaudeStatusGlyph _glyph = new();
         private readonly TextBlock _label = Caption(Theme.PrimaryText), _time = Caption(Theme.TertiaryText);
         private ClaudeAgentInfo? _agent;
         private bool? _running;
@@ -646,6 +886,8 @@ public sealed class ClaudePage : UserControl
             Children.Add(_time);
         }
 
+        public override void SetLive(bool live) => _glyph.SetLive(live);
+
         public void Apply(ClaudeAgentInfo a, bool animate)
         {
             _agent = a;
@@ -655,20 +897,7 @@ public sealed class ClaudePage : UserControl
             if (_running == a.Running) return;
             _running = a.Running;
             _label.Foreground = a.Running ? Theme.PrimaryText : Theme.TertiaryText;
-            _glyph.Children.Clear();
-            FrameworkElement g;
-            if (a.Running)
-            {
-                var ring = new ClaudeRing(12, 1.6);
-                ring.Set(0.3, ClaudeMotion.Working, animate: false);
-                ring.Loaded += (_, _) => ring.Spin(true);
-                g = ring;
-            }
-            else g = new VectorIcon { Data = Icons.Check, Size = 12, Foreground = new SolidColorBrush(ClaudeMotion.Done) };
-            g.HorizontalAlignment = HorizontalAlignment.Center;
-            g.VerticalAlignment = VerticalAlignment.Center;
-            _glyph.Children.Add(g);
-            if (animate) Motions.PopIn(g);
+            _glyph.Set(a.Running ? ClaudeGlyphState.Running : ClaudeGlyphState.Done, animate);
         }
 
         public void UpdateClock(DateTime now)
@@ -676,16 +905,6 @@ public sealed class ClaudePage : UserControl
             if (_agent is not { } a) return;
             _time.Text = ClaudeProgressView.Elapsed((a.FinishedAt ?? now) - a.StartedAt);
         }
-    }
-
-    private static void FadeTo(UIElement el, double to, bool animate)
-    {
-        var v = Anim.VisualOf(el);
-        if (!animate) { v.StopAnimation("Opacity"); v.Opacity = (float)to; return; }
-        var a = v.Compositor.CreateScalarKeyFrameAnimation();
-        a.InsertKeyFrame(1, (float)to);
-        a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs);
-        v.StartAnimation("Opacity", a);
     }
 }
 
@@ -763,6 +982,17 @@ public sealed class ClaudeRing : Grid
 
     /// <summary>Changes the arc's colour without touching its value or animation.</summary>
     public void SetColor(Color color) => _brush.Color = color;
+
+    /// <summary>Cross-fades the arc's colour (from wherever it is), leaving its value and animation alone.</summary>
+    public void FadeColor(Color color)
+    {
+        if (ClaudeMotion.Plain) { _brush.StopAnimation("Color"); _brush.Color = color; return; }
+        var c = _brush.Compositor;
+        var a = c.CreateColorKeyFrameAnimation();
+        a.InsertKeyFrame(1, color, c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1)));
+        a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs);
+        _brush.StartAnimation("Color", a);
+    }
 
     /// <summary>Turns the ring endlessly (a spinner), or stops it.</summary>
     public void Spin(bool on)
