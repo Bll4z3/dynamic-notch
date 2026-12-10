@@ -18,6 +18,19 @@ namespace DynamicNotch.Views;
 /// </summary>
 public sealed class ClaudeLogo : Grid
 {
+    /// <summary>
+    /// A page's icon wherever pages are listed (navigator, header, Settings ▸ Layout): the Claude logo for the Claude
+    /// page, the page's own line icon for every other page. The filled logo is drawn a touch smaller so it sits with the
+    /// line icons' visual weight.
+    /// </summary>
+    public static FrameworkElement ForPage(Services.PageDefinition def, double size, Brush foreground) =>
+        def.Id == Services.PageId.Claude
+            ? new ClaudeLogo(Math.Round(size * LogoScale), foreground) { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            : new VectorIcon { Data = def.Icon, Size = size, Foreground = foreground, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
+    /// <summary>The logo's size beside line icons of the same nominal size.</summary>
+    public const double LogoScale = 0.9;
+
     private static readonly string Folder = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets");
     private static (string[] paths, double x, double y, double w, double h)? _svg;
     private static string? _png;
