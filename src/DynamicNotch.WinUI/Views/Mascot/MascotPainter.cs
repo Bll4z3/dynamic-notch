@@ -57,6 +57,31 @@ public static class MascotPainter
         return new((byte)(MascotFrameKey.StateBase + (int)s), (byte)w, (byte)h, 0, blink, (short)Mod(t, StatePeriod(s)), aux);
     }
 
+    /// <summary>
+    /// Every key a sprite can produce on a canvas: each phase of its period, blinking or not, and for roles both bob heights
+    /// (the cards bob 3 / 4, the orbit stays at 4); for Searching every lens position. A texture atlas holds them all.
+    /// </summary>
+    public static IEnumerable<MascotFrameKey> AllKeys(byte sprite, int w, int h)
+    {
+        if (sprite < MascotFrameKey.StateBase)
+        {
+            var r = (MascotRole)sprite;
+            for (int p = 0; p < RolePeriod(r); p++)
+                foreach (sbyte oy in new sbyte[] { 3, 4 })
+                    foreach (bool blink in new[] { false, true })
+                        yield return new(sprite, (byte)w, (byte)h, oy, blink, (short)p, 0);
+            yield break;
+        }
+        var s = (MascotState)(sprite - MascotFrameKey.StateBase);
+        for (int p = 0; p < StatePeriod(s); p++)
+            foreach (bool blink in new[] { false, true })
+            {
+                if (s == MascotState.Searching)
+                    for (sbyte x = 8; x <= 12; x++) yield return new(sprite, (byte)w, (byte)h, 0, blink, (short)p, x);
+                else yield return new(sprite, (byte)w, (byte)h, 0, blink, (short)p, 0);
+            }
+    }
+
     /// <summary>The spec's card pattern (sections 1–2): bob every 6 ticks, blink, phase-shifted by the card's index.</summary>
     public static MascotFrameKey CardRoleKey(MascotRole r, int t, int i) =>
         RoleKey(r, t, (t + i * 3) / 6 % 2 != 0 ? 3 : 4, Mod(t + i * 7, 34) < 2, MainW, MainH);

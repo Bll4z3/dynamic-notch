@@ -76,8 +76,8 @@
   strip doesn't show while a maximised window is in front; captures need the desktop or a normal window behind.
 - Mascots (the Claude page's Agents panel): `docs/mascot/nib-mascot-spec.html` is the source of truth (sprites, colours,
   layout, timings, easing), ported 1:1. Sprite engine in `Views/Mascot/` (namespace `DynamicNotch.Mascots`):
-  `MascotData` + `MascotPainter` (pure, frames keyed by `MascotFrameKey`), `MascotFrameCache` (baked nearest-neighbour
-  surfaces), `MascotClock` (shared 8 fps tick), `MascotVisual` / `MascotSprite` (reusable), `MascotEasing`
+  `MascotData` + `MascotPainter` (pure, frames keyed by `MascotFrameKey`), `MascotFrameCache` (one texture atlas per sprite,
+  pre-baked at idle, nearest-neighbour cells; never draw while animating), `MascotClock` (shared 8 fps tick), `MascotVisual` / `MascotSprite` (reusable), `MascotEasing`
   (`CssTransition` = CSS transitions incl. reversal shortening), every number in `MascotMotion`. The panel is
   `Views/ClaudeAgentsPanel.cs` (the spec's `loop()` on `CompositionTarget.Rendering`, only while the page is visible) +
   `Views/ClaudeAgentTag.cs`; it makes the Claude page taller (`ClaudePage.TargetExtraHeight` → `ExpandedTarget`), the
@@ -85,7 +85,7 @@
   `PreToolUse` → `ClaudeAgentInfo.Action`, `ClaudeSessionInfo.ToolFailedAt`. Settings `ClaudeMascots*`,
   `ClaudeOrbit*`, `ClaudeScrollingTags`. Test: `--claude-hooks-selftest`; `--mascot-dump <dir>` +
   `scripts/mascot-spec-hashes.js` (run on the spec page) + `scripts/mascot-compare.ps1` (pixel check, must match);
-  `--mascot-lab [tour|stress|transitions|alloc] [--static] [--low]` (galleries + the real page on a fake session,
+  `--mascot-lab [tour|stress|transitions|alloc|openclose] [--static] [--low]` (openclose: frame gaps after going live, %TEMP%\mascot-open.txt) (galleries + the real page on a fake session,
   runs beside the notch); `--open claude --claude-demo mascots|mascots-stress` in the notch.
 
 ## Notch Link (PC ↔ phone link)

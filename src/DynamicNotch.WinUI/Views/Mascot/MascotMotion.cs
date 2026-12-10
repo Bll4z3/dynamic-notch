@@ -45,6 +45,8 @@ public static class MascotMotion
     public const double PulseR = 2.5;
     /// <summary>The expanding rings' soft glow (not in the spec, asked for): stroke width and blur (DIPs) under the line, and how much stronger than the line it starts.</summary>
     public const double HaloWidth = 6, HaloBlur = 4, HaloGain = 1.6;
+    /// <summary>The glow ring takes the main ghost's colour, easing to a new one at this rate (1/s; ~150 ms, like the sprite's cross-fade).</summary>
+    public const double GlowColourRate = 14;
     /// <summary>Tag offset under the agent (× its scale) and the slide-up while it fades in.</summary>
     public const double TagDrop = 12, TagSlide = 6;
 

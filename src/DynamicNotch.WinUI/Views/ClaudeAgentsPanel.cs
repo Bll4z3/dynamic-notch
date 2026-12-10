@@ -120,6 +120,12 @@ public sealed class ClaudeAgentsPanel : Grid
         _frontTags = _c.CreateContainerVisual();
         foreach (var v in new Visual[] { _shapes, _backAgents, _backTags, _mainLayer, _frontAgents, _frontTags }) _scene.Children.InsertAtTop(v);
         BuildHalo();
+        // Every sprite the panel can show is baked ahead, at idle priority (opening the page never bakes while it animates).
+        var warm = new List<(byte, byte, byte)>();
+        for (int s = 0; s < 8; s++) warm.Add(((byte)(MascotFrameKey.StateBase + s), (byte)MascotPainter.MainW, (byte)MascotPainter.MainH));
+        for (int r = 0; r < 7; r++) warm.Add(((byte)r, (byte)MascotPainter.AgentW, (byte)MascotPainter.AgentH));
+        MascotFrameCache.For(_c).Prewarm(warm);
+        ClaudeAgentTag.Warm(_c); // the tags' blur effect compiles now, not the first time the page opens
         _main = new MascotVisual(_c, MascotPainter.MainW, MascotPainter.MainH, M.MainS);
         _main.Centered = true; // placed and scaled at the ghost's own middle (the Coding laptop keeps the spec's placement)
         _mainLayer.Children.InsertAtTop(_main.Root);
@@ -544,7 +550,8 @@ public sealed class ClaudeAgentsPanel : Grid
         }
         try
         {
-            if (!AllocProbe) { Frame(Math.Min(0.05, dt), instant: false); return; }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (!AllocProbe) { Frame(Math.Min(0.05, dt), instant: false); ProbeTime(t0); return; }
             long before = GC.GetAllocatedBytesForCurrentThread();
             Frame(Math.Min(0.05, dt), instant: false);
             _probeBytes += GC.GetAllocatedBytesForCurrentThread() - before;
@@ -556,6 +563,20 @@ public sealed class ClaudeAgentsPanel : Grid
             }
         }
         catch (Exception ex) { App.LogError(ex); SetLive(false); }
+    }
+
+    /// <summary>Dev (the lab's openclose probe): time spent in the frame loop (ms) since <see cref="ResetProbe"/>.</summary>
+    public static double ProbeMaxMs { get; private set; }
+    public static double ProbeTotalMs { get; private set; }
+    public static int ProbeFrames { get; private set; }
+    public static void ResetProbe() { ProbeMaxMs = ProbeTotalMs = 0; ProbeFrames = 0; }
+
+    private static void ProbeTime(long start)
+    {
+        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        ProbeTotalMs += ms;
+        ProbeFrames++;
+        if (ms > ProbeMaxMs) ProbeMaxMs = ms;
     }
 
     /// <summary>Dev (<c>--mascot-lab alloc</c>): measures the frame loop's allocations (mascot-alloc.txt in %TEMP%).</summary>
@@ -610,7 +631,12 @@ public sealed class ClaudeAgentsPanel : Grid
         double gp = (T % M.GlowPeriod) / M.GlowPeriod;
         _glowGeo.Center = _ringGeo.Center;
         _glowGeo.Radius = new Vector2((float)((M.GlowR0 + M.GlowRGrow * gp) * ms / M.TeamScale));
-        _glowBrush.Color = WithAlpha(M.Glow, low ? 0 : M.GlowOpacity * (1 - gp) * (_alone ? M.GlowAloneOpacity : 1));
+        // The glow takes the main ghost's colour (its state's), easing to a new one with the state's cross-fade.
+        var want = M.FromArgb(MascotData.States[(int)_shownState].Col0);
+        double ck = instant ? 1 : 1 - Math.Exp(-dt * M.GlowColourRate);
+        _glowR += (want.R - _glowR) * ck; _glowG += (want.G - _glowG) * ck; _glowB += (want.B - _glowB) * ck;
+        var glowCol = Color.FromArgb(255, (byte)Math.Round(_glowR), (byte)Math.Round(_glowG), (byte)Math.Round(_glowB));
+        _glowBrush.Color = WithAlpha(glowCol, low ? 0 : M.GlowOpacity * (1 - gp) * (_alone ? M.GlowAloneOpacity : 1));
         double fp = Cl(_bumpT / M.FlashDur);
         _flashGeo.Center = _ringGeo.Center;
         _flashGeo.Radius = new Vector2((float)(M.FlashR0 + M.FlashRGrow * OutCubic(fp)));
@@ -619,7 +645,10 @@ public sealed class ClaudeAgentsPanel : Grid
         {
             // The rings' soft glow follows their own colour and fade (same geometry), a little stronger before the blur.
             _halo.IsVisible = !low;
-            _glowHaloBrush!.Color = WithAlpha(M.Glow, Math.Min(1, _glowBrush.Color.A / 255.0 * M.HaloGain));
+            _glowHaloBrush!.Color = WithAlpha(glowCol, Math.Min(1, _glowBrush.Color.A / 255.0 * M.HaloGain));
+            // Only the area the rings can reach is blurred (not the whole orbit).
+            _halo.Offset = new Vector3((float)(CX - HaloR), (float)(CY - HaloR), 0);
+            _haloShapes!.Offset = new Vector3((float)(HaloR - CX) - ShapePad, (float)(HaloR - CY) - ShapePad, 0);
             _flashHaloBrush!.Color = WithAlpha(_bumpCol, Math.Min(1, M.FlashOpacity * (1 - fp) * M.HaloGain));
         }
 
@@ -699,6 +728,10 @@ public sealed class ClaudeAgentsPanel : Grid
 
     // ---- The expanding rings' glow --------------------------------------------------------------------------------------
     private LayerVisual? _halo;
+    private ShapeVisual? _haloShapes;
+    private double _glowR = 0x1D, _glowG = 0x9E, _glowB = 0x75;
+    /// <summary>Half the blurred square: the glow ring at its widest (alone, swelling, large size) plus the halo and its blur.</summary>
+    private static readonly double HaloR = (M.GlowR0 + M.GlowRGrow) * M.AloneScale * (1 + M.BumpAmount) * 1.25 / M.TeamScale + M.HaloWidth + 3 * M.HaloBlur;
     private CompositionColorBrush? _glowHaloBrush, _flashHaloBrush;
 
     /// <summary>
@@ -709,7 +742,7 @@ public sealed class ClaudeAgentsPanel : Grid
     {
         try
         {
-            var shapes = _c.CreateShapeVisual();
+            var shapes = _haloShapes = _c.CreateShapeVisual();
             shapes.Size = _shapes.Size;
             _glowHaloBrush = _c.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
             _flashHaloBrush = _c.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
@@ -726,8 +759,8 @@ public sealed class ClaudeAgentsPanel : Grid
                 Source = new CompositionEffectSourceParameter("source"),
             };
             var layer = _c.CreateLayerVisual();
-            layer.Size = _shapes.Size;
-            layer.Offset = _shapes.Offset;
+            layer.Size = new Vector2((float)(2 * HaloR));
+
             layer.Effect = _c.CreateEffectFactory(blur).CreateBrush();
             layer.Children.InsertAtTop(shapes);
             _scene.Children.InsertAtBottom(layer);

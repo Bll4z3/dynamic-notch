@@ -7,10 +7,12 @@ using Windows.UI;
 namespace DynamicNotch.Mascots;
 
 /// <summary>
-/// Mascot frames baked once into GPU surfaces (one pixel per sprite pixel) and shown through nearest-neighbour surface
-/// brushes, so a sprite stays pixel-crisp at any size and a tick only swaps a cached brush (no drawing, no allocation
-/// once a frame has been seen). Frames are baked lazily by <see cref="MascotFrameKey"/> and redrawn if the graphics
-/// device is lost. One cache per compositor (<see cref="For"/>).
+/// Mascot frames baked into GPU texture atlases, one per sprite and canvas size, holding every frame that sprite can
+/// show (all phases of its animation, blink and bob variants; one pixel per sprite pixel, 1 px gutters). A sprite visual
+/// shows its cell through a nearest-neighbour surface brush, so it stays pixel-crisp at any size, and a tick only moves
+/// the brush to another cell (no drawing, no new surface, no allocation). Atlases are baked once per process, ahead of
+/// time where possible (<see cref="Prewarm"/>, at idle priority), and redrawn if the graphics device is lost. One cache
+/// per compositor (<see cref="For"/>).
 /// </summary>
 public sealed class MascotFrameCache
 {
@@ -22,10 +24,18 @@ public sealed class MascotFrameCache
         return cache;
     }
 
+    /// <summary>One sprite's frames: the surface and where each key's cell starts (DIPs = surface pixels).</summary>
+    public sealed class Atlas
+    {
+        public required CompositionDrawingSurface Surface;
+        public required Dictionary<MascotFrameKey, System.Numerics.Vector2> Cells;
+        public required List<MascotFrameKey> Keys;
+        public required int Width, Height;
+    }
+
     private readonly Compositor _c;
     private readonly CompositionGraphicsDevice _device;
-    private readonly Dictionary<MascotFrameKey, (CompositionDrawingSurface Surface, CompositionSurfaceBrush Brush)> _frames = new();
-    private readonly Dictionary<(int W, int H), (PixelCanvas Canvas, byte[] Bytes)> _scratch = new();
+    private readonly Dictionary<(byte Sprite, byte W, byte H), Atlas> _atlases = new();
 
     private MascotFrameCache(Compositor c)
     {
@@ -33,37 +43,105 @@ public sealed class MascotFrameCache
         _device = CanvasComposition.CreateCompositionGraphicsDevice(c, CanvasDevice.GetSharedDevice());
         _device.RenderingDeviceReplaced += (_, _) =>
         {
-            foreach (var (key, f) in _frames) try { Draw(key, f.Surface); } catch { }
+            foreach (var a in _atlases.Values) try { Draw(a); } catch { }
         };
     }
 
-    public int Count => _frames.Count;
+    /// <summary>Dev: frames baked in this process (all compositors).</summary>
+    public static int TotalBaked { get; private set; }
 
-    /// <summary>The frame's brush (baked on first use).</summary>
-    public CompositionSurfaceBrush Get(in MascotFrameKey key)
+    /// <summary>The atlas holding <paramref name="key"/>'s sprite (baked on first use) and the key's cell in it.</summary>
+    public Atlas? AtlasFor(in MascotFrameKey key) => AtlasFor(key.Sprite, key.W, key.H);
+
+    /// <summary>The sprite's atlas, or null while the graphics device can't draw (it's retried a moment later, and every
+    /// atlas is redrawn when the device comes back): a sprite then just keeps its last frame.</summary>
+    public Atlas? AtlasFor(byte sprite, byte w, byte h)
     {
-        if (_frames.TryGetValue(key, out var f)) return f.Brush;
-        var surface = _device.CreateDrawingSurface(new Size(key.W, key.H),
-            Microsoft.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, Microsoft.Graphics.DirectX.DirectXAlphaMode.Premultiplied);
-        Draw(key, surface);
-        var brush = _c.CreateSurfaceBrush(surface);
-        brush.Stretch = CompositionStretch.Fill;
-        brush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.NearestNeighbor;
-        _frames[key] = (surface, brush);
-        return brush;
+        if (_atlases.TryGetValue((sprite, w, h), out var a)) return a;
+        if (Environment.TickCount64 < _retryAt) return null;
+        try { return Bake(sprite, w, h); }
+        catch (Exception ex)
+        {
+            _retryAt = Environment.TickCount64 + 2000;
+            if (!_failureLogged) { _failureLogged = true; App.LogError(new InvalidOperationException("Mascot frames couldn't be drawn (graphics device busy or lost); retrying", ex)); }
+            return null;
+        }
     }
 
-    private void Draw(MascotFrameKey key, CompositionDrawingSurface surface)
+    private long _retryAt;
+    private bool _failureLogged;
+
+    private Atlas Bake(byte sprite, byte w, byte h)
     {
-        if (!_scratch.TryGetValue((key.W, key.H), out var s))
-            _scratch[(key.W, key.H)] = s = (new PixelCanvas(key.W, key.H), new byte[key.W * key.H * 4]);
-        MascotPainter.Paint(key, s.Canvas);
-        MascotPainter.ToBgra(s.Canvas, s.Bytes);
-        var device = CanvasComposition.GetCanvasDevice(_device);
-        using var bmp = CanvasBitmap.CreateFromBytes(device, s.Bytes, key.W, key.H, Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized);
-        using var ds = CanvasComposition.CreateDrawingSession(surface);
+        Atlas a;
+        var keys = MascotPainter.AllKeys(sprite, w, h).Distinct().ToList();
+        int cw = w + 1, ch = h + 1; // 1 px transparent gutter: nearest-neighbour never samples a neighbour
+        int cols = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(keys.Count * (double)ch / cw)));
+        int rows = (keys.Count + cols - 1) / cols;
+        var cells = new Dictionary<MascotFrameKey, System.Numerics.Vector2>(keys.Count);
+        for (int i = 0; i < keys.Count; i++) cells[keys[i]] = new System.Numerics.Vector2(i % cols * cw, i / cols * ch);
+        var surface = _device.CreateDrawingSurface(new Size(cols * cw, rows * ch),
+            Microsoft.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, Microsoft.Graphics.DirectX.DirectXAlphaMode.Premultiplied);
+        a = new Atlas { Surface = surface, Cells = cells, Keys = keys, Width = cols * cw, Height = rows * ch };
+        Draw(a);
+        TotalBaked += keys.Count;
+        _atlases[(sprite, w, h)] = a;
+        return a;
+    }
+
+    /// <summary>A brush for showing atlas cells (each sprite visual has its own; it only ever moves between cells).</summary>
+    public CompositionSurfaceBrush CreateBrush()
+    {
+        var b = _c.CreateSurfaceBrush();
+        b.Stretch = CompositionStretch.None;
+        b.HorizontalAlignmentRatio = 0;
+        b.VerticalAlignmentRatio = 0;
+        b.BitmapInterpolationMode = CompositionBitmapInterpolationMode.NearestNeighbor;
+        return b;
+    }
+
+    /// <summary>
+    /// Bakes these sprites' atlases one at a time at idle priority (so opening the Claude page never bakes anything
+    /// while it animates).
+    /// </summary>
+    public void Prewarm(IEnumerable<(byte Sprite, byte W, byte H)> sprites)
+    {
+        var q = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        var queue = new Queue<(byte, byte, byte)>(sprites);
+        void Next()
+        {
+            if (queue.Count == 0) return;
+            var (s, w, h) = queue.Dequeue();
+            try { AtlasFor(s, w, h); } catch (Exception ex) { App.LogError(ex); }
+            q.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Next);
+        }
+        q.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Next);
+    }
+
+    private void Draw(Atlas a)
+    {
+        var bytes = new byte[a.Width * a.Height * 4];
+        var first = a.Keys[0];
+        var canvas = new PixelCanvas(first.W, first.H);
+        foreach (var key in a.Keys)
+        {
+            MascotPainter.Paint(key, canvas);
+            var at = a.Cells[key];
+            int ox = (int)at.X, oy = (int)at.Y;
+            for (int y = 0; y < canvas.H; y++)
+                for (int x = 0; x < canvas.W; x++)
+                {
+                    uint p = canvas.Px[y * canvas.W + x];
+                    if (p == 0) continue;
+                    int o = ((oy + y) * a.Width + ox + x) * 4;
+                    bytes[o] = (byte)p; bytes[o + 1] = (byte)(p >> 8); bytes[o + 2] = (byte)(p >> 16); bytes[o + 3] = (byte)(p >> 24);
+                }
+        }
+        // The bitmap is made on the drawing session's own device (looking the device up separately failed at start-up).
+        using var ds = CanvasComposition.CreateDrawingSession(a.Surface);
+        using var bmp = CanvasBitmap.CreateFromBytes(ds.Device, bytes, a.Width, a.Height, Windows.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized);
         ds.Clear(Color.FromArgb(0, 0, 0, 0));
-        ds.DrawImage(bmp, new Rect(0, 0, key.W, key.H), bmp.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
+        ds.DrawImage(bmp, new Rect(0, 0, a.Width, a.Height), bmp.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
     }
 }
 

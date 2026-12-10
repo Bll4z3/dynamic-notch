@@ -20,6 +20,7 @@ public sealed class MascotVisual
     private readonly Compositor _c;
     private readonly MascotFrameCache _cache;
     private readonly SpriteVisual _a, _b;
+    private readonly CompositionSurfaceBrush _brushA, _brushB;
     private bool _aFront = true;
     private Look _cur, _prev;
     private long _fadeEnds;
@@ -42,7 +43,9 @@ public sealed class MascotVisual
         Rows = rows;
         Root = c.CreateContainerVisual();
         _a = c.CreateSpriteVisual();
+        _a.Brush = _brushA = _cache.CreateBrush();
         _b = c.CreateSpriteVisual();
+        _b.Brush = _brushB = _cache.CreateBrush();
         _b.Opacity = 0;
         Root.Children.InsertAtTop(_a);
         Root.Children.InsertAtTop(_b);
@@ -64,6 +67,7 @@ public sealed class MascotVisual
             _a.Size = _b.Size = Root.Size = size;
             Place(Front, _cur);
             Place(Back, _prev);
+            if (_set) Tick(); // the cell transform follows the new size
         }
     }
     private double _pixel;
@@ -172,8 +176,14 @@ public sealed class MascotVisual
                 !still && (t + l.Index * 7) % 34 < 2, Columns, Rows)
             : MascotPainter.RoleKey(l.Role, t, 4, !still && (t + l.Index * 7) % 34 < 2, Columns, Rows);
         if (still && l.IsState && key.Blink && l.State != MascotState.Sleeping) key = key with { Blink = false };
-        var brush = _cache.Get(key);
-        if (!ReferenceEquals(v.Brush, brush)) v.Brush = brush;
+        // The sprite's atlas (baked once) and the key's cell in it: the brush only moves.
+        var brush = ReferenceEquals(v, _a) ? _brushA : _brushB;
+        if (_cache.AtlasFor(key) is not { } atlas) return; // the graphics device is busy: keep the last frame
+        if (!ReferenceEquals(brush.Surface, atlas.Surface)) brush.Surface = atlas.Surface;
+        var cell = atlas.Cells[key];
+        float s = (float)_pixel;
+        var m = System.Numerics.Matrix3x2.CreateTranslation(-cell.X, -cell.Y) * System.Numerics.Matrix3x2.CreateScale(s);
+        if (brush.TransformMatrix != m) brush.TransformMatrix = m;
     }
 }
 

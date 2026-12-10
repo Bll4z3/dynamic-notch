@@ -98,6 +98,7 @@ public sealed class MascotLabWindow : Window
         if (auto == "tour") _ = _demo.TourAsync();
         else if (auto == "stress") _ = _demo.StressAsync();
         else if (auto == "transitions") _ = TransitionsAsync();
+        else if (auto == "openclose") _ = OpenCloseAsync();
         else if (auto is "three" or "alloc")
         {
             ClaudeAgentsPanel.AllocProbe = auto == "alloc";
@@ -116,6 +117,54 @@ public sealed class MascotLabWindow : Window
         _demo.FinishAll();
         await Task.Delay(4500);
         _demo.AddAgent(MascotRole.Coder);
+    }
+
+    /// <summary>
+    /// Dev (<c>--mascot-lab openclose</c>): the page goes off screen and back every 3 s, as when the notch closes and opens
+    /// onto it, with three agents chattering. Logs to %TEMP%\mascot-open.txt how long going live took on the UI thread
+    /// and the frame gaps in the 1.5 s after it (frames over 25 ms are dropped frames at 60 Hz).
+    /// </summary>
+    private async Task OpenCloseAsync()
+    {
+        for (int i = 0; i < 3; i++) _demo.AddAgent((MascotRole)(_nextRole++ % 7));
+        string log = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mascot-open.txt");
+        var gaps = new List<double>();
+        TimeSpan last = TimeSpan.Zero;
+        bool watching = false;
+        EventHandler<object> onFrame = (_, e) =>
+        {
+            var now = ((RenderingEventArgs)e).RenderingTime;
+            if (watching && last != TimeSpan.Zero) gaps.Add((now - last).TotalMilliseconds);
+            last = now;
+        };
+        CompositionTarget.Rendering += onFrame;
+        await Task.Delay(2000);
+        for (int round = 1; round <= 8; round++)
+        {
+            _vm.IsVisible = false;
+            // Control: the same window with the page hidden (the panel idle), to see the machine's own noise.
+            gaps.Clear();
+            last = TimeSpan.Zero;
+            watching = true;
+            await Task.Delay(1500);
+            watching = false;
+            System.IO.File.AppendAllText(log, $"round {round} hidden: {gaps.Count} frames, {gaps.Count(g => g > 25)} over 25 ms, worst {(gaps.Count > 0 ? gaps.Max() : 0):0.0} ms\n");
+            gaps.Clear();
+            last = TimeSpan.Zero;
+            watching = true;
+            ClaudeAgentsPanel.ResetProbe();
+            ClaudeAgentTag.RenderMaxMs = 0; ClaudeAgentTag.Renders = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            _vm.IsVisible = true;
+            double goLive = sw.Elapsed.TotalMilliseconds;
+            await Task.Delay(1500);
+            watching = false;
+            int dropped = gaps.Count(g => g > 25);
+            System.IO.File.AppendAllText(log, $"round {round}: going live {goLive:0.0} ms, {gaps.Count} frames, {dropped} over 25 ms, " +
+                $"worst {(gaps.Count > 0 ? gaps.Max() : 0):0.0} ms, frame loop avg {(ClaudeAgentsPanel.ProbeFrames > 0 ? ClaudeAgentsPanel.ProbeTotalMs / ClaudeAgentsPanel.ProbeFrames : 0):0.00} ms max {ClaudeAgentsPanel.ProbeMaxMs:0.00} ms, text redraws {ClaudeAgentTag.Renders} max {ClaudeAgentTag.RenderMaxMs:0.0} ms, frames baked {MascotFrameCache.TotalBaked}\n");
+        }
+        CompositionTarget.Rendering -= onFrame;
+        System.IO.File.AppendAllText(log, "done\n");
     }
 
     private static TextBlock H2(string text) => new()

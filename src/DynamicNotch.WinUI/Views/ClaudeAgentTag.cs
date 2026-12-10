@@ -31,7 +31,8 @@ internal sealed class ClaudeAgentTag
     private readonly CompositionColorGradientStop _s1, _s2;
     private SpriteVisual? _blur;
     private CompositionGeometricClip? _blurClip;
-    private CompositionDrawingSurface? _surface;
+    private CompositionDrawingSurface? _surface, _surfaceA, _surfaceB;
+    private int _front;
     private string _shown = "";
     private double _textW, _lineH = 13, _scW, _scale = 1;
     private bool _pinging;
@@ -105,6 +106,11 @@ internal sealed class ClaudeAgentTag
         _root.Children.InsertAtTop(_text);
     }
 
+    /// <summary>Dev (the lab probe): the slowest text redraw (ms) and how many there were since the last reset.</summary>
+    public static double RenderMaxMs;
+    public static int Renders;
+    private static bool _renderFailedLogged;
+
     public ContainerVisual Root => _root;
     public double Width { get; private set; }
     public double Height { get; private set; }
@@ -126,25 +132,44 @@ internal sealed class ClaudeAgentTag
 
     private void Render(string text, double scale)
     {
+        long probeStart = System.Diagnostics.Stopwatch.GetTimestamp();
         _shown = text;
         _scale = scale;
-        var device = TagText.Device(_c);
-        using (var layout = TagText.Layout(text))
+        try
         {
+            var device = TagText.Device(_c);
+            using var layout = TagText.Layout(text);
             _textW = layout.LayoutBounds.Width;
             _lineH = layout.LayoutBounds.Height;
             int pw = Math.Max(1, (int)Math.Ceiling(_textW * scale)), ph = Math.Max(1, (int)Math.Ceiling(_lineH * scale));
-            if (_surface == null) _surface = device.CreateDrawingSurface(new Size(pw, ph),
+            // Double-buffered: the new text goes into the surface that isn't on screen. Redrawing the one the compositor
+            // is showing makes it wait for the GPU (a measured 80 ms stall on the UI thread).
+            int back = _surface == null ? 0 : 1 - _front;
+            ref var target = ref back == 0 ? ref _surfaceA : ref _surfaceB;
+            if (target == null) target = device.CreateDrawingSurface(new Size(pw, ph),
                 Microsoft.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, Microsoft.Graphics.DirectX.DirectXAlphaMode.Premultiplied);
-            else CanvasComposition.Resize(_surface, new Size(pw, ph));
-            using var ds = CanvasComposition.CreateDrawingSession(_surface, new Rect(0, 0, pw, ph), (float)(96 * scale));
-            ds.Clear(Color.FromArgb(0, 0, 0, 0));
-            ds.TextAntialiasing = CanvasTextAntialiasing.Grayscale;
-            ds.DrawTextLayout(layout, 0, 0, M.TagText);
+            else if (target.SizeInt32.Width != pw || target.SizeInt32.Height != ph) CanvasComposition.Resize(target, new Size(pw, ph));
+            using (var ds = CanvasComposition.CreateDrawingSession(target, new Rect(0, 0, pw, ph), (float)(96 * scale)))
+            {
+                ds.Clear(Color.FromArgb(0, 0, 0, 0));
+                ds.TextAntialiasing = CanvasTextAntialiasing.Grayscale;
+                ds.DrawTextLayout(layout, 0, 0, M.TagText);
+            }
+            _surface = target;
+            _front = back;
+        }
+        catch (Exception ex)
+        {
+            // The graphics device is busy or lost: the tag keeps its old text and gets this one at the next change.
+            if (!_renderFailedLogged) { _renderFailedLogged = true; App.LogError(new InvalidOperationException("Agent tag text couldn't be drawn", ex)); }
+            return;
         }
         _textBrush.Surface = _surface;
         Layout();
         _mqT = Math.Min(_mqT, 0); // a new text starts its cycle from the hold (the first one keeps its random phase)
+        double probeMs = (System.Diagnostics.Stopwatch.GetTimestamp() - probeStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        if (probeMs > RenderMaxMs) RenderMaxMs = probeMs;
+        Renders++;
     }
 
     /// <summary>The spec's box: border 1 + padding 3/9/3/7 around [dot 6, gap 6, text], content at most 128 px.</summary>
@@ -171,11 +196,15 @@ internal sealed class ClaudeAgentTag
         ApplyScroll(0, 1);
     }
 
+    /// <summary>Compiles the tags' blur effect ahead of the first open.</summary>
+    public static void Warm(Compositor c) => TagText.BlurFactory(c, new GaussianBlurEffect { BlurAmount = (float)M.TagBlur, BorderMode = EffectBorderMode.Hard, Source = new CompositionEffectSourceParameter("b") });
+
     /// <summary>The 6 px backdrop blur behind the pill (not in performance mode).</summary>
     public void SetBlur(bool on)
     {
-        if (on == (_blur != null)) return;
-        if (!on) { _root.Children.Remove(_blur); _blur!.Dispose(); _blur = null; return; }
+        // Built once and then only shown or hidden: rebuilding the backdrop brush each time the page opened cost a frame.
+        if (_blur != null) { _blur.IsVisible = on; return; }
+        if (!on) return;
         try
         {
             var effect = new GaussianBlurEffect { BlurAmount = (float)M.TagBlur, BorderMode = EffectBorderMode.Hard, Source = new CompositionEffectSourceParameter("b") };
@@ -275,7 +304,8 @@ internal sealed class ClaudeAgentTag
     public void Dispose()
     {
         _root.Dispose();
-        _surface?.Dispose();
+        _surfaceA?.Dispose();
+        _surfaceB?.Dispose();
     }
 }
 

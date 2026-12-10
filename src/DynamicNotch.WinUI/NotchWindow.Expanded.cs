@@ -30,6 +30,12 @@ public sealed partial class NotchWindow
         public required CompositionPropertySet M;
         public Func<bool> Allowed = () => true;
         public Func<int> PageIndex = () => -1;
+        /// <summary>When the collapsed twin isn't on the closed notch: another closed element to fly out of instead (the
+        /// weekly usage pill comes out of the 5-hour one), or null. The open element then fades in early in the move
+        /// rather than handing over.</summary>
+        public Func<FrameworkElement?>? Borrow;
+        /// <summary>Where the flight starts now: <see cref="Collapsed"/>, or the borrowed element.</summary>
+        public FrameworkElement? Source;
         /// <summary>The last measured layout rectangles (to skip unchanged re-measures).</summary>
         public Rect A = Rect.Empty, B = Rect.Empty;
         public bool Ok;
@@ -48,7 +54,7 @@ public sealed partial class NotchWindow
 
         // The header ring/time only exist on pages 1-2 (the Ask page gets its own header in stage 4).
         AddMatched(NotchRing, _frame.HeaderRing, edge: +1, parentShifted: false, want: 0,
-            page: () => -1, allowed: () => Vm.Overlay == ViewModels.NotchOverlay.None);
+            page: () => -1, allowed: () => Vm.Overlay == ViewModels.NotchOverlay.None && !ClaudeHoldsClosed);
         // The clock is ONE element shared by both states (NotchWindow.Clock.cs), not a pair.
         BuildSharedClock();
         HookMatchedRemeasure();
@@ -70,17 +76,18 @@ public sealed partial class NotchWindow
     /// animations off ("Plain") they make a quick plain move instead ("QuickFly", <see cref="Motion.QuickFlyMs"/>).
     /// </remarks>
     private Matched AddMatched(FrameworkElement collapsed, FrameworkElement expanded, int edge, bool parentShifted, int want,
-                            Func<int> page, Func<bool> allowed, bool pageScrolled = false)
+                            Func<int> page, Func<bool> allowed, bool pageScrolled = false, Func<FrameworkElement?>? borrow = null)
     {
         var c = _shape.Compositor;
         var m = c.CreatePropertySet();
+        m.InsertScalar("bor", 0); // 1 while flying out of a borrowed closed element (see Matched.Borrow)
         foreach (var k in new[] { "ax", "ay", "bx", "by" }) m.InsertScalar(k, 0);
         foreach (var k in new[] { "aw", "ah", "bw", "bh" }) m.InsertScalar(k, 1);
         m.InsertScalar("ok", 0); // 1 once both ends have been measured: until then the pair never flies (nor shows its twin)
         m.InsertScalar("Active", 0);
         m.InsertScalar("Near", -1);
         m.InsertScalar("Want", want);
-        var pair = new Matched { Collapsed = collapsed, Expanded = expanded, M = m, Allowed = allowed, PageIndex = page };
+        var pair = new Matched { Collapsed = collapsed, Expanded = expanded, M = m, Allowed = allowed, PageIndex = page, Borrow = borrow };
         _matched.Add(pair);
 
         // Intermediate values, each a chained expression on the pair's own property set (one long
@@ -117,7 +124,10 @@ public sealed partial class NotchWindow
         // ~150 ms move with a cross-fade (the shell snaps, so there is nothing to ride).
         string H = Anim.F(Motion.MatchedHandover);
         Chain(m, "co", $"M.act * (N.Plain * (1 - M.fly) + (1 - N.Plain) * (M.t < {H} ? 1 : 0)) + (1 - M.act)");
-        Chain(m, "eo", $"M.act * (N.Plain * M.fly + (1 - N.Plain) * (M.t >= {H} ? 1 : (M.t > 0 ? 1 - Clamp(N.Collapsed, 0, 1) : 0)))"
+        // Flying out of a borrowed element ("bor"), there's no twin to hand over from: the open element fades in over the
+        // start of the move as it separates from the closed pill (and back out at the end of a close).
+        Chain(m, "eo", $"M.act * (N.Plain * M.fly + (1 - N.Plain) * (M.bor * {Anim.SmoothStep(Motion.MatchedHandover, BorrowFadeTo, "M.t")}"
+                     + $" + (1 - M.bor) * (M.t >= {H} ? 1 : (M.t > 0 ? 1 - Clamp(N.Collapsed, 0, 1) : 0))))"
                      + $" + (1 - M.act) * {Anim.SmoothStep(Motion.MatchedFadeFrom, Motion.MatchedFadeTo, "M.p")}");
 
         // Collapsed element: rests on its spot, hands over to its open twin as the move starts (and takes back at the end).
@@ -229,7 +239,7 @@ public sealed partial class NotchWindow
             pair.M.InsertScalar(h, (float)r.Height);
             return r;
         }
-        pair.A = Put(pair.Collapsed, pair.A, "ax", "ay", "aw", "ah");
+        pair.A = Put(pair.Source ?? pair.Collapsed, pair.A, "ax", "ay", "aw", "ah");
         pair.B = Put(pair.Expanded, pair.B, "bx", "by", "bw", "bh");
         bool ok = !pair.A.IsEmpty && !pair.B.IsEmpty;
         if (ok != pair.Ok) { pair.Ok = ok; pair.M.InsertScalar("ok", ok ? 1 : 0); }
@@ -239,12 +249,33 @@ public sealed partial class NotchWindow
     private void UpdateMatchedFlags()
     {
         UpdateClockActive();
+        // While the Claude strip has the closed notch, the clock rests at its header spot and only fades in with the open.
+        _clockK?.InsertScalar("hold", ClaudeHoldsClosed ? 1 : 0);
         foreach (var pair in _matched)
         {
+            // Where the flight starts: the closed twin, or the closed element it borrows while the twin isn't shown.
+            var borrowed = pair.Borrow?.Invoke();
+            var source = borrowed ?? pair.Collapsed;
+            if (!ReferenceEquals(source, pair.Source ?? pair.Collapsed))
+            {
+                pair.Source = source;
+                pair.A = Rect.Empty; // re-measure from the new start
+                pair.M.InsertScalar("bor", borrowed != null ? 1 : 0);
+                Measure(pair);
+            }
             pair.M.InsertScalar("Active", _state is not (NotchState.Pill or NotchState.Activity) && pair.Allowed() ? 1 : 0);
             pair.M.InsertScalar("Near", pair.PageIndex());
         }
     }
+
+    /// <summary>A borrowed flight's open element is fully faded in by this much of the move.</summary>
+    private const double BorrowFadeTo = 0.35;
+
+    /// <summary>
+    /// The Claude Code strip has the closed notch: the closed clock, battery and usage pills are hidden under it, so
+    /// nothing flies out of their spots (it would appear on top of the strip). The header's own copies just fade in.
+    /// </summary>
+    private bool ClaudeHoldsClosed => _claudeStripOn && !Vm.MinimalNotch;
 
     // ---- Album glow ------------------------------------------------------------------------------
     /// <summary>The current song's extracted colour (null without artwork), for "Follow album colour".</summary>

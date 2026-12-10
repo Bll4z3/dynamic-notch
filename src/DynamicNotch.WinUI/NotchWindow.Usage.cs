@@ -51,10 +51,15 @@ public sealed partial class NotchWindow
         PlaceClosedUsage();
 
         // Each indicator flies between its closed and open spot when it's shown in both (same motion as the battery and clock).
-        var pairs = new (ProgressIndicator closed, ProgressIndicator open)[] { (_closedFiveHour, _frame.HeaderFiveHour), (_closedWeekly, _frame.HeaderWeekly) };
-        foreach (var (closed, open) in pairs)
+        // The closed notch shows only one of the two: the other header pill flies out of that one (borrowing its spot),
+        // so both slide into place together. Not while the Claude strip covers the closed notch (they just fade in).
+        var pairs = new (ProgressIndicator closed, ProgressIndicator open, ProgressIndicator other)[]
+            { (_closedFiveHour, _frame.HeaderFiveHour, _closedWeekly), (_closedWeekly, _frame.HeaderWeekly, _closedFiveHour) };
+        foreach (var (closed, open, other) in pairs)
             AddMatched(closed, open, edge: +1, parentShifted: false, want: 0, page: () => -1,
-                allowed: () => Vm.Overlay == NotchOverlay.None && !Vm.MinimalNotch && closed.IsShown && open.Visibility == Visibility.Visible);
+                allowed: () => Vm.Overlay == NotchOverlay.None && !Vm.MinimalNotch && !ClaudeHoldsClosed
+                    && (closed.IsShown || other.IsShown) && open.Visibility == Visibility.Visible,
+                borrow: () => !closed.IsShown && other.IsShown ? other : null);
         foreach (var p in new[] { _closedFiveHour, _closedWeekly, _frame.HeaderFiveHour, _frame.HeaderWeekly })
             p.Invoked += () => OpenFeature(PageId.Usage);
         foreach (var p in new[] { _closedFiveHour, _closedWeekly }) { WatchClosedHover(p); p.RestWidthChanged += OnClosedRestWidth; }
