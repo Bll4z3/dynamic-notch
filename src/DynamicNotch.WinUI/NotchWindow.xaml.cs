@@ -408,6 +408,7 @@ public sealed partial class NotchWindow : Window
         : Vm.IsPaletteOpen ? _frame.Palette.DesiredNotchSize
         : (Theme.ExpandedWidth, Vm.IsMusicPage && !_frame.Popup.IsOpen
             ? (_frame.Music.IsLyricsLayout ? Theme.LyricsExpandedHeight : Theme.MusicExpandedHeight + (Vm.SpotifyLibrary.IsOpen ? Theme.SpotifyPanelHeight : 0))
+            : ClaudePageTall ? ClaudePageHeight
             : Theme.ExpandedHeight);
 
     private void ApplyTargets(bool immediate = false)

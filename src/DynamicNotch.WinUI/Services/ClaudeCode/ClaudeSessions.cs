@@ -44,7 +44,8 @@ public sealed record ClaudeSessionInfo(
     IReadOnlyList<ClaudeAgentInfo>? Agents = null,
     ClaudeActivity? Activity = null,
     ClaudeContextInfo? Context = null,
-    bool StopRequested = false)
+    bool StopRequested = false,
+    DateTime? ToolFailedAt = null)
 {
     public bool IsOpen => State != ClaudeSessionState.Ended;
 
@@ -53,7 +54,10 @@ public sealed record ClaudeSessionInfo(
 }
 
 /// <summary>A subagent the session started this turn: running until <see cref="FinishedAt"/> is set.</summary>
-public sealed record ClaudeAgentInfo(string Id, string? Type, string? Description, DateTime StartedAt, DateTime? FinishedAt = null)
+/// <remarks><see cref="Action"/> is what the agent is doing now ("Reading NotchPages.cs", from its own tool calls; null
+/// before its first one).</remarks>
+public sealed record ClaudeAgentInfo(string Id, string? Type, string? Description, DateTime StartedAt, DateTime? FinishedAt = null,
+    string? Action = null, DateTime? ActionAt = null)
 {
     public bool Running => FinishedAt is null;
 }
@@ -284,6 +288,9 @@ public sealed class ClaudeSessions : IDisposable
                 }
                 break;
             case "PreToolUse":
+                // A subagent's own tool call: its live action (the main session's stage stays as it is).
+                if (!main && e.AgentId is { } actor && ClaudeStageText.For(e.ToolName, e.Obj("tool_input")) is { } action)
+                    s.SetAgentAction(actor, action, e.StartedAt);
                 if (main && e.ToolName is "Task" or "Agent")
                     s.AgentCalls.Enqueue((e.Obj("tool_input")?["subagent_type"]?.ToString(), e.Obj("tool_input")?["description"]?.ToString()));
                 if (main && s.State != ClaudeSessionState.Compacting)
@@ -297,6 +304,7 @@ public sealed class ClaudeSessions : IDisposable
                 break;
             case "PostToolUse":
             case "PostToolUseFailure":
+                if (main && e.Name == "PostToolUseFailure" && fresh) s.ToolFailedAt = e.StartedAt;
                 if (main) { s.CurrentTool = null; if (s.State is not ClaudeSessionState.Compacting) Set(ClaudeSessionState.Working); }
                 else if (s.State == ClaudeSessionState.NeedsPermission) Set(ClaudeSessionState.Working);
                 break;
@@ -390,6 +398,7 @@ public sealed class ClaudeSessions : IDisposable
         public ClaudeActivity? Activity;
         public ClaudeContextInfo? Context;
         public bool StopRequested;
+        public DateTime? ToolFailedAt;
         public bool ContextReading, ContextAgain;
         public DateTime ContextReadAt = DateTime.MinValue;
         /// <summary>The chat's name from its transcript (renames included); <see cref="TitleScanned"/> once the whole file was looked through.</summary>
@@ -423,6 +432,15 @@ public sealed class ClaudeSessions : IDisposable
             _agentsOut = _agents.ToList();
         }
 
+        public void SetAgentAction(string id, string action, DateTime at)
+        {
+            int i = _agents.FindIndex(a => a.Id == id);
+            if (i < 0 || !_agents[i].Running || _agents[i].Action == action) return;
+            if (_agents[i].ActionAt is { } last && at < last) return; // an older call overtaken by a newer one
+            _agents[i] = _agents[i] with { Action = action, ActionAt = at };
+            _agentsOut = _agents.ToList();
+        }
+
         public void FinishAgent(string id, DateTime at)
         {
             int i = _agents.FindIndex(a => a.Id == id);
@@ -450,7 +468,7 @@ public sealed class ClaudeSessions : IDisposable
 
         public ClaudeSessionInfo Snapshot() => new(Id, Cwd, ProjectOf(Cwd), ChatTitle ?? Title, State, Model, PermissionMode, CurrentTool,
             _agents.Count(a => a.Running), StartedAt, LastEventAt, Tasks.Current, Stage, WorkStartedAt, StateChangedAt,
-            TranscriptPath, _agentsOut, Activity, Context, StopRequested);
+            TranscriptPath, _agentsOut, Activity, Context, StopRequested, ToolFailedAt);
     }
 
     /// <summary>The project's folder name ("Dynamic Island Project"), or "Claude Code" when there's no folder.</summary>

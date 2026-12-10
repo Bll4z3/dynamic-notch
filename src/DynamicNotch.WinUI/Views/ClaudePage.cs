@@ -181,6 +181,14 @@ public sealed class ClaudePage : UserControl
         _agentsCard.Child = agents;
         Grid.SetColumn(_agentsCard, 1);
         _cards.Children.Add(_agentsCard);
+
+        // The Agents panel with mascots (Settings ▸ Claude Code ▸ Show mascots), in the same column.
+        _mascots.Margin = new Thickness(Mascots.MascotMotion.PanelGap, 0, 0, 0);
+        _mascots.Visibility = Visibility.Collapsed;
+        _mascots.HeightChanged += UpdatePageHeight;
+        _mascots.TargetHeightChanged += () => TargetExtraChanged?.Invoke();
+        Grid.SetColumn(_mascots, 1);
+        _cards.Children.Add(_mascots);
         Grid.SetRow(_cards, 2);
         _root.Children.Add(_cards);
 
@@ -244,7 +252,15 @@ public sealed class ClaudePage : UserControl
         foreach (var el in new UIElement[] { _top, _activity, _cards }) el.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateTabs(sessions, s, animate);
-        if (s == null) { SetPulse(false); _tick.Stop(); _activeRow = null; MoveLane(false); return; }
+        if (s == null)
+        {
+            SetPulse(false); _tick.Stop(); _activeRow = null; MoveLane(false);
+            _mascots.SetLive(false);
+            UpdatePageHeight();
+            TargetExtraChanged?.Invoke();
+            return;
+        }
+        if (_shownId == null) TargetExtraChanged?.Invoke(); // the first session: the notch may need its taller size
 
         bool switched = s.Id != _shownId;
         _shownId = s.Id;
@@ -285,7 +301,7 @@ public sealed class ClaudePage : UserControl
         if (_vm.IsVisible) _tick.Start(); else _tick.Stop();
 
         UpdateTasks(s, animate && !switched);
-        UpdateAgents(s, animate && !switched);
+        UpdateAgentsOrMascots(s, animate && !switched);
         SetLive(_vm.IsVisible);
         UpdateLaneBreath();
     }
@@ -500,6 +516,63 @@ public sealed class ClaudePage : UserControl
     }
 
     // ---- Agents --------------------------------------------------------------------------------
+    private readonly ClaudeAgentsPanel _mascots = new();
+    private bool _mascotsShown;
+    private double _baseHeight = Theme.ExpandedContentHeight - Theme.HeaderHeight - Theme.S2 - Theme.FooterHeight;
+
+    /// <summary>The top row, the activity line and the gaps above the cards (fixed heights).</summary>
+    private const double AboveCards = Theme.PillButtonHeight + Theme.S2 + 20 + Theme.S2;
+    private const double NormalPageHeight = Theme.ExpandedContentHeight - Theme.HeaderHeight - Theme.S2 - Theme.FooterHeight;
+
+    /// <summary>The page's height in the pager (ExpandedFrame sets it); the mascot panel can make the page taller.</summary>
+    public double BaseHeight
+    {
+        get => _baseHeight;
+        set { _baseHeight = value; InStrip = true; UpdatePageHeight(); }
+    }
+
+    /// <summary>In the pager (true) or the header pop-up (false: the pop-up sizes the page, and it keeps the plain
+    /// agent list, the orbit panel doesn't fit).</summary>
+    public bool InStrip
+    {
+        get => _inStrip;
+        set { if (_inStrip == value) return; _inStrip = value; _vm.InPopup = !value; }
+    }
+    private bool _inStrip = true;
+
+    /// <summary>How much taller than a normal page the notch should be for the Claude page (the panel's final height).</summary>
+    public double TargetExtraHeight => _mascotsShown && _session != null ? Math.Max(0, AboveCards + _mascots.TargetHeight - NormalPageHeight) : 0;
+
+    /// <summary>Raised when <see cref="TargetExtraHeight"/> changes (the window resizes the notch).</summary>
+    public event Action? TargetExtraChanged;
+
+    private void UpdatePageHeight()
+    {
+        if (!_inStrip) return;
+        double extra = _mascotsShown && _session != null ? Math.Max(0, AboveCards + _mascots.CurrentHeight - NormalPageHeight) : 0;
+        double h = _baseHeight + extra;
+        if (double.IsNaN(Height) || Math.Abs(Height - h) > 0.01) Height = h;
+    }
+
+    private void UpdateAgentsOrMascots(ClaudeSessionInfo s, bool animate)
+    {
+        bool on = _vm.MascotsOn;
+        if (on != _mascotsShown)
+        {
+            _mascotsShown = on;
+            _mascots.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            if (on) { _agentsShown = false; _agentsCard.Visibility = Visibility.Collapsed; _agentViews.Clear(); _agentRows.Children.Clear(); }
+            else _mascots.SetLive(false);
+            UpdatePageHeight();
+            TargetExtraChanged?.Invoke();
+        }
+        if (!on) { UpdateAgents(s, animate); return; }
+        _mascots.SleepAfter = _vm.MascotSleepAfter;
+        _mascots.RoleOverrides = _vm.MascotRoles;
+        _mascots.SetLive(_vm.IsVisible);
+        _mascots.Show(s, animate);
+    }
+
     private void UpdateAgents(ClaudeSessionInfo s, bool animate)
     {
         var agents = s.Agents ?? (IReadOnlyList<ClaudeAgentInfo>)Array.Empty<ClaudeAgentInfo>();

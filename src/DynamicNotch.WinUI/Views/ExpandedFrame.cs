@@ -553,6 +553,7 @@ public sealed class ExpandedFrame : Grid
             else if (!Popup.Has(id))
             {
                 Detach(view);
+                if (view is ClaudePage claudeInPopup) claudeInPopup.InStrip = false;
                 bool narrow = id is PageId.Notifications or PageId.QuickActions;
                 double width = narrow ? Theme.HeaderPopupWidth : Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right;
                 view.Width = narrow ? double.NaN : width - Theme.HeaderPopupPadding.Left - Theme.HeaderPopupPadding.Right - 2;
@@ -623,7 +624,13 @@ public sealed class ExpandedFrame : Grid
         double w = _viewport.ActualWidth > 0 ? _viewport.ActualWidth : Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right;
         double h = _viewport.ActualHeight > 0 ? _viewport.ActualHeight
             : Theme.ExpandedContentHeight - Theme.HeaderHeight - Theme.S2 - Theme.FooterHeight;
-        foreach (var page in _strip.Children.OfType<FrameworkElement>()) { page.Width = w; page.Height = h; page.VerticalAlignment = VerticalAlignment.Top; }
+        foreach (var page in _strip.Children.OfType<FrameworkElement>())
+        {
+            page.Width = w;
+            // The Claude page grows below the viewport for its mascot panel (the notch grows to match, the footer follows).
+            if (page is ClaudePage claude) claude.BaseHeight = h; else page.Height = h;
+            page.VerticalAlignment = VerticalAlignment.Top;
+        }
         // The music page is shorter: its content centres in the space above the raised footer.
         if (_vm.Pages.IsEnabled(PageId.Music)) Music.BaseHeight = Math.Max(0, h - (Theme.ExpandedHeight - Theme.MusicExpandedHeight));
     }

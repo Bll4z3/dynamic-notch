@@ -89,6 +89,20 @@ public sealed class AppSettings
     public uint ClaudeAllowKey { get; set; } = 0x0D;            // Enter
     public uint ClaudeDenyKeyModifiers { get; set; } = 0x0003;  // Ctrl+Alt
     public uint ClaudeDenyKey { get; set; } = 0x08;             // Backspace
+    /// <summary>The Claude page's pixel mascots and orbit Agents panel (off = the plain agent list).</summary>
+    public bool ClaudeMascotsEnabled { get; set; } = true;
+    /// <summary>Mascot size: "small", "normal" or "large".</summary>
+    public string ClaudeMascotSize { get; set; } = "normal";
+    /// <summary>How fast agents orbit the main ghost: "slow", "normal" or "fast".</summary>
+    public string ClaudeOrbitSpeed { get; set; } = "normal";
+    /// <summary>Agents travel round the orbit (off = they stay put, evenly spaced).</summary>
+    public bool ClaudeOrbitMotion { get; set; } = true;
+    /// <summary>Long agent tags scroll (off = cut with an ellipsis).</summary>
+    public bool ClaudeScrollingTags { get; set; } = true;
+    /// <summary>Mascot role per subagent name (its type, e.g. "db-migrator" → "Coder"); wins over the automatic mapping.</summary>
+    public Dictionary<string, string> ClaudeMascotRoles { get; set; } = new();
+    /// <summary>Minutes without any event before an idle main ghost falls asleep (1–60).</summary>
+    public int ClaudeMascotSleepMinutes { get; set; } = 5;
 
     // ---- Notifications + Quick actions page ----
     /// <summary>The notch's own Do Not Disturb: app notification pills are held back (they still go to the history).</summary>

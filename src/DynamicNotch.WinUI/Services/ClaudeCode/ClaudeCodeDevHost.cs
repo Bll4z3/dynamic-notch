@@ -242,9 +242,109 @@ public static class ClaudeCodeDevHost
         // Phase 4: permission prompts (risk, rules, answers, diff, queue, installer).
         PermissionChecks(Check);
 
+        // Mascots: subagent actions, roles, the main ghost's state, frame keys.
+        s = Send($"{{\"hook_event_name\":\"UserPromptSubmit\",{S},\"prompt\":\"mascots\"}}");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Agent\",\"tool_input\":{{\"description\":\"Find the page wiring\",\"subagent_type\":\"Explore\"}}}}");
+        s = Send($"{{\"hook_event_name\":\"SubagentStart\",{S},\"agent_id\":\"m1\",\"agent_type\":\"Explore\"}}");
+        Check("agent has no action before its first tool", s.Agents is [{ Action: null }], s.Agents?.FirstOrDefault()?.Action ?? "");
+        string stageBefore = s.Stage ?? "";
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"Read\",\"tool_input\":{{\"file_path\":\"C:\\\\x\\\\NotchPages.cs\"}},\"agent_id\":\"m1\",\"agent_type\":\"Explore\"}}");
+        Check("subagent's tool call is its action", s.Agents is [{ Action: "Reading NotchPages.cs" }], s.Agents?.FirstOrDefault()?.Action ?? "null");
+        Check("and leaves the main stage alone", (s.Stage ?? "") == stageBefore, s.Stage ?? "");
+        s = Send($"{{\"hook_event_name\":\"PreToolUse\",{S},\"tool_name\":\"TodoWrite\",\"tool_input\":{Todos("pending")},\"agent_id\":\"m1\"}}");
+        Check("a subagent's task-list call keeps its action", s.Agents is [{ Action: "Reading NotchPages.cs" }], s.Agents?.FirstOrDefault()?.Action ?? "null");
+        s = Send($"{{\"hook_event_name\":\"PostToolUseFailure\",{S},\"tool_name\":\"Bash\"}}");
+        Check("a failed tool is timed", s.ToolFailedAt is not null, "null");
+        MascotChecks(Check);
+
         sessions.Dispose();
         Console.WriteLine(failures == 0 ? "all checks passed" : $"{failures} check(s) failed");
         return failures == 0;
+    }
+
+    private static void MascotChecks(Action<string, bool, string> check)
+    {
+        void Role(string? type, string? desc, Mascots.MascotRole want, IReadOnlyDictionary<string, string>? overrides = null)
+        {
+            var got = MascotRoles.For(type, desc, overrides);
+            check($"role {type ?? "-"} / {desc ?? "-"} → {want}", got == want, got.ToString());
+        }
+        Role("Explore", "Check hook semantics", Mascots.MascotRole.Explorer);
+        Role("Plan", null, Mascots.MascotRole.Planner);
+        Role("general-purpose", "Fix the build", Mascots.MascotRole.General);
+        Role("researcher", null, Mascots.MascotRole.Researcher);
+        Role("code-reviewer", null, Mascots.MascotRole.Reviewer);
+        Role("qa-tester", null, Mascots.MascotRole.Tester);
+        Role("code-fixer", null, Mascots.MascotRole.Coder);
+        Role("api_builder", null, Mascots.MascotRole.Coder);
+        Role("helper", "Investigate the crash", Mascots.MascotRole.Researcher);
+        Role("helper", "Fix the failing test", Mascots.MascotRole.Coder);
+        Role("helper", "Search the codebase", Mascots.MascotRole.General);
+        Role("helper", "Audit the hooks", Mascots.MascotRole.Reviewer);
+        Role("db-migrator", "Fix the schema", Mascots.MascotRole.Tester, new Dictionary<string, string> { ["DB-Migrator"] = "tester" });
+        Role(null, null, Mascots.MascotRole.General);
+
+        var now = DateTime.UtcNow;
+        var sleep = TimeSpan.FromMinutes(5);
+        ClaudeSessionInfo Info(ClaudeSessionState st, string? tool = null, double changedAgo = 10, double eventAgo = 1, double? failedAgo = null) =>
+            new("s", null, "p", null, st, null, null, tool, 0, now.AddHours(-1), now.AddSeconds(-eventAgo),
+                StateChangedAt: now.AddSeconds(-changedAgo), ToolFailedAt: failedAgo is { } f ? now.AddSeconds(-f) : null);
+        void State(string what, ClaudeSessionInfo? s, Mascots.MascotState want)
+        {
+            var got = MascotStates.Resolve(s, now, sleep).State;
+            check($"main ghost: {what} → {want}", got == want, got.ToString());
+        }
+        State("Edit", Info(ClaudeSessionState.Working, "Edit"), Mascots.MascotState.Coding);
+        State("Bash", Info(ClaudeSessionState.Working, "Bash"), Mascots.MascotState.Coding);
+        State("Grep", Info(ClaudeSessionState.Working, "Grep"), Mascots.MascotState.Searching);
+        State("WebFetch", Info(ClaudeSessionState.Working, "WebFetch"), Mascots.MascotState.Searching);
+        State("between tools", Info(ClaudeSessionState.Working), Mascots.MascotState.Thinking);
+        State("an MCP tool", Info(ClaudeSessionState.Working, "mcp__x__y"), Mascots.MascotState.Thinking);
+        State("compacting", Info(ClaudeSessionState.Compacting), Mascots.MascotState.Thinking);
+        State("permission", Info(ClaudeSessionState.NeedsPermission, "Bash"), Mascots.MascotState.NeedsYou);
+        State("question", Info(ClaudeSessionState.NeedsInput, "AskUserQuestion"), Mascots.MascotState.NeedsYou);
+        State("just finished", Info(ClaudeSessionState.Finished, changedAgo: 1), Mascots.MascotState.Done);
+        State("finished 4 s ago", Info(ClaudeSessionState.Finished, changedAgo: 4, eventAgo: 4), Mascots.MascotState.Idle);
+        State("failed tool 1 s ago", Info(ClaudeSessionState.Working, "Edit", failedAgo: 1), Mascots.MascotState.Error);
+        State("failed tool 3 s ago", Info(ClaudeSessionState.Working, "Edit", failedAgo: 3), Mascots.MascotState.Coding);
+        State("failed turn", Info(ClaudeSessionState.Failed), Mascots.MascotState.Error);
+        State("idle 6 min", Info(ClaudeSessionState.Idle, eventAgo: 360), Mascots.MascotState.Sleeping);
+        State("working 6 min (a long command)", Info(ClaudeSessionState.Working, "Bash", eventAgo: 360), Mascots.MascotState.Coding);
+        State("no session", null, Mascots.MascotState.Sleeping);
+        var done = MascotStates.Resolve(Info(ClaudeSessionState.Finished, changedAgo: 1), now, sleep);
+        check("Done says when to look again", done.RecheckAt is { } r && Math.Abs((r - now).TotalSeconds - 2) < 0.01, done.RecheckAt?.ToString() ?? "null");
+
+        // Frame keys: equal keys paint equal pixels, and a key repeats after its period.
+        var a = new Mascots.PixelCanvas(22, 20);
+        var b = new Mascots.PixelCanvas(22, 20);
+        bool same = true, repeats = true;
+        for (int t = 0; t < 432; t++)
+        {
+            foreach (Mascots.MascotState st in Enum.GetValues<Mascots.MascotState>())
+            {
+                var k1 = Mascots.MascotPainter.StateKey(st, t);
+                var k2 = Mascots.MascotPainter.StateKey(st, t + 15120); // 15120 = LCM of every state period (40, 24, 216, 16, 8) and the blink's 28
+                Mascots.MascotPainter.Paint(k1, a);
+                Mascots.MascotPainter.Paint(k2, b);
+                if (k1 == k2 && !a.Px.AsSpan().SequenceEqual(b.Px)) same = false;
+                if (k1 != k2 && st != Mascots.MascotState.Searching) repeats = false; // the lens follows sin(t/3): not periodic
+            }
+            foreach (Mascots.MascotRole ro in Enum.GetValues<Mascots.MascotRole>())
+                if (Mascots.MascotPainter.RoleKey(ro, t, 4, false, 22, 20) != Mascots.MascotPainter.RoleKey(ro, t + 216, 4, false, 22, 20)) repeats = false;
+        }
+        check("equal frame keys paint equal frames", same, "different pixels");
+        check("frame keys repeat after their period", repeats, "a key changed");
+        check("frame cache stays small (Coder ≤ 432 frames)", Enumerable.Range(0, 2000).Select(t => Mascots.MascotPainter.OrbitRoleKey(Mascots.MascotRole.Coder, t, 3)).Distinct().Count() <= 432, "too many");
+
+        // Easing: CSS transitions retarget from where they are and shorten a reversal.
+        var tr = new Mascots.CssTransition(330, 0.8, Mascots.MascotEasing.Out);
+        tr.Set(180, 0);
+        double mid = tr.Value(0.2);
+        check("a transition moves", mid < 330 && mid > 180, mid.ToString("0.0"));
+        tr.Set(330, 0.2);
+        check("a reversal starts where it was", Math.Abs(tr.Value(0.2) - mid) < 0.001, tr.Value(0.2).ToString("0.0"));
+        check("and is shortened", !tr.Running(0.2 + 0.8) && tr.Running(0.25), "same length");
+        check("cubic-bezier(.22,1,.36,1) at 0.5", Math.Abs(Mascots.MascotEasing.Out.Ease(0.5) - 0.961) < 0.01, Mascots.MascotEasing.Out.Ease(0.5).ToString("0.000"));
     }
 
     private static void PermissionChecks(Action<string, bool, string> check)

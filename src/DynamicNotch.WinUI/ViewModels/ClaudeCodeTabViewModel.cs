@@ -111,6 +111,60 @@ public sealed class ClaudeCodeTabViewModel : ObservableObject
         }
     }
 
+    // ---- Mascots (the Claude page's Agents panel) ----
+    public bool MascotsEnabled
+    {
+        get => _settings.Current.ClaudeMascotsEnabled;
+        set { if (value == MascotsEnabled) return; _settings.Update(s => s.ClaudeMascotsEnabled = value); OnPropertyChanged(); }
+    }
+
+    /// <summary>"small", "normal" or "large".</summary>
+    public string MascotSize
+    {
+        get => _settings.Current.ClaudeMascotSize;
+        set { if (value == MascotSize) return; _settings.Update(s => s.ClaudeMascotSize = value); OnPropertyChanged(); }
+    }
+
+    /// <summary>"slow", "normal" or "fast".</summary>
+    public string OrbitSpeed
+    {
+        get => _settings.Current.ClaudeOrbitSpeed;
+        set { if (value == OrbitSpeed) return; _settings.Update(s => s.ClaudeOrbitSpeed = value); OnPropertyChanged(); }
+    }
+
+    public bool OrbitMotion
+    {
+        get => _settings.Current.ClaudeOrbitMotion;
+        set { if (value == OrbitMotion) return; _settings.Update(s => s.ClaudeOrbitMotion = value); OnPropertyChanged(); }
+    }
+
+    public bool ScrollingTags
+    {
+        get => _settings.Current.ClaudeScrollingTags;
+        set { if (value == ScrollingTags) return; _settings.Update(s => s.ClaudeScrollingTags = value); OnPropertyChanged(); }
+    }
+
+    public int SleepMinutes
+    {
+        get => _settings.Current.ClaudeMascotSleepMinutes;
+        set { value = Math.Clamp(value, 1, 60); if (value == SleepMinutes) return; _settings.Update(s => s.ClaudeMascotSleepMinutes = value); OnPropertyChanged(); }
+    }
+
+    /// <summary>Role overrides (agent name → role), in the order they were added.</summary>
+    public IReadOnlyList<(string Name, string Role)> RoleOverrides =>
+        _settings.Current.ClaudeMascotRoles.Select(p => (p.Key, p.Value)).ToList();
+
+    /// <summary>Replaces the role overrides (empty names are dropped; a later duplicate wins).</summary>
+    public void SetRoleOverrides(IEnumerable<(string Name, string Role)> rows)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, role) in rows)
+            if (!string.IsNullOrWhiteSpace(name) && MascotRoles.Parse(role) is { } r) map[name.Trim()] = r.ToString();
+        var current = _settings.Current.ClaudeMascotRoles;
+        if (current.Count == map.Count && current.All(p => map.TryGetValue(p.Key, out var v) && v == p.Value)) return;
+        _settings.Update(s => s.ClaudeMascotRoles = new Dictionary<string, string>(map));
+    }
+
     // ---- Permission prompts ----
     public bool PromptsEnabled
     {

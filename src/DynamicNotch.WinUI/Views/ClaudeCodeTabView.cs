@@ -101,6 +101,33 @@ internal sealed class ClaudeCodeTabView : Grid
         page.Children.Add(SettingsUi.ToggleRow("Stop button",
             "\"Stop after this step\" on the Claude page ends a session's turn before its next step (not mid-reply, and not while it waits for your permission)",
             () => vm.StopEnabled, v => vm.StopEnabled = v, vm, nameof(vm.StopEnabled)));
+        page.Children.Add(SettingsUi.RowDivider());
+        page.Children.Add(SettingsUi.ToggleRow("Show mascots",
+            "A pixel ghost for the session and one for each subagent, orbiting it in the Agents panel. Off shows the plain list of agents",
+            () => vm.MascotsEnabled, v => vm.MascotsEnabled = v, vm, nameof(vm.MascotsEnabled)));
+        page.Children.Add(SettingsUi.RowDivider());
+        page.Children.Add(SegmentRow("Mascot size", "How big the ghosts are drawn (they stay pixel-sharp)",
+            new[] { ("small", "Small"), ("normal", "Normal"), ("large", "Large") }, vm.MascotSize, v => vm.MascotSize = v));
+        page.Children.Add(SettingsUi.RowDivider());
+        page.Children.Add(SegmentRow("Orbit speed", "How fast subagents travel round the session's ghost",
+            new[] { ("slow", "Slow"), ("normal", "Normal"), ("fast", "Fast") }, vm.OrbitSpeed, v => vm.OrbitSpeed = v));
+        page.Children.Add(SettingsUi.RowDivider());
+        page.Children.Add(SettingsUi.ToggleRow("Orbit motion",
+            "Subagents travel round the orbit. Off keeps them still, evenly spaced (they still arrive and leave)",
+            () => vm.OrbitMotion, v => vm.OrbitMotion = v, vm, nameof(vm.OrbitMotion)));
+        page.Children.Add(SettingsUi.RowDivider());
+        page.Children.Add(SettingsUi.ToggleRow("Scrolling tags",
+            "A long action under a subagent scrolls to its end and back. Off cuts it with \"…\"",
+            () => vm.ScrollingTags, v => vm.ScrollingTags = v, vm, nameof(vm.ScrollingTags)));
+        page.Children.Add(SettingsUi.RowDivider());
+        var sleep = new ValueSlider("Falls asleep after", 1, 60, 1, v => $"{v:0} min",
+            "The session's ghost dozes off when nothing has happened for this long") { Margin = new Thickness(0, Theme.S1, 0, Theme.S1) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sleep, "Falls asleep after");
+        sleep.SetValue(vm.SleepMinutes, animate: false);
+        sleep.Changed += (v, _) => vm.SleepMinutes = (int)Math.Round(v);
+        page.Children.Add(sleep);
+        page.Children.Add(SettingsUi.RowDivider());
+        page.Children.Add(RoleOverrides(vm));
         var pageNote = Caption("The page lists every open session's tasks, agents and context use. Add, move or hide it in Settings ▸ Layout.");
         pageNote.Margin = new Thickness(0, Theme.S1, 0, Theme.S1);
         page.Children.Add(pageNote);
@@ -358,6 +385,76 @@ internal sealed class ClaudeCodeTabView : Grid
     }
 
     private static Microsoft.UI.Xaml.Media.Brush Kind(int kind) => kind switch { 1 => Theme.SuccessBrush, -1 => Theme.DangerBrush, _ => Theme.SecondaryText };
+
+    /// <summary>A title, a caption and a segmented choice.</summary>
+    private static FrameworkElement SegmentRow(string title, string caption, (string id, string label)[] options, string value, Action<string> set)
+    {
+        var box = new StackPanel();
+        box.Children.Add(new TextBlock
+        {
+            Text = title, Style = SettingsUi.StyleOf("BaseText"), FontFamily = Theme.FontSemiBold, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, Theme.S1, 0, 0),
+        });
+        var text = Caption(caption);
+        text.Margin = Theme.GapTopS1;
+        box.Children.Add(text);
+        var seg = new Segmented(options) { Margin = new Thickness(0, Theme.S2, 0, Theme.S1), Value = value };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(seg, title);
+        seg.Selected += v => set(v);
+        box.Children.Add(seg);
+        return box;
+    }
+
+    /// <summary>The role overrides: one row per agent name (name box, role list, remove), and Add.</summary>
+    private static FrameworkElement RoleOverrides(ClaudeCodeTabViewModel vm)
+    {
+        var box = new StackPanel();
+        box.Children.Add(new TextBlock
+        {
+            Text = "Agent roles", Style = SettingsUi.StyleOf("BaseText"), FontFamily = Theme.FontSemiBold, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, Theme.S1, 0, 0),
+        });
+        var note = Caption("Each subagent's outfit is picked from its name and task (Explore → Explorer, Plan → Planner, \"test\" → Tester…). " +
+            "Give an agent's name (its type, e.g. db-migrator) a fixed role here.");
+        note.Margin = Theme.GapTopS1;
+        box.Children.Add(note);
+        var rows = new StackPanel { Spacing = Theme.S1, Margin = new Thickness(0, Theme.S2, 0, 0) };
+        box.Children.Add(rows);
+        var roleNames = Enum.GetNames<DynamicNotch.Mascots.MascotRole>();
+        var entries = new List<(TextBox Name, ComboBox Role)>();
+        void Save() => vm.SetRoleOverrides(entries.Select(e => (e.Name.Text, (e.Role.SelectedItem as string) ?? "")));
+        void AddRow(string name, string role)
+        {
+            var g = new Grid { ColumnSpacing = Theme.S2 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var nameBox = new TextBox
+            {
+                PlaceholderText = "Agent name", Text = name, FontSize = Theme.FontBody, Height = Theme.SettingsFieldHeight,
+                Padding = Theme.SettingsFieldPadding, VerticalContentAlignment = VerticalAlignment.Center,
+            };
+            var roleBox = new ComboBox { ItemsSource = roleNames, SelectedItem = roleNames.FirstOrDefault(r => r.Equals(role, StringComparison.OrdinalIgnoreCase)) ?? roleNames[^1], HorizontalAlignment = HorizontalAlignment.Stretch, Height = Theme.SettingsFieldHeight };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(roleBox, "Role");
+            var remove = new PillButton(Icons.Close, "", quiet: true) { Compact = true, VerticalAlignment = VerticalAlignment.Center, Tooltip = "Remove" };
+            Grid.SetColumn(roleBox, 1);
+            Grid.SetColumn(remove, 2);
+            g.Children.Add(nameBox);
+            g.Children.Add(roleBox);
+            g.Children.Add(remove);
+            var entry = (nameBox, roleBox);
+            entries.Add(entry);
+            rows.Children.Add(g);
+            nameBox.LostFocus += (_, _) => Save();
+            roleBox.SelectionChanged += (_, _) => Save();
+            remove.Click += () => { entries.Remove(entry); rows.Children.Remove(g); Save(); };
+        }
+        foreach (var (name, role) in vm.RoleOverrides) AddRow(name, role);
+        var add = new PillButton(Icons.Plus, "Add a role", quiet: true) { Compact = true, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, Theme.S2, 0, Theme.S1) };
+        add.Click += () => AddRow("", "General");
+        box.Children.Add(add);
+        return box;
+    }
 
     private static TextBlock Caption(string text) => new()
     {

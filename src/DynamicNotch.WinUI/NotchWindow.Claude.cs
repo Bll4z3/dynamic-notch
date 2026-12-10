@@ -66,7 +66,8 @@ public sealed partial class NotchWindow
         _claudeExpiry = OneShot(q, 1000, RefreshClaude);
         _claudeDwell = OneShot(q, ClaudeMotion.StageDwellMs, RefreshClaude);
         ClaudeMotion.Apply(Vm.Settings.Current);
-        Vm.Settings.Changed += () => ClaudeMotion.Apply(Vm.Settings.Current);
+        Mascots.MascotMotion.Apply(Vm.Settings.Current);
+        Vm.Settings.Changed += () => { ClaudeMotion.Apply(Vm.Settings.Current); Mascots.MascotMotion.Apply(Vm.Settings.Current); };
         Vm.Settings.Changed += RefreshClaude;
     }
 
@@ -381,6 +382,15 @@ public sealed partial class NotchWindow
             await Task.Delay(1500);
             if (which == "stress") { await Stress(); return; }
             if (which == "page") { await ClaudePageDemoAsync(sessions); return; }
+            if (which is "mascots" or "mascots-stress")
+            {
+                // The Claude page's mascots: every main state and agent role (with --open claude), or rapid events.
+                var demo = new ClaudeMascotDemo(sessions);
+                Vm.Claude.DemoSleepAfter = TimeSpan.FromSeconds(6);
+                try { if (which == "mascots") await demo.TourAsync(); else await demo.StressAsync(); }
+                finally { demo.StopChatter(); Vm.Claude.DemoSleepAfter = null; }
+                return;
+            }
             if (which.StartsWith("prompts")) { ClaudePromptsDemo(which.Length > 8 ? which[8..] : null); return; }
             if (which.StartsWith("questions")) { ClaudePromptsDemo(which.Length > 10 ? which[10..] : null, questions: true); return; }
             string[] runs = which switch

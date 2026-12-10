@@ -105,6 +105,24 @@ public sealed class ClaudePageViewModel
         s is { State: ClaudeSessionState.Working or ClaudeSessionState.Compacting, StopRequested: false }
         && _settings.Current.ClaudeStopEnabled && (IsDemo || HooksCurrent);
 
+    /// <summary>The page sits in the header pop-up (too short for the orbit panel: it keeps the plain agent list).</summary>
+    public bool InPopup
+    {
+        get => _inPopup;
+        set { if (_inPopup == value) return; _inPopup = value; Raise(); }
+    }
+    private bool _inPopup;
+
+    /// <summary>The Agents panel shows mascots (Settings ▸ Claude Code ▸ Show mascots), except in the header pop-up.</summary>
+    public bool MascotsOn => _settings.Current.ClaudeMascotsEnabled && !_inPopup;
+
+    public TimeSpan MascotSleepAfter => DemoSleepAfter ?? TimeSpan.FromMinutes(Math.Clamp(_settings.Current.ClaudeMascotSleepMinutes, 1, 60));
+
+    /// <summary>Dev (the mascot demos): a short sleep timeout so Sleeping shows within the run.</summary>
+    public TimeSpan? DemoSleepAfter { get; set; }
+
+    public IReadOnlyDictionary<string, string> MascotRoles => _settings.Current.ClaudeMascotRoles;
+
     private bool? _hooksCurrent;
     private DateTime _hooksCheckedAt;
 

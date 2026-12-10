@@ -22,6 +22,7 @@ public partial class App : Application
     private DispatcherQueueTimer? _devToggle;
     private DispatcherQueueTimer? _devActivity;
     private DispatcherQueueTimer? _devCharge;
+    private Window? _lab;
 
     public App(string[] args)
     {
@@ -80,6 +81,17 @@ public partial class App : Application
         theme.ApplySaved();
         Styles.Register(Resources);
         Anim.RefreshSystemSetting();
+
+        // Dev: `--mascot-lab [tour|stress|three]` opens the mascot lab alone (no notch, no tray; see MascotLabWindow).
+        if (_args.Contains("--mascot-lab", StringComparer.OrdinalIgnoreCase))
+        {
+            Mascots.MascotMotion.Apply(settings.Current);
+            Mascots.MascotMotion.DevStatic = _args.Contains("--static", StringComparer.OrdinalIgnoreCase);
+            Mascots.MascotMotion.DevLow = _args.Contains("--low", StringComparer.OrdinalIgnoreCase);
+            _lab = new Views.MascotLabWindow(settings, _args);
+            _lab.Activate();
+            return;
+        }
 
         var media = Track(new MediaService());
         var clipboard = Track(new ClipboardService());

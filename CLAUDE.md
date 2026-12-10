@@ -74,6 +74,19 @@
   only while their surface is on screen. Test: `--claude-demo stress` (rapid updates and interruptions) and
   `--open claude --claude-demo prompts-auto` (answers Allow, Deny, Allow by itself to show the confirms). The closed
   strip doesn't show while a maximised window is in front; captures need the desktop or a normal window behind.
+- Mascots (the Claude page's Agents panel): `docs/mascot/nib-mascot-spec.html` is the source of truth (sprites, colours,
+  layout, timings, easing), ported 1:1. Sprite engine in `Views/Mascot/` (namespace `DynamicNotch.Mascots`):
+  `MascotData` + `MascotPainter` (pure, frames keyed by `MascotFrameKey`), `MascotFrameCache` (baked nearest-neighbour
+  surfaces), `MascotClock` (shared 8 fps tick), `MascotVisual` / `MascotSprite` (reusable), `MascotEasing`
+  (`CssTransition` = CSS transitions incl. reversal shortening), every number in `MascotMotion`. The panel is
+  `Views/ClaudeAgentsPanel.cs` (the spec's `loop()` on `CompositionTarget.Rendering`, only while the page is visible) +
+  `Views/ClaudeAgentTag.cs`; it makes the Claude page taller (`ClaudePage.TargetExtraHeight` → `ExpandedTarget`), the
+  pager page grows below like Lyrics/Spotify. Data: `MascotStates` (main ghost state), `MascotRoles`, subagent
+  `PreToolUse` → `ClaudeAgentInfo.Action`, `ClaudeSessionInfo.ToolFailedAt`. Settings `ClaudeMascots*`,
+  `ClaudeOrbit*`, `ClaudeScrollingTags`. Test: `--claude-hooks-selftest`; `--mascot-dump <dir>` +
+  `scripts/mascot-spec-hashes.js` (run on the spec page) + `scripts/mascot-compare.ps1` (pixel check, must match);
+  `--mascot-lab [tour|stress|transitions|alloc] [--static] [--low]` (galleries + the real page on a fake session,
+  runs beside the notch); `--open claude --claude-demo mascots|mascots-stress` in the notch.
 
 ## Notch Link (PC ↔ phone link)
 

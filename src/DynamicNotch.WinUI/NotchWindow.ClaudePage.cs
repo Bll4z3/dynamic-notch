@@ -1,4 +1,5 @@
 using DynamicNotch.ClaudeCode;
+using DynamicNotch.Design;
 using DynamicNotch.Services;
 using DynamicNotch.ViewModels;
 using Microsoft.UI.Xaml;
@@ -20,6 +21,8 @@ public sealed partial class NotchWindow
     private void BuildClaudePage()
     {
         Vm.Claude.Picked += id => { _claudeManualId = id; RefreshClaude(); };
+        // The mascot panel grows and shrinks the Claude page: the notch follows on its own spring.
+        _frame.Claude.TargetExtraChanged += () => { if (_state != NotchState.Collapsed && ClaudePageTall) ApplyTargets(); };
         NotchRoot.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(ClaudeWheel), handledEventsToo: false);
     }
 
@@ -38,6 +41,12 @@ public sealed partial class NotchWindow
         bool onPage = Vm.CurrentPage == PageId.Claude && Vm.Overlay == NotchOverlay.None && !_frame.Popup.IsOpen;
         Vm.Claude.IsVisible = OpenAndSettled && (onPage || _frame.Popup.Current == PageId.Claude);
     }
+
+    /// <summary>The Claude page is the one showing in the notch (its height may follow the mascot panel).</summary>
+    private bool ClaudePageTall => Vm.CurrentPage == PageId.Claude && !Vm.IsAskPage && !Vm.IsPaletteOpen && !_frame.Popup.IsOpen;
+
+    /// <summary>The open notch's height on the Claude page.</summary>
+    private double ClaudePageHeight => Theme.ExpandedHeight + _frame.Claude.TargetExtraHeight;
 
     /// <summary>A press on the closed notch while the Claude strip has it opens the notch on the Claude page.</summary>
     private void ClaudeClosedPress()
