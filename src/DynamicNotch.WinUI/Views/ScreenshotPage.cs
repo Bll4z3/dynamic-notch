@@ -145,6 +145,9 @@ public sealed class ScreenshotPage : Grid
         SoftShadow.Layout(shadow, new Vector2((float)Theme.ShotPreviewWidth, (float)Theme.ShotPreviewHeight));
         shadow.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.l, 0, 1) * 0.8", ("p", p)));
         ElementCompositionPreview.SetElementChildVisual(_previewShadowHost, shadow);
+        // Motion blur (Phase D): a pool layer on the preview while it drops in or dips on delete (Appear on d; its
+        // overshoot past 1 is sharp).
+        _drop.Changed += () => ItemBlur.Follow(_preview, _drop, BlurTerms.Item("p.d"), BlurTuning.Item, Theme.CornerRadiusSmall, ("p", p)); // blur
         var sv = ElementCompositionPreview.GetElementVisual(_previewShadowHost);
         sv.StartAnimation("Scale", Anim.Expr(c, "pv.Scale", ("pv", pv)));
         sv.StartAnimation("CenterPoint", Anim.Expr(c, "pv.CenterPoint", ("pv", pv)));

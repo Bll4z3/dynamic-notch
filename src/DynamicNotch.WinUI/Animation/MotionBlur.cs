@@ -35,7 +35,7 @@ public static class MotionBlur
     private static readonly Dictionary<Compositor, CompositionPropertySet> Sets = new();
     private static readonly Dictionary<(Compositor, bool, bool), CompositionEffectFactory> Factories = new();
     private static readonly Dictionary<Compositor, BlurPool> Pools = new();
-    private static readonly List<WeakReference<BlurLayer>> Layers = new();
+    private static readonly List<WeakReference<IBlurSurface>> Layers = new();
 
     /// <summary>Dev (`--blur off|subtle|standard|strong`): overrides the saved setting for this session (never saved).</summary>
     public static string? DevOverride { get; set; }
@@ -141,7 +141,7 @@ public static class MotionBlur
         return p;
     }
 
-    internal static void Register(BlurLayer layer) => Layers.Add(new WeakReference<BlurLayer>(layer));
+    internal static void Register(IBlurSurface layer) => Layers.Add(new WeakReference<IBlurSurface>(layer));
 
     private static readonly string LogPath = Path.Combine(SettingsService.DataFolder, "logs", "blur.log");
 
@@ -242,6 +242,184 @@ public static class BlurTerms
 
     public static double ActivityValue(double act, double blocksAverage, double gate) =>
         Math.Max(BlurExpr.AppearValue(act), BlurExpr.AppearValue(blocksAverage) * gate);
+
+    /// <summary>
+    /// The music layer (Phase C): the lyrics morph's axes on <paramref name="morph"/> (px, py, ps: 1 at the old spots,
+    /// 0 settled), the lyrics panel's show on <paramref name="panel"/>.v, and the Spotify panel, playlist / queue and
+    /// details on <paramref name="spotify"/> (o, pn, l, q, d0–d2). Every one is a Between: each rests at 0 or 1, and the
+    /// layer covers content that may be at rest, so nothing here may blur at either end. Each axis counts on its own:
+    /// while one axis waits out its delay at 1 and the other moves, the blocks are moving.
+    /// </summary>
+    public static string Music(string morph, string panel, string spotify) =>
+        BlurExpr.Max(MusicInputs(morph, panel, spotify).Select(BlurExpr.Between).ToArray());
+
+    /// <summary>The values <see cref="Music"/> reads, in order.</summary>
+    public static string[] MusicInputs(string morph, string panel, string spotify) => new[]
+    {
+        $"{morph}.px", $"{morph}.py", $"{morph}.ps", $"{panel}.v",
+        $"{spotify}.o", $"{spotify}.pn", $"{spotify}.l", $"{spotify}.q", $"{spotify}.d0", $"{spotify}.d1", $"{spotify}.d2",
+    };
+
+    /// <summary>The same maths as <see cref="Music"/> over the inputs' values.</summary>
+    public static double MusicValue(params double[] inputs) => inputs.Length == 0 ? 0 : inputs.Max(BlurExpr.BetweenValue);
+
+    /// <summary>The track change on <c>{p}.t</c> (0 = the new song's first frame, 1 = landed): soft while it slides in.</summary>
+    public static string Track(string p) => BlurExpr.Appear($"{p}.t");
+    public static double TrackValue(double t) => BlurExpr.AppearValue(t);
+
+    /// <summary>
+    /// A crossfade between states (Phase D: Usage's three faders, Ask's idle ⇄ conversation): a Between over each one's
+    /// Opacity. Each rests at 0 or 1, so the body is sharp whichever state shows, and most blurred mid-fade.
+    /// </summary>
+    public static string Crossfade(IReadOnlyList<string> opacities) => BlurExpr.Max(opacities.Select(BlurExpr.Between).ToArray());
+    public static double CrossfadeValue(params double[] opacities) => opacities.Length == 0 ? 0 : opacities.Max(BlurExpr.BetweenValue);
+
+    /// <summary>A history row leaving or coming back (Phase D): a Between on its Opacity, so it peaks mid-fade. A row at
+    /// rest (shown, or gone) is sharp.</summary>
+    public static string Row(string opacity) => BlurExpr.Between(opacity);
+    public static double RowValue(double opacity) => BlurExpr.BetweenValue(opacity);
+
+    /// <summary>An item popping in or leaving (tiles, the hover preview, the screenshot, Ask turns, chat bubbles): an
+    /// Appear on its Opacity or show value; overshoot past 1 is sharp.</summary>
+    public static string Item(string x) => BlurExpr.Appear(x);
+    public static double ItemValue(double x) => BlurExpr.AppearValue(x);
+}
+
+/// <summary>Where a layer that changes its area per motion should draw (pure maths, for the selftest too).</summary>
+public static class BlurArea
+{
+    /// <summary>The smallest rectangle holding both (<paramref name="current"/> null: just <paramref name="add"/>).</summary>
+    public static Windows.Foundation.Rect Union(Windows.Foundation.Rect? current, Windows.Foundation.Rect add)
+    {
+        if (current is not { } a || a.Width <= 0 || a.Height <= 0) return add;
+        if (add.Width <= 0 || add.Height <= 0) return a;
+        double l = Math.Min(a.Left, add.Left), t = Math.Min(a.Top, add.Top);
+        double r = Math.Max(a.Right, add.Right), b = Math.Max(a.Bottom, add.Bottom);
+        return new Windows.Foundation.Rect(l, t, r - l, b - t);
+    }
+}
+
+/// <summary>Anything blur shows while something moves: hidden at once when blur turns off.</summary>
+internal interface IBlurSurface
+{
+    void Hide();
+}
+
+/// <summary>
+/// The show / hide timing every blur surface shares: shown while armed, hidden by one timer once the last arm's time
+/// (+ <see cref="BlurTuning.Slack"/>) has passed. A later arm can only extend it. Nothing ticks per frame.
+/// </summary>
+internal sealed class BlurClock
+{
+    private readonly Action _expired;
+    private DispatcherQueueTimer? _timer;
+    private double _until, _shownAt;
+
+    public BlurClock(Action expired) => _expired = expired;
+
+    public bool Running { get; private set; }
+
+    public void Start(double seconds)
+    {
+        double now = SpringModel.Now, until = now + Math.Max(0, seconds) + BlurTuning.Slack;
+        if (!Running)
+        {
+            Running = true;
+            _shownAt = now;
+            _until = until;
+        }
+        else _until = Math.Max(_until, until);
+        Schedule();
+    }
+
+    /// <summary>Stops the timer; returns how long it ran (ms, 0 if it wasn't running).</summary>
+    public double Stop()
+    {
+        _timer?.Stop();
+        bool was = Running;
+        Running = false;
+        return was ? (SpringModel.Now - _shownAt) * 1000 : 0;
+    }
+
+    private void Schedule()
+    {
+        if (_timer == null)
+        {
+            _timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _timer.IsRepeating = false;
+            _timer.Tick += (_, _) =>
+            {
+                _timer.Stop();
+                if (SpringModel.Now + 0.002 < _until) Schedule();
+                else _expired();
+            };
+        }
+        _timer.Stop();
+        _timer.Interval = TimeSpan.FromSeconds(Math.Max(0.001, _until - SpringModel.Now));
+        _timer.Start();
+    }
+}
+
+/// <summary>
+/// Pre-built visuals that only show while something moves (technique B / C: soft text copies, a baked blurred cover).
+/// Their look is bound once by expression; this only toggles IsVisible, like a <see cref="BlurLayer"/>. No backdrop.
+/// </summary>
+public sealed class BlurCopies : IBlurSurface
+{
+    private readonly List<Microsoft.UI.Composition.Visual> _visuals = new();
+    private readonly BlurClock _clock;
+
+    public BlurCopies(string name)
+    {
+        Name = name;
+        _clock = new BlurClock(Hide);
+        MotionBlur.Register(this);
+    }
+
+    public string Name { get; }
+    public bool IsShown { get; private set; }
+    /// <summary>Raised just before the copies show (e.g. to refresh a colour).</summary>
+    public event Action? Showing;
+
+    public void Add(Microsoft.UI.Composition.Visual v)
+    {
+        v.IsVisible = IsShown;
+        _visuals.Add(v);
+    }
+
+    /// <summary>Shows the copies for <paramref name="seconds"/> (+ slack). No-op when blur is off or none are built.</summary>
+    public void Arm(double seconds)
+    {
+        if (!MotionBlur.Enabled || _visuals.Count == 0) return;
+        if (!IsShown)
+        {
+            IsShown = true;
+            Showing?.Invoke();
+            foreach (var v in _visuals) v.IsVisible = true;
+            MotionBlur.Log($"show {Name} ({seconds * 1000:0} ms)");
+        }
+        _clock.Start(seconds);
+    }
+
+    /// <summary>Shows the copies whenever <paramref name="spring"/> starts moving, until it settles.</summary>
+    public void Follow(CompSpring spring, Func<bool>? when = null)
+    {
+        spring.Changed += () =>
+        {
+            if (when != null && !when()) return;
+            double d = spring.Model.RemainingDuration;
+            if (d > 0.001) Arm(d);
+        };
+    }
+
+    public void Hide()
+    {
+        double ms = _clock.Stop();
+        if (!IsShown) return;
+        IsShown = false;
+        foreach (var v in _visuals) v.IsVisible = false;
+        MotionBlur.Log($"hide {Name} after {ms:0} ms");
+    }
 }
 
 /// <summary>
@@ -275,6 +453,26 @@ public static class BlurTiming
         return tail;
     }
 
+    /// <summary>
+    /// The stretch of <paramref name="m"/>'s current trajectory (seconds from now) during which
+    /// <paramref name="amountOf"/>(its value) is at least <paramref name="floor"/> DIPs, or null if it never is. Read-only
+    /// (samples the spring's own closed form). A layer that fades in from that floor can be shown for just that stretch:
+    /// the fast part of a slide, not its slow start or its long settle tail.
+    /// </summary>
+    public static (double Start, double End)? Window(SpringModel m, Func<double, double> amountOf, double floor)
+    {
+        double now = SpringModel.Now, end = now + m.RemainingDuration;
+        const double step = 1.0 / 240;
+        double first = -1, last = -1;
+        for (double t = now; t <= end + step; t += step)
+            if (amountOf(m.ValueAt(t)) >= floor)
+            {
+                if (first < 0) first = t;
+                last = t;
+            }
+        return first < 0 ? null : (first - now, Math.Min(end, last + step) - now);
+    }
+
     /// <summary>Exit: the latest block's delay (as StaggerGroup.Hide: layered blocks leave in reverse) plus the fade out.</summary>
     public static double HideTail(IEnumerable<Block> blocks, double lastLayered)
     {
@@ -290,16 +488,18 @@ public static class BlurTiming
 /// compiled) and afterwards only shown and hidden; its expressions stay bound (cheap scalar maths), the blur itself is
 /// drawn only while the sprite is visible.
 /// </summary>
-public sealed class BlurLayer
+public sealed class BlurLayer : IBlurSurface
 {
     private readonly Compositor _c;
     private readonly bool _hard;
     private SpriteVisual? _sprite;
     private CompositionEffectBrush? _brush;
     private ContainerVisual? _host;
-    private DispatcherQueueTimer? _timer;
+    private readonly BlurClock _clock;
+    private DispatcherQueueTimer? _startTimer;
+    private double _startUntil;
+    private double _floor;
     private bool _failed;
-    private double _until, _shownAt;
     private string? _term;
     private double _radius;
     private (string name, CompositionObject obj)[] _refs = Array.Empty<(string, CompositionObject)>();
@@ -314,6 +514,7 @@ public sealed class BlurLayer
         _c = c;
         Name = name;
         _hard = hard;
+        _clock = new BlurClock(Hide);
         MotionBlur.Register(this);
     }
 
@@ -407,16 +608,50 @@ public sealed class BlurLayer
     {
         if (!MotionBlur.Enabled || _failed || _host == null || _term == null) return;
         if (!EnsureBuilt()) return;
-        double now = SpringModel.Now, until = now + Math.Max(0, seconds) + BlurTuning.Slack;
         if (!_sprite!.IsVisible)
         {
             _sprite.IsVisible = true;
-            _shownAt = now;
-            _until = until;
             MotionBlur.Log($"show {Name} ({seconds * 1000:0} ms)");
         }
-        else _until = Math.Max(_until, until);
-        Schedule();
+        _clock.Start(seconds);
+    }
+
+    /// <summary>
+    /// The sprite is invisible below <paramref name="floor"/> DIPs of blur and fades in over the next
+    /// <see cref="BlurTuning.Ramp"/>-plus-floor DIPs (default 0: it fades in from 0). With a floor the layer can be shown
+    /// only while its blur is at least that big (<see cref="ArmWindow"/>) without ever popping.
+    /// </summary>
+    public void SetOpacityFloor(double floor)
+    {
+        _floor = Math.Max(0, floor);
+        if (_sprite != null) Bind();
+    }
+
+    /// <summary>
+    /// Shows the layer from <paramref name="start"/> to <paramref name="end"/> seconds from now (e.g. a
+    /// <see cref="BlurTiming.Window"/>): at once if it starts now, else by one timer. A later call can only extend the
+    /// shown time; a pending start is replaced.
+    /// </summary>
+    public void ArmWindow(double start, double end)
+    {
+        if (!MotionBlur.Enabled || end <= start) return;
+        if (start <= BlurTuning.StartLead || IsShown) { Arm(end); return; }
+        double now = SpringModel.Now;
+        _startUntil = now + end;
+        if (_startTimer == null)
+        {
+            _startTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            _startTimer.IsRepeating = false;
+            _startTimer.Tick += (_, _) =>
+            {
+                _startTimer.Stop();
+                double left = _startUntil - SpringModel.Now;
+                if (left > 0.001) Arm(left);
+            };
+        }
+        _startTimer.Stop();
+        _startTimer.Interval = TimeSpan.FromSeconds(Math.Max(0.001, start - BlurTuning.StartLead));
+        _startTimer.Start();
     }
 
     /// <summary>Shows the layer whenever <paramref name="spring"/> starts moving, until it settles (+ <paramref name="extra"/> s).
@@ -432,56 +667,28 @@ public sealed class BlurLayer
     }
 
     /// <summary>
-    /// Leaves <paramref name="hole"/> (layer space) unblurred: the clip is a huge rectangle minus the hole, so only the
-    /// layer's own bounds limit the rest. <paramref name="offset"/> (a Vector2 expression) moves the hole, e.g. with a
-    /// page that slides under the layer. Replaces any other clip; <see cref="SetClip"/>(null) removes it.
+    /// Clips the layer to an axis-aligned rectangle (layer space). A rectangle clip is a plain scissor: unlike a path
+    /// (geometric) clip it costs no mask pass, which matters on a backdrop layer that redraws every frame while shown.
+    /// Replaces any other clip; <see cref="SetClip"/>(null) removes it.
     /// </summary>
-    public void ClipHole(Windows.Foundation.Rect hole, ExpressionAnimation? offset)
+    public void ClipRect(Windows.Foundation.Rect r)
     {
-        const float big = 100_000f;
-        using var b = new CanvasPathBuilder(CanvasDevice.GetSharedDevice());
-        b.SetFilledRegionDetermination(CanvasFilledRegionDetermination.Alternate);
-        void Rect(float l, float t, float r, float btm)
-        {
-            b.BeginFigure(new Vector2(l, t));
-            b.AddLine(new Vector2(r, t));
-            b.AddLine(new Vector2(r, btm));
-            b.AddLine(new Vector2(l, btm));
-            b.EndFigure(CanvasFigureLoop.Closed);
-        }
-        Rect(-big, -big, big, big);
-        Rect((float)hole.Left, (float)hole.Top, (float)hole.Right, (float)hole.Bottom);
-        var geo = _c.CreatePathGeometry(new CompositionPath(CanvasGeometry.CreatePath(b)));
-        var clip = _c.CreateGeometricClip(geo);
-        if (offset != null) clip.StartAnimation("Offset", offset);
+        var clip = _clip as RectangleClip ?? _c.CreateRectangleClip();
+        clip.Left = (float)r.Left;
+        clip.Top = (float)r.Top;
+        clip.Right = (float)r.Right;
+        clip.Bottom = (float)r.Bottom;
         SetClip(clip);
     }
 
     public void Hide()
     {
-        _timer?.Stop();
+        _startTimer?.Stop();
+        double ms = _clock.Stop();
         if (_sprite == null || !_sprite.IsVisible) return;
         _sprite.IsVisible = false;
-        MotionBlur.Log($"hide {Name} after {(SpringModel.Now - _shownAt) * 1000:0} ms");
+        MotionBlur.Log($"hide {Name} after {ms:0} ms");
         Hidden?.Invoke();
-    }
-
-    private void Schedule()
-    {
-        if (_timer == null)
-        {
-            _timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
-            _timer.IsRepeating = false;
-            _timer.Tick += (_, _) =>
-            {
-                _timer.Stop();
-                if (SpringModel.Now + 0.002 < _until) Schedule();
-                else Hide();
-            };
-        }
-        _timer.Stop();
-        _timer.Interval = TimeSpan.FromSeconds(Math.Max(0.001, _until - SpringModel.Now));
-        _timer.Start();
     }
 
     private bool EnsureBuilt()
@@ -526,8 +733,10 @@ public sealed class BlurLayer
         string amount = $"Min(Cap, MB.K * R * ({_term}))";
         var a = Expression(amount);
         _brush.Properties.StartAnimation("Blur.BlurAmount", a);
-        var o = Expression($"Clamp({amount} / Ramp, 0, 1)");
+        // Invisible below the floor, fully shown Ramp + floor DIPs above it (floor 0: the plain ramp in from 0).
+        var o = Expression($"Clamp(({amount} - Floor) / (Ramp + Floor), 0, 1)");
         o.SetScalarParameter("Ramp", (float)BlurTuning.Ramp);
+        o.SetScalarParameter("Floor", (float)_floor);
         _sprite.StartAnimation("Opacity", o);
     }
 
@@ -545,15 +754,17 @@ public sealed class BlurLayer
 /// <summary>
 /// A few pre-built item layers (<see cref="BlurTuning.PoolSize"/>) lent to single moving items: a new tile, a leaving
 /// row, the dropped screenshot, a chat bubble. The layer rides on the item (its child visual), so it moves, scales and
-/// fades with it; when every layer is busy the item simply stays sharp.
+/// fades with it, and it follows the item's size while lent; when every layer is busy the item simply stays sharp.
 /// </summary>
 public sealed class BlurPool
 {
     private sealed class Item
     {
         public required BlurLayer Layer;
-        public UIElement? Element;
+        public FrameworkElement? Element;
         public ContainerVisual? OwnHost;
+        public double Corner;
+        public SizeChangedEventHandler? OnSize;
     }
 
     private readonly Compositor _c;
@@ -572,13 +783,15 @@ public sealed class BlurPool
 
     /// <summary>
     /// Lends a layer to <paramref name="element"/> for <paramref name="seconds"/>. <paramref name="term"/> may read the
-    /// element's own visual as "e" (e.g. <c>BlurExpr.Appear("e.Opacity")</c>). Returns null (the item stays sharp) when
-    /// blur is off, the element isn't laid out, it already has a child visual we can't add to, or every layer is busy.
+    /// element's own visual as "e" (e.g. <c>BlurTerms.Item("e.Opacity")</c>). Returns null (the item stays sharp) when
+    /// blur is off, the element isn't in the tree or laid out, it already has a child visual we can't add to, or every
+    /// layer is busy.
     /// </summary>
     public BlurLayer? Rent(FrameworkElement element, string term, double radius, double seconds, double cornerRadius = 0,
                            params (string name, CompositionObject obj)[] refs)
     {
-        if (!MotionBlur.Enabled || element.ActualWidth <= 0 || element.ActualHeight <= 0) return null;
+        if (!MotionBlur.Enabled || element.XamlRoot == null || element.Visibility != Visibility.Visible
+            || element.ActualWidth <= 0 || element.ActualHeight <= 0) return null;
         var item = _items.FirstOrDefault(i => i.Element == element) ?? _items.FirstOrDefault(i => i.Element == null);
         if (item == null) { MotionBlur.Log("pool full: item stays sharp"); return null; }
         if (item.Element == null)
@@ -594,11 +807,11 @@ public sealed class BlurPool
             if (host == null) return null; // a child visual we can't draw over: leave it alone
             item.Element = element;
             item.Layer.Attach(host);
+            item.OnSize = (_, _) => Fit(item);
+            element.SizeChanged += item.OnSize;
         }
-        float pad = (float)BlurTuning.ItemPad;
-        var size = new Vector2((float)element.ActualWidth + 2 * pad, (float)element.ActualHeight + 2 * pad);
-        item.Layer.SetBounds(new Vector3(-pad, -pad, 0), size);
-        item.Layer.ClipRounded(Vector2.Zero, size, (float)cornerRadius + pad);
+        item.Corner = cornerRadius;
+        Fit(item);
         var all = new (string, CompositionObject)[refs.Length + 1];
         all[0] = ("e", ElementCompositionPreview.GetElementVisual(element));
         refs.CopyTo(all, 1);
@@ -608,13 +821,103 @@ public sealed class BlurPool
         return item.Layer;
     }
 
+    /// <summary>Sizes the lent layer to its item plus the pad (again whenever the item is laid out while it moves: a
+    /// card that gets new content as it pops, a row that wraps).</summary>
+    private static void Fit(Item item)
+    {
+        if (item.Element is not { } el) return;
+        float pad = (float)BlurTuning.ItemPad;
+        var size = new Vector2((float)Math.Max(0, el.ActualWidth) + 2 * pad, (float)Math.Max(0, el.ActualHeight) + 2 * pad);
+        item.Layer.SetBounds(new Vector3(-pad, -pad, 0), size);
+        item.Layer.ClipRounded(Vector2.Zero, size, (float)item.Corner + pad);
+    }
+
     private void Release(Item item)
     {
         item.Layer.Detach();
+        if (item.Element != null && item.OnSize != null) item.Element.SizeChanged -= item.OnSize;
         if (item.Element != null && item.OwnHost != null && item.OwnHost.Children.Count == 0
             && ElementCompositionPreview.GetElementChildVisual(item.Element) == item.OwnHost)
             ElementCompositionPreview.SetElementChildVisual(item.Element, null);
         item.Element = null;
         item.OwnHost = null;
+        item.OnSize = null;
+    }
+}
+
+/// <summary>
+/// Phase D: item blurs from the shared <see cref="BlurPool"/>. Each lends a layer to one moving item for as long as its
+/// spring runs. A start delay (a stagger, a cascade) is waited out first, so a layer is only held while its item really
+/// moves and a cascade passes the layers along. Only reads the springs.
+/// </summary>
+public static class ItemBlur
+{
+    /// <summary>Blurs <paramref name="element"/> while <paramref name="spring"/> runs (after its start delay), with
+    /// <paramref name="term"/> over "e" (the element's visual) and <paramref name="refs"/>.</summary>
+    public static void Follow(FrameworkElement element, CompSpring spring, string term, double radius, double corner = 0,
+                              params (string name, CompositionObject obj)[] refs)
+    {
+        if (!MotionBlur.Enabled) return;
+        double end = spring.Model.RemainingDuration, start = Math.Max(0, -spring.Model.Elapsed);
+        Lend(element, term, radius, start, end, corner, refs);
+    }
+
+    /// <summary>Blurs <paramref name="element"/> from <paramref name="start"/> to <paramref name="end"/> seconds from
+    /// now (by one timer when it starts later).</summary>
+    public static void Lend(FrameworkElement element, string term, double radius, double start, double end, double corner = 0,
+                            params (string name, CompositionObject obj)[] refs)
+    {
+        if (!MotionBlur.Enabled || end - start <= 0.001) return;
+        var c = ElementCompositionPreview.GetElementVisual(element).Compositor;
+        if (start <= BlurTuning.StartLead)
+        {
+            MotionBlur.Pool(c).Rent(element, term, radius, end, corner, refs);
+            return;
+        }
+        double until = SpringModel.Now + end;
+        var t = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        t.IsRepeating = false;
+        t.Interval = TimeSpan.FromSeconds(start - BlurTuning.StartLead);
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            double left = until - SpringModel.Now;
+            if (left > 0.001) MotionBlur.Pool(c).Rent(element, term, radius, left, corner, refs);
+        };
+        t.Start();
+    }
+
+    /// <summary>An item popping in (<see cref="Motions.PopIn"/>) or leaving on <paramref name="spring"/>, whose
+    /// Opacity follows it: soft while it fades (<see cref="BlurTerms.Item"/>).</summary>
+    public static void Appear(FrameworkElement element, CompSpring spring, double radius, double corner) =>
+        Follow(element, spring, BlurTerms.Item("e.Opacity"), radius, corner);
+
+    /// <summary>An item leaving with <see cref="Motions.Leave"/> (call it right after): that returns no spring, so its
+    /// time is worked out read-only from the same FadeOut preset, 1 → 0.</summary>
+    public static void Leave(FrameworkElement element, double radius, double corner) =>
+        Lend(element, BlurTerms.Item("e.Opacity"), radius, 0, BlurTiming.Settle(Motion.FadeOut, 1, 0), corner);
+}
+
+/// <summary>
+/// Phase D: one backdrop layer over a page's body (Usage's three states, Ask's idle ⇄ conversation), as the body's own
+/// child visual and sized to it. The caller says what it follows.
+/// </summary>
+public static class BodyBlur
+{
+    /// <summary>A layer over <paramref name="body"/> (which must have no child visual yet), driven by
+    /// <paramref name="term"/>. Hard border: it's a surface layer.</summary>
+    public static BlurLayer Over(FrameworkElement body, string name, string term, double radius,
+                                 params (string name, CompositionObject obj)[] refs)
+    {
+        var c = ElementCompositionPreview.GetElementVisual(body).Compositor;
+        var layer = new BlurLayer(c, name);
+        var host = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(body, host);
+        layer.Attach(host);
+        void Fit() => layer.SetBounds(Vector3.Zero, new Vector2((float)Math.Max(0, body.ActualWidth), (float)Math.Max(0, body.ActualHeight)));
+        body.SizeChanged += (_, _) => Fit();
+        Fit();
+        layer.Drive(term, radius, refs);
+        return layer;
     }
 }

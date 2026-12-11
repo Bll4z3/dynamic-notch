@@ -213,7 +213,7 @@ public sealed class ClipboardShelfPage : Grid
         var tile = new ClipTile(item);
         _clipTiles[item] = tile;
         _clipGrid.Children.Add(tile.Slot);
-        if (animate) tile.Slot.Loaded += (_, _) => Motions.PopIn(tile.Slot);
+        if (animate) tile.Slot.Loaded += (_, _) => ItemBlur.Appear(tile.Slot, Motions.PopIn(tile.Slot), BlurTuning.Item, Theme.CornerRadiusSmall); // blur: reads the pop-in spring
 
         tile.Tile.PointerEntered += (_, _) => OnTileEnter(tile);
         tile.Tile.PointerExited += (_, _) => OnTileLeave(tile);
@@ -361,7 +361,7 @@ public sealed class ClipboardShelfPage : Grid
 
         private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(ClipItemViewModel.IsLeaving) && Item.IsLeaving) { Motions.Leave(Slot); return; }
+            if (e.PropertyName == nameof(ClipItemViewModel.IsLeaving) && Item.IsLeaving) { Motions.Leave(Slot); ItemBlur.Leave(Slot, BlurTuning.Item, Theme.CornerRadiusSmall); return; } // blur
             if (e.PropertyName == nameof(ClipItemViewModel.PinGlyph)) _pin.Icon = Item.PinGlyph;
             Update();
         }
@@ -463,13 +463,13 @@ public sealed class ClipboardShelfPage : Grid
         }
         item.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(ShelfItemViewModel.IsLeaving) && item.IsLeaving) Motions.Leave(tile);
+            if (e.PropertyName == nameof(ShelfItemViewModel.IsLeaving) && item.IsLeaving) { Motions.Leave(tile); ItemBlur.Leave(tile, BlurTuning.Item, Theme.CornerRadius); } // blur
             else Refresh();
         };
         Refresh();
         _shelfTiles[item] = tile;
         _shelfGrid.Children.Add(tile);
-        if (animate) tile.Loaded += (_, _) => Motions.PopIn(tile);
+        if (animate) tile.Loaded += (_, _) => ItemBlur.Appear(tile, Motions.PopIn(tile), BlurTuning.Item, Theme.CornerRadius); // blur: reads the pop-in spring
     }
 
     // =========================================================================================

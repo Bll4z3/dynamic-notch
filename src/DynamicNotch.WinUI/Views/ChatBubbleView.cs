@@ -179,6 +179,7 @@ internal sealed class ChatBubbleView : StackPanel
         _p.InsertScalar("dy", 0);
         _p.InsertScalar("s0", 0.86f);
         _enter.SetTarget(0, Motion.FadeOut);
+        Blur();
         return PhoneMotion.Ms(170);
     }
 
@@ -262,6 +263,15 @@ internal sealed class ChatBubbleView : StackPanel
         _p.InsertScalar("s0", (float)(fromTyping ? PhoneMotion.FromTypingStartScale : PhoneMotion.ArriveStartScale));
         _enter.Snap(0);
         _enter.SetTarget(1, PhoneMotion.Arrive, delay.TotalSeconds);
+        Blur();
+    }
+
+    /// <summary>Motion blur (docs/BLUR-PLAN.md Phase D): a pool layer on the bubble while it arrives or leaves (after a
+    /// burst's delay; at most four at once, the rest stay sharp). Reads the entrance spring through the body's Opacity.</summary>
+    private void Blur()
+    {
+        double corner = Math.Max(Math.Max(_corners.TopLeft, _corners.TopRight), Math.Max(_corners.BottomLeft, _corners.BottomRight));
+        ItemBlur.Follow(_body, _enter, BlurTerms.Item("e.Opacity"), BlurTuning.Item, corner);
     }
 
     /// <summary>Bubbles grow from their tail corner: bottom-right for mine, bottom-left for the phone's.</summary>

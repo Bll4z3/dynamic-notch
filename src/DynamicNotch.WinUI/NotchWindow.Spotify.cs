@@ -38,6 +38,9 @@ public sealed partial class NotchWindow
     /// <summary>Dev (--spotify-panel search:…): puts the caret in the search box (in-window focus only, no foreground change).</summary>
     internal void DevFocusSpotifySearch() => _frame.Music.SpotifyPanel.FocusBox();
 
+    /// <summary>Dev (`--track-demo`, `--perf-all`): replays the media player's track-change slide (no media command).</summary>
+    internal void DevReplayTrackChange(int dir) => _frame.Music.DevReplayTrackChange(dir);
+
     /// <summary>Esc through the hook: steps back through the Spotify panel first. True when it handled the key.</summary>
     private bool EscapeClosesSpotify() => _state == NotchState.Expanded && Vm.IsMusicPage && _frame.Music.EscapeSpotify();
 }

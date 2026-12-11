@@ -94,32 +94,33 @@ internal static class MotionBlurSelfTest
             Check("between: full halfway", Near(BlurExpr.BetweenValue(0.5), 1));
             Check("between: sharp past an overshoot", BlurExpr.BetweenValue(1.08) == 0 && BlurExpr.BetweenValue(-0.05) == 0);
             Check("between: never negative / above 1", Samples().All(x => BlurExpr.BetweenValue(x) is >= 0 and <= 1));
-            Check("page: sharp on every page", Enumerable.Range(0, 12).All(p => BlurExpr.PageValue(p) == 0));
-            Check("page: full halfway between pages", Enumerable.Range(0, 11).All(p => Near(BlurExpr.PageValue(p + 0.5), 1)));
-            Check("page: symmetric", Near(BlurExpr.PageValue(2.3), BlurExpr.PageValue(2.7)));
-            Check("page: never negative / above 1", Samples().All(x => BlurExpr.PageValue(x * 6) is >= 0 and <= 1));
-
             // ---- Expression text: balanced and non-empty ----
             string[] texts =
             {
-                BlurExpr.Appear("N.Act"), BlurExpr.Between("p.v"), BlurExpr.Page("N"),
-                BlurExpr.Avg(new[] { "a.Opacity", "b.Opacity" }), BlurExpr.Max(BlurExpr.Page("N"), BlurExpr.Appear("e.Opacity")),
+                BlurExpr.Appear("N.Act"), BlurExpr.Between("p.v"), BlurExpr.Near("N", "AskIdx"),
+                BlurExpr.Avg(new[] { "a.Opacity", "b.Opacity" }), BlurExpr.Max(BlurExpr.Between("p.v"), BlurExpr.Appear("e.Opacity")),
             };
             Check("expressions have balanced brackets", texts.All(Balanced));
             Check("avg of nothing is 1 (an appear term reads it as sharp)", BlurExpr.Avg(Array.Empty<string>()) == "1");
             Check("max of nothing is 0", BlurExpr.Max() == "0");
+
+            Check("page: sharp on every page", Enumerable.Range(0, 12).All(p => BlurExpr.PageValue(p) == 0));
+            Check("page: full halfway between pages", Enumerable.Range(0, 11).All(p => Near(BlurExpr.PageValue(p + 0.5), 1)));
+            Check("page: symmetric", Near(BlurExpr.PageValue(2.3), BlurExpr.PageValue(2.7)));
+            Check("page: never negative / above 1", Samples().All(x => BlurExpr.PageValue(x * 6) is >= 0 and <= 1));
+            Check("page expression has balanced brackets", Balanced(BlurExpr.Page("N")));
 
             // ---- Phases 2-3: the pager term (entrance of the page's blocks, or the page slide) ----
             double PagerTerm(double page, params double[] blocks) =>
                 Math.Max(blocks.Length == 0 ? 0 : BlurExpr.AppearValue(blocks.Average()), BlurExpr.PageValue(page) * BlurTuning.Page / BlurTuning.Entrance);
             Check("pager: sharp on every page with the blocks shown", Enumerable.Range(0, 12).All(p => PagerTerm(p, 1, 1, 1) == 0));
             Check("pager: sharp past the blocks' overshoot", PagerTerm(2, 1.06, 1, 1.02) == 0);
-            Check("pager: blurred halfway between pages", PagerTerm(1.5, 1, 1) > 0);
             Check("pager: page slide peaks at the Page radius", Near(BlurExpr.Amount(1, BlurTuning.Entrance, PagerTerm(0.5, 1)), BlurTuning.Page));
             Check("pager: fully blurred with the blocks hidden", Near(PagerTerm(3, 0, 0), 1));
             Check("pager: a page without blocks only blurs while sliding", PagerTerm(4) == 0 && PagerTerm(4.5) > 0);
+            Check("pager slide: the floor is under the subtle peak", BlurTuning.SlideFloor < BlurTuning.Page * BlurTuning.Subtle);
 
-            // ---- Phase A: the overlay layer (Ask / palette) and the pager's slide next to them ----
+            // ---- Phase A: the overlay layer (Ask / palette) ----
             // OverlayValue(page, askIdx, palIdx, askOv, palOv, frameOpen); -100 = not a page.
             double Ov(double page, double askIdx = -100, double palIdx = -100, double askOv = 0, double palOv = 0, double open = 1) =>
                 BlurTerms.OverlayValue(page, askIdx, palIdx, askOv, palOv, open);
@@ -150,6 +151,48 @@ internal static class MotionBlurSelfTest
             Check("activity: never negative / above 1", Samples().All(x => BlurTerms.ActivityValue(x, 1 - x, 1) is >= 0 and <= 1));
             Check("activity expression has balanced brackets", Balanced(BlurTerms.Activity("N", new[] { "b0.Opacity", "b1.Opacity", "b2.Opacity" }, "G.Blk")));
 
+            // ---- Phase C: the music layer (lyrics morph, Spotify panel) and the track change ----
+            int musicInputs = BlurTerms.MusicInputs("M", "P", "S").Length;
+            bool AllRests(int i, double[] xs) => i == xs.Length ? BlurTerms.MusicValue(xs) == 0
+                : new[] { 0.0, 1.0 }.All(v => { xs[i] = v; return AllRests(i + 1, xs); });
+            Check("music: sharp at every rest combination", AllRests(0, new double[musicInputs]));
+            Check("music: sharp past an overshoot", BlurTerms.MusicValue(1.06, -0.04, 0, 1, 1.02, 0, 0, 0, 0, 0, 0) == 0);
+            Check("music: full halfway on any one input", Enumerable.Range(0, musicInputs).All(i =>
+                Near(BlurTerms.MusicValue(Enumerable.Range(0, musicInputs).Select(j => j == i ? 0.5 : 0.0).ToArray()), 1)));
+            // Opening lyrics: py leads while px waits at 1 (its delay); the blocks are moving, so it must blur.
+            Check("music: blurred while the lead axis moves and the other waits", BlurTerms.MusicValue(1, 0.5, 0.5, 0) > 0.9);
+            Check("music: never negative / above 1", Samples().All(x => BlurTerms.MusicValue(x, 1 - x, x) is >= 0 and <= 1));
+            Check("music expression has balanced brackets", Balanced(BlurTerms.Music("M", "P", "S")));
+            Check("music expression reads every input", BlurTerms.MusicInputs("M", "P", "S").All(BlurTerms.Music("M", "P", "S").Contains));
+            Check("track: sharp once landed (and past its overshoot)", BlurTerms.TrackValue(1) == 0 && BlurTerms.TrackValue(1.05) == 0);
+            Check("track: soft on the new song's first frame", BlurTerms.TrackValue(0) == 1);
+            Check("track expression has balanced brackets", Balanced(BlurTerms.Track("p")));
+            Check("soft text: the dimmer is 1 at rest", Near(1 - BlurTuning.SoftTextDim * BlurTerms.TrackValue(1), 1));
+            Check("soft text: radius stays under the cap at strong", BlurExpr.Amount(BlurTuning.Strong, BlurTuning.SoftTextBase + BlurTuning.SoftTextPerPt * 40, 1) <= BlurTuning.Cap);
+            // ---- Phase D: item and body terms ----
+            Check("item: sharp once in (and past its overshoot)", BlurTerms.ItemValue(1) == 0 && BlurTerms.ItemValue(1.08) == 0);
+            Check("item: full while hidden", BlurTerms.ItemValue(0) == 1);
+            Check("item: never negative / above 1", Samples().All(x => BlurTerms.ItemValue(x) is >= 0 and <= 1));
+            Check("row: sharp shown and gone", BlurTerms.RowValue(1) == 0 && BlurTerms.RowValue(0) == 0);
+            Check("row: peaks mid-fade", Near(BlurTerms.RowValue(0.5), 1));
+            Check("row: never negative / above 1", Samples().All(x => BlurTerms.RowValue(x) is >= 0 and <= 1));
+            Check("crossfade: sharp in every resting state",
+                new[] { (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 0.0) }.All(s => BlurTerms.CrossfadeValue(s.Item1, s.Item2, s.Item3) == 0));
+            Check("crossfade: blurred mid-swap", Near(BlurTerms.CrossfadeValue(0.5, 0.5, 0), 1));
+            Check("crossfade: never negative / above 1", Samples().All(x => BlurTerms.CrossfadeValue(x, 1 - x) is >= 0 and <= 1));
+            Check("crossfade expression has balanced brackets and reads each state",
+                Balanced(BlurTerms.Crossfade(new[] { "s0.Opacity", "s1.Opacity", "s2.Opacity" }))
+                && new[] { "s0.Opacity", "s1.Opacity", "s2.Opacity" }.All(BlurTerms.Crossfade(new[] { "s0.Opacity", "s1.Opacity", "s2.Opacity" }).Contains));
+            Check("item / row expressions have balanced brackets", Balanced(BlurTerms.Item("e.Opacity")) && Balanced(BlurTerms.Row("e.Opacity")));
+            Check("pool size is small and positive", BlurTuning.PoolSize is >= 1 and <= 8);
+
+            var r1 = new Windows.Foundation.Rect(0, 0, 100, 50);
+            var r2 = new Windows.Foundation.Rect(80, 40, 60, 100);
+            var u = BlurArea.Union(r1, r2);
+            Check("area: union holds both", u.Left == 0 && u.Top == 0 && u.Right == 140 && u.Bottom == 140);
+            Check("area: union with nothing is the new area", BlurArea.Union(null, r2) == r2 && BlurArea.Union(new Windows.Foundation.Rect(0, 0, 0, 0), r2) == r2);
+            Check("area: an empty add keeps the area", BlurArea.Union(r1, new Windows.Foundation.Rect(5, 5, 0, 0)) == r1);
+
             // ---- Phases 2-3: entrance timing, read from the same numbers as StaggerGroup ----
             double savedSpeed2 = Motion.Speed;
             string savedFeel2 = Motion.Feel;
@@ -168,6 +211,24 @@ internal static class MotionBlurSelfTest
                 Check("show tail uses a block's own preset", Near(BlurTiming.ShowTail(new[] { new BlurTiming.Block(1, false, Motion.ArtEnter) }, 1), BlurTiming.Settle(Motion.ArtEnter)));
                 Check("hide tail of a plain block = the fade out", Near(BlurTiming.HideTail(new[] { b5 }, 10), fadeOut));
                 Check("hide tail: layered blocks leave in reverse", Near(BlurTiming.HideTail(new[] { new BlurTiming.Block(1, true) }, 10), 9 * Motion.StaggerHideStepMs / 1000.0 * Motion.StaggerScale + fadeOut));
+                // iOS-style slides: the pager is up only while the slide's blur is at least SlideFloor.
+                foreach (double k in new[] { BlurTuning.Subtle, BlurTuning.Standard, BlurTuning.Strong })
+                {
+                    var slide = new SpringModel(Motion.Page, 0);
+                    slide.SetTarget(1);
+                    double whole = slide.RemainingDuration, t0 = SpringModel.Now;
+                    double Amount(double p) => k * BlurTuning.Entrance * BlurTerms.PagerSlideValue(p, -100, -100);
+                    var w = BlurTiming.Window(slide, Amount, BlurTuning.SlideFloor);
+                    Check($"slide window exists (k={k})", w != null);
+                    if (w is not { } win) continue;
+                    // Sampled at the absolute times the window was worked out for (the clock keeps running here).
+                    bool outsideUnder = Enumerable.Range(0, 2000).Select(i => i / 1000.0)
+                        .Where(s => (s < win.Start - 0.01 || s > win.End + 0.01) && s <= whole)
+                        .All(s => Amount(slide.ValueAt(t0 + s)) < BlurTuning.SlideFloor + 1e-6);
+                    Check($"slide window: no visible blur outside it (k={k})", outsideUnder);
+                    Check($"slide window: well short of the settle tail (k={k})", win.End < whole * 0.75,
+                          $"{win.Start * 1000:0}-{win.End * 1000:0} of {whole * 1000:0} ms");
+                }
                 Motion.LowPower = true;
                 Check("performance mode: no stagger delays", Near(BlurTiming.ShowTail(new[] { b1, b5 }, 1), BlurTiming.Settle(Motion.StaggerIn)));
             }

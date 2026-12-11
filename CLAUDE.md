@@ -100,12 +100,26 @@
   `scripts/blur-perf.ps1 -Exe <exe>` (perf A/B; needs the user's notch closed).
 - Surfaces so far: `ExpandedFrame`'s "pager" layer (page slides + the current page's entrance, read from its stagger
   blocks' visual Opacity) and "footer" layer (entrance only); timing from `BlurTiming` (StaggerGroup's own numbers,
-  read-only). The Claude page's Agents panel is a hole in the pager clip (`ClaudePage.MascotBounds`) that slides with
-  the page: mascots are never blurred. `MusicPage.EntranceBlocks` must match `RegisterEntrance`. Phase A: the
-  "overlay" layer over Ask / the palette (`BlurTerms.Overlay`; the pager leaves slides next to them to it), the header
+  read-only). Page slides are iOS-style: a subtle peak (`BlurTuning.Page`) and the pager up only while the slide's blur
+  is at least `BlurTuning.SlideFloor` (`BlurTiming.Window` + `BlurLayer.ArmWindow`, faded in by `SetOpacityFloor`): a
+  full-viewport backdrop on every slide frame dropped frames on the user's Iris Xe. Mascots are never blurred: while a
+  slide or entrance involves the Claude page, the pager stops above the Agents panel (`ClaudePage.MascotBounds`) with a
+  rectangle clip; otherwise it has no clip (never a path clip on a backdrop layer: it costs a mask pass every frame).
+  `MusicPage.EntranceBlocks` must match `RegisterEntrance`. Phase A: the "overlay" layer over Ask / the palette
+  (`BlurTerms.Overlay`; the pager leaves slides next to them to it), the header
   pop-up card ("popup") and the Wi-Fi / Bluetooth popover cards ("popover"), each riding on its card. Phase B: the
   closed notch's activity pill ("pill", `BlurTerms.Activity`: reveal plus the three-block view's kind swap, gated by
-  `G.Blk`), notification pill ("notif") and Claude strip ("strip"), each riding on its layer.
+  `G.Blk`), notification pill ("notif") and Claude strip ("strip"), each riding on its layer. Phase C (media page):
+  "track", no backdrop: `SoftTextLine` soft text copies (a dimmer wrapper; `TitleLine` takes it as `host`;
+  `MusicPage.TrackTextSlide` must match the text's slide) and `SoftArtCopy` with `GlowTextures.SoftArt`, both in
+  `Views/TrackSoftCopy.cs`, shown by `BlurCopies`. "music", one backdrop layer on the page: Between terms only
+  (`BlurTerms.Music`), its area set per motion (morph / Spotify panel row / side views; `BlurArea.Union`). Dev:
+  `--track-demo` (replays the track slide, no media command). Phase D (items): `ItemBlur` lends one of the
+  `BlurPool`'s 4 Soft layers to a moving item (its child visual, sized to it, after any start delay; a fifth stays
+  sharp): Clipboard / Shelf tiles (PopIn / `ItemBlur.Leave`), the hover preview (`s` only), the screenshot drop (`d`),
+  history rows (`HistoryRow.Blur()`, never while dragged), Ask turn pops, chat bubbles. `BodyBlur.Over` layers
+  "usage" and "ask" blur the state crossfades (`BlurTerms.Crossfade`). An item that already has a non-container child
+  visual is skipped.
 
 ## Notch Link (PC ↔ phone link)
 

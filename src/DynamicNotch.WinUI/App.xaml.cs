@@ -15,7 +15,7 @@ public partial class App : Application
     private TrayService? _tray;
     private NotchWindow? _window;
     private DispatcherQueueTimer? _devCycle; // held: an unreferenced timer is collected and stops
-    private DispatcherQueueTimer? _devOpen, _devSpotify, _devMedia;
+    private DispatcherQueueTimer? _devOpen, _devSpotify, _devMedia, _devTrack;
     private SpotifyUpNext? _upNext;
     private DispatcherQueueTimer? _devPreview, _devPerf;
     private DispatcherQueueTimer? _devAsk;
@@ -522,6 +522,16 @@ public partial class App : Application
             t.Tick += (_, _) => { if (i < steps.Length) steps[i++](); else t.Stop(); };
             t.Start();
         }
+        // Dev: `--track-demo` replays the media player's track-change slide every 2.5 s, alternating direction (the motion
+        // blur's soft text and cover). It sends no media command: the song is never skipped.
+        if (_args.Contains("--track-demo", StringComparer.OrdinalIgnoreCase))
+        {
+            int dir = +1;
+            var t = _devTrack = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            t.Interval = TimeSpan.FromMilliseconds(2500);
+            t.Tick += (_, _) => { _window?.DevReplayTrackChange(dir); dir = -dir; };
+            t.Start();
+        }
         // Dev: `--spotify-panel [search:<text> | playlist[:<n>]]` (with `--open music`): opens the media player's Spotify
         // panel, then optionally types a search or opens the n-th playlist. Read-only: nothing is played or queued.
         int spIdx = Array.FindIndex(_args, a => a.Equals("--spotify-panel", StringComparison.OrdinalIgnoreCase));
@@ -759,6 +769,11 @@ public partial class App : Application
         steps.Add(("#MUSIC-START (expanded music page, 10 s)", () => { }));
         for (int k = 0; k < 6; k++) steps.Add(("", () => { }));
         steps.Add(("#MUSIC-END", () => { }));
+        // The media page's own motions (Phase C blur): the track slide replayed (no media command), and the lyrics layout
+        // opened and closed again (two toggles: the saved LyricsPanelOpen ends as it was).
+        steps.Add(("Track change (replay)", () => _window?.DevReplayTrackChange(+1)));
+        steps.Add(("Lyrics open", () => vm.Lyrics.TogglePanel()));
+        steps.Add(("Lyrics close", () => vm.Lyrics.TogglePanel()));
         int n = vm.Pages.Enabled.Count;
         for (int p = 1; p < n; p++)
         {

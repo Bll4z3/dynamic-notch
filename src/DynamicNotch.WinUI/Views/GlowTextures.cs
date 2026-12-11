@@ -38,7 +38,11 @@ internal sealed class GlowTextures
     {
         _c = c;
         _device = CanvasComposition.CreateCompositionGraphicsDevice(c, CanvasDevice.GetSharedDevice());
-        _device.RenderingDeviceReplaced += (_, _) => { foreach (var r in _redraw) try { r(); } catch { } };
+        _device.RenderingDeviceReplaced += (_, _) =>
+        {
+            foreach (var r in _redraw) try { r(); } catch { }
+            foreach (var s in _soft) try { s.Draw(); } catch { }
+        };
         Disc = Mask(256, r => MathF.Pow(1 - r * r, 2.6f));
         Ring = Mask(256, r => r >= 1 ? 0 : MathF.Exp(-MathF.Pow((r - 0.74f) / 0.1f, 2)) * Math.Clamp((1 - r) / 0.08f, 0, 1));
         Sharp = Mask(64, r => r >= 1 ? 0 : r < 0.2f ? 1 : MathF.Pow(1 - (r - 0.2f) / 0.8f, 2.4f));
@@ -127,6 +131,56 @@ internal sealed class GlowTextures
             return (Brush(normal), Brush(vivid));
         }
         catch (Exception ex) { App.LogError(new InvalidOperationException("Blurred album art unavailable", ex)); return null; }
+    }
+
+    private readonly List<(SoftwareBitmap Art, float Px, CompositionDrawingSurface Surface, CompositionSurfaceBrush Brush, Action Draw)> _soft = new();
+    private const int SoftKept = 3;
+
+    /// <summary>
+    /// The cover lightly blurred for the media player's track change (motion blur, technique C): centre-cropped to a
+    /// square like the art's UniformToFill, drawn at <see cref="BlurTuning.SoftArtPx"/> and Gaussian-blurred by
+    /// <paramref name="blurPx"/> (texture pixels), with no grade and no fade. Drawn straight into the surface (no read
+    /// back), cached per cover; the latest few are kept. Null if it can't be drawn.
+    /// </summary>
+    public CompositionSurfaceBrush? SoftArt(SoftwareBitmap art, float blurPx)
+    {
+        foreach (var s in _soft)
+            if (ReferenceEquals(s.Art, art) && s.Px == blurPx) return s.Brush;
+        try
+        {
+            int size = BlurTuning.SoftArtPx;
+            var surface = _device.CreateDrawingSurface(new Size(size, size),
+                Microsoft.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, Microsoft.Graphics.DirectX.DirectXAlphaMode.Premultiplied);
+            var source = art.BitmapPixelFormat == BitmapPixelFormat.Bgra8 && art.BitmapAlphaMode == BitmapAlphaMode.Premultiplied
+                ? art : SoftwareBitmap.Convert(art, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+            void Draw()
+            {
+                var device = CanvasComposition.GetCanvasDevice(_device);
+                using var bmp = CanvasBitmap.CreateFromSoftwareBitmap(device, source);
+                var b = bmp.Bounds;
+                double side = Math.Min(b.Width, b.Height);
+                var crop = new Rect(b.X + (b.Width - side) / 2, b.Y + (b.Height - side) / 2, side, side);
+                using var scaled = new CanvasCommandList(device);
+                using (var ds = scaled.CreateDrawingSession()) ds.DrawImage(bmp, new Rect(0, 0, size, size), crop);
+                using var blur = new GaussianBlurEffect { Source = scaled, BlurAmount = Math.Max(0, blurPx), BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality };
+                using var target = CanvasComposition.CreateDrawingSession(surface);
+                target.Clear(Color.FromArgb(0, 0, 0, 0));
+                target.DrawImage(blur);
+            }
+            Draw();
+            var brush = _c.CreateSurfaceBrush(surface);
+            brush.Stretch = CompositionStretch.Fill;
+            brush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.MagLinearMinLinearMipLinear;
+            _soft.Add((art, blurPx, surface, brush, Draw));
+            while (_soft.Count > SoftKept)
+            {
+                var old = _soft[0];
+                _soft.RemoveAt(0);
+                try { old.Brush.Dispose(); old.Surface.Dispose(); } catch { }
+            }
+            return brush;
+        }
+        catch (Exception ex) { App.LogError(new InvalidOperationException("Soft album art unavailable", ex)); return null; }
     }
 
     /// <summary>

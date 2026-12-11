@@ -538,13 +538,17 @@ public sealed class TitleLine : Panel
 {
     private const double Gap = 6;
     private readonly TextBlock _text;
+    private readonly FrameworkElement _host;
     private readonly QueueButton _button;
 
-    public TitleLine(TextBlock text, QueueButton button)
+    /// <param name="host">What holds the text, measured and arranged in its place (e.g. the media player's soft-copy
+    /// wrapper); null: the text itself. Alignment is always read from <paramref name="text"/>.</param>
+    public TitleLine(TextBlock text, QueueButton button, FrameworkElement? host = null)
     {
         _text = text;
+        _host = host ?? text;
         _button = button;
-        Children.Add(text);
+        Children.Add(_host);
         Children.Add(button);
     }
 
@@ -555,20 +559,20 @@ public sealed class TitleLine : Panel
     {
         _button.Measure(new Windows.Foundation.Size(QueueButton.Box, QueueButton.Box));
         double room = double.IsInfinity(available.Width) ? double.PositiveInfinity : Math.Max(0, available.Width - Trailing);
-        _text.Measure(new Windows.Foundation.Size(room, available.Height));
-        return new Windows.Foundation.Size(_text.DesiredSize.Width + Trailing, _text.DesiredSize.Height);
+        _host.Measure(new Windows.Foundation.Size(room, available.Height));
+        return new Windows.Foundation.Size(_host.DesiredSize.Width + Trailing, _host.DesiredSize.Height);
     }
 
     protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size final)
     {
-        double w = Math.Min(_text.DesiredSize.Width, Math.Max(0, final.Width - Trailing));
+        double w = Math.Min(_host.DesiredSize.Width, Math.Max(0, final.Width - Trailing));
         // A centred title (the lyrics layout) keeps the pair centred too.
         double x0 = _text.TextAlignment == TextAlignment.Center ? Math.Max(0, (final.Width - w - Trailing) / 2) : 0;
-        _text.Arrange(new Windows.Foundation.Rect(x0, 0, w, final.Height));
+        _host.Arrange(new Windows.Foundation.Rect(x0, 0, w, final.Height));
         if (ButtonShown)
         {
             double inset = (QueueButton.Box - QueueButton.Glyph) / 2;
-            double cy = _text.DesiredSize.Height * 0.52; // the middle of the capitals, a hair below the box's middle
+            double cy = _host.DesiredSize.Height * 0.52; // the middle of the capitals, a hair below the box's middle
             _button.Arrange(new Windows.Foundation.Rect(x0 + w + Gap - inset, cy - QueueButton.Box / 2, QueueButton.Box, QueueButton.Box));
         }
         else _button.Arrange(new Windows.Foundation.Rect(0, 0, 0, 0));

@@ -86,7 +86,10 @@ public sealed partial class MusicPage : Grid
         _source.Margin = Theme.GapTopS1;
         foreach (var (wrap, text) in new[] { (_titleWrap, _title), (_artistWrap, _artist), (_sourceWrap, _source) })
         {
-            wrap.Child = text;
+            // Each text sits in its soft-copy wrapper (the track change's blur; it lays out exactly like the text).
+            var soft = new SoftTextLine(text);
+            _softLines.Add(soft);
+            wrap.Child = soft;
             wrap.HorizontalAlignment = HorizontalAlignment.Left;
             // Each line sits in an entrance wrapper (its own slide-in), outside the wrap the lyrics morph moves.
             var enter = new Border { Child = wrap, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -97,7 +100,7 @@ public sealed partial class MusicPage : Grid
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
         _title.TextWrapping = TextWrapping.NoWrap;
         _titleWrap.Child = null;
-        _titleWrap.Child = new TitleLine(_title, _queueButton);
+        _titleWrap.Child = new TitleLine(_title, _queueButton, _softLines[0]);
         _titleFlip.Child = _titleBlock;
         _details.Children.Add(_titleFlip);
 
@@ -184,6 +187,7 @@ public sealed partial class MusicPage : Grid
         _vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MusicViewModel.IsVisible) && _vm.IsVisible) _like.Refresh(); };
         BuildControlMotion();
         BuildSpotify(library, compositor);
+        BuildMusicBlur(compositor);
         RefreshHeart(animate: false);
         Refresh("");
     }
@@ -395,6 +399,7 @@ public sealed partial class MusicPage : Grid
         var pv = Anim.VisualOf(LyricsView, translation: true);
         var (show, set) = Motions.Value(c, Motion.LyricsFollow, 0);
         _panelShow = show;
+        _panelSet = set; // read-only, for the music blur layer
         pv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v * 1.25 - 0.1, 0, 1)", ("p", set)));
         pv.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - p.v) * 34, 0, 0)", ("p", set)));
 
@@ -577,7 +582,11 @@ public sealed partial class MusicPage : Grid
             }
             OnArtAccent(art == null ? null : _accent);
             var source = await ImageLoader.ToSourceAsync(art);
-            if (ReferenceEquals(art, _vm.Artwork)) _artBrush.ImageSource = source;
+            if (ReferenceEquals(art, _vm.Artwork))
+            {
+                _artBrush.ImageSource = source;
+                UpdateSoftArt(art); // the soft cover changes with the sharp one, never ahead of it
+            }
         }
     }
 
@@ -681,6 +690,123 @@ public sealed partial class MusicPage : Grid
         var art = Anim.VisualOf(_artImage, translation: true);
         art.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - Clamp(p.t, 0, 1)) * p.dir * 10, 0, 0)", ("p", p)));
         art.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.t * 1.2, 0, 1)", ("p", p)));
+        BuildTrackBlur(p);
+    }
+
+    // ---- Motion blur on the track change (docs/BLUR-PLAN.md Phase C) ----------------------------------------------
+    // Technique B for the title, artist and source (soft copies of their text, see SoftTextLine) and C for the cover (a
+    // blurred copy baked once per cover, see SoftArtCopy), both on "p.t". No backdrop. Shown only while "t" moves.
+    private readonly List<SoftTextLine> _softLines = new();
+    private BlurCopies _trackCopies = null!;
+    private SoftArtCopy? _softArt;
+    private GlowTextures? _textures;
+    private Windows.Graphics.Imaging.SoftwareBitmap? _softArtFor;
+
+    /// <summary>The text's slide on a new track: keep in step with the title / artist / source Translation in
+    /// <see cref="BuildControlMotion"/> (read-only copy for the soft text).</summary>
+    private const string TrackTextSlide = "Vector3((1 - Clamp(p.t, 0, 1)) * p.dir * 18, 0, 0)";
+
+    private void BuildTrackBlur(Microsoft.UI.Composition.CompositionPropertySet p)
+    {
+        _trackCopies = new BlurCopies("track");
+        string term = BlurTerms.Track("p");
+        foreach (var line in _softLines) line.Bind(_trackCopies, term, TrackTextSlide, ("p", p));
+        _softArt = new SoftArtCopy(_artImage, _trackCopies, term, ("p", p));
+        _trackIn!.Changed += () =>
+        {
+            if (!MotionBlur.Enabled || !_vm.IsVisible) return;
+            double d = _trackIn.Model.RemainingDuration;
+            if (d <= 0.001) return;
+            foreach (var line in _softLines) line.EnsureBuilt(); // normally built on Loaded already
+            _trackCopies.Arm(d);
+        };
+    }
+
+    /// <summary>The album glow's baked textures (the soft cover is baked with them: no second graphics device).</summary>
+    internal void UseTextures(GlowTextures textures)
+    {
+        _textures = textures;
+        UpdateSoftArt(_vm.Artwork);
+    }
+
+    /// <summary>Bakes the soft cover for <paramref name="art"/> (once per cover), or clears it.</summary>
+    private void UpdateSoftArt(Windows.Graphics.Imaging.SoftwareBitmap? art)
+    {
+        if (_softArt == null) return;
+        if (art == null || _textures == null || !MotionBlur.Enabled)
+        {
+            _softArt.Brush = null;
+            _softArtFor = null;
+            return;
+        }
+        if (ReferenceEquals(art, _softArtFor)) return;
+        // SoftArt DIPs at the shown size (times the strength), in the texture's pixels.
+        float px = (float)(BlurTuning.SoftArt * MotionBlur.K * BlurTuning.SoftArtPx / Theme.AlbumArtSize);
+        _softArt.Brush = _textures.SoftArt(art, px);
+        _softArtFor = art;
+    }
+
+    // ---- Motion blur over the lyrics morph and the Spotify panel (docs/BLUR-PLAN.md Phase C) ----------------------
+    // One backdrop layer, the page's own child visual (above its children, sliding with the page). Its term is a Between
+    // over every spring it follows (BlurTerms.Music); its area is set when a motion starts: the whole player for the
+    // lyrics morph, the panel row for the Spotify panel, the details column to the right edge for the playlist / queue
+    // swaps (the album art doesn't move then, so it stays sharp). Motions that overlap get the union of their areas.
+    private enum MusicArea { Morph, Panel, Side }
+    private BlurLayer _musicBlur = null!;
+    private Windows.Foundation.Rect? _musicArea;
+    private Microsoft.UI.Composition.CompositionPropertySet? _panelSet;
+
+    private void BuildMusicBlur(Microsoft.UI.Composition.Compositor c)
+    {
+        _musicBlur = new BlurLayer(c, "music");
+        var host = c.CreateContainerVisual();
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(this, host);
+        _musicBlur.Attach(host);
+        _musicBlur.Drive(BlurTerms.Music("M", "P", "S"), BlurTuning.MusicMorph, ("M", _morph!), ("P", _panelSet!), ("S", _sp));
+        _musicBlur.Hidden += () => _musicArea = null;
+        foreach (var s in new[] { _mx!, _my!, _ms!, _panelShow! }) ArmMusic(s, MusicArea.Morph);
+        foreach (var s in new[] { _panelOpen, _panelShown }) ArmMusic(s, MusicArea.Panel);
+        foreach (var s in new[] { _playlistIn, _queueIn }.Concat(_detailsOut)) ArmMusic(s, MusicArea.Side);
+    }
+
+    /// <summary>Shows the music layer over <paramref name="area"/> whenever <paramref name="spring"/> starts moving, until it settles.</summary>
+    private void ArmMusic(CompSpring spring, MusicArea area) => spring.Changed += () =>
+    {
+        if (!MotionBlur.Enabled || !_vm.IsVisible) return;
+        double d = spring.Model.RemainingDuration;
+        if (d <= 0.001) return;
+        var rect = AreaOf(area);
+        if (rect.Width <= 0 || rect.Height <= 0) return;
+        var a = BlurArea.Union(_musicBlur.IsShown ? _musicArea : null, rect);
+        _musicArea = a;
+        _musicBlur.SetBounds(new System.Numerics.Vector3((float)a.X, (float)a.Y, 0), new System.Numerics.Vector2((float)a.Width, (float)a.Height));
+        _musicBlur.Arm(d);
+    };
+
+    /// <summary>A motion's area in this page (layout only; the notch's body clip still cuts it to what shows).</summary>
+    private Windows.Foundation.Rect AreaOf(MusicArea area)
+    {
+        double w = ActualWidth;
+        double baseH = !double.IsNaN(_baseHeight) ? _baseHeight
+            : Math.Max(0, ActualHeight - Theme.SpotifyPanelHeight - (_lyricsLayout ? Theme.LyricsExtraHeight : 0));
+        switch (area)
+        {
+            case MusicArea.Panel:
+                return new Windows.Foundation.Rect(0, Math.Max(0, baseH - BlurTuning.MusicPanelDrop), w, Theme.SpotifyPanelHeight + BlurTuning.MusicPanelDrop);
+            case MusicArea.Side:
+                double x = Math.Clamp(_details.ActualOffset.X - BlurTuning.MusicSideMargin, 0, w);
+                return new Windows.Foundation.Rect(x, 0, w - x, baseH + Theme.SpotifyPanelHeight);
+            default:
+                return new Windows.Foundation.Rect(0, 0, w, baseH + Theme.LyricsExtraHeight);
+        }
+    }
+
+    /// <summary>Dev (`--track-demo`, `--perf-all`): plays the track change's slide on the current song (sends no media
+    /// command; the song isn't skipped).</summary>
+    public void DevReplayTrackChange(int dir)
+    {
+        _trackDir = dir;
+        OnTrackChanged();
     }
 
     private static void Nudge(CompSpring? spring, int dir)

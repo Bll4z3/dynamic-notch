@@ -234,6 +234,9 @@ public sealed class AlbumGlow
     // Music-reactive scene: build
     // =================================================================================================================
     private readonly GlowTextures _textures;
+
+    /// <summary>The baked textures (the media player bakes its soft cover with them, on the same graphics device).</summary>
+    internal GlowTextures Textures => _textures;
     private ContainerVisual _punch = null!, _baseHost = null!, _ribbon = null!, _particleHost = null!;
     private SpriteVisual _baseA = null!, _baseB = null!, _vividA = null!, _vividB = null!, _bleedA = null!, _bleedB = null!, _subPool = null!, _scrim = null!, _flash = null!;
     private SpriteVisual _vocalBloom = null!, _lyricsScrim = null!;

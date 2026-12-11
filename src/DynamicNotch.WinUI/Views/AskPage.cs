@@ -129,6 +129,11 @@ public sealed class AskPage : UserControl
             v.StartAnimation("Translation", rise);
             _fades[panel] = spring;
         }
+        // Motion blur (docs/BLUR-PLAN.md Phase D): one layer over the panels, blurred mid crossfade between idle and the
+        // conversation (a Between over each panel's Opacity), sharp whichever shows. Only reads the panel springs.
+        var panelBlur = BodyBlur.Over(_panels, "ask", BlurTerms.Crossfade(new[] { "a.Opacity", "b.Opacity" }), BlurTuning.AskSwap,
+            ("a", Anim.VisualOf(_idle)), ("b", Anim.VisualOf(_conversation))); // blur
+        foreach (var s in _fades.Values) panelBlur.Follow(s); // blur
         _shown = _idle;
         _hideTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _hideTimer.IsRepeating = false;
@@ -465,8 +470,9 @@ internal sealed class TurnView : StackPanel
         {
             if (_poppedIn) return;
             _poppedIn = true;
-            Motions.PopIn((FrameworkElement)_questionCard);
-            Motions.PopIn(_answerBlock, Motion.TurnAnswerDelayMs / 1000.0);
+            // Motion blur (Phase D): a pool layer on each while it pops in (after the answer's delay).
+            ItemBlur.Appear(_questionCard, Motions.PopIn(_questionCard), BlurTuning.AskTurn, Theme.CornerRadiusSmall); // blur
+            ItemBlur.Appear(_answerBlock, Motions.PopIn(_answerBlock, Motion.TurnAnswerDelayMs / 1000.0), BlurTuning.AskTurn, 0); // blur
         };
     }
 

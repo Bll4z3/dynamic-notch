@@ -175,6 +175,7 @@ public sealed class ExpandedFrame : Grid
 
         Music = new MusicPage(vm.Music, vm.SpotifyLike, vm.Lyrics, vm.SpotifyLibrary, notch.Compositor);
         _pageViews[PageId.Music] = Music;
+        Music.UseTextures(Glow.Textures); // the track change's soft cover is baked with the glow's textures (motion blur)
         // The glow places its main blob and shockwaves behind the art and its scrim behind the text column (and, in the
         // lyrics layout, its vocal ribbon behind the current line); while the layout morphs, it glides along.
         Music.ArtElement.SizeChanged += (_, _) => UpdateGlowLayout();
@@ -705,10 +706,10 @@ public sealed class ExpandedFrame : Grid
     }
 
     // ---- Motion blur (docs/BLUR-PLAN.md Phases 2 and 3) ------------------------------------------------------------
-    // Two backdrop-blur layers that only FOLLOW what already moves: "pager" over the pages (page slides, and the open /
-    // close entrance of the page you're on) and "footer" over the footer row (its entrance only, so the page navigator
-    // stays sharp while pages slide). The header (clock, rings, date, icons) is outside both. The Agents panel's mascots
-    // are cut out of the pager layer (a hole that slides with the Claude page), so they're never blurred.
+    // Two backdrop-blur layers that only FOLLOW what already moves: "pager" over the pages (page slides, iOS-style: only
+    // their fast part; and the open / close entrance of the page you're on) and "footer" over the footer row (its
+    // entrance only, so the page navigator stays sharp while pages slide). The header (clock, rings, date, icons) is
+    // outside both. Near the Claude page the pager stops above the Agents panel, so the mascots are never blurred.
     private BlurLayer _pagerBlur = null!, _footerBlur = null!;
     private CompositionPropertySet _blurBox = null!; // VW, VH: the viewport's size
     private readonly Dictionary<PageId, List<(Microsoft.UI.Composition.Visual visual, BlurTiming.Block block)>> _entrance = new();
@@ -731,6 +732,7 @@ public sealed class ExpandedFrame : Grid
         var pagerHost = c.CreateContainerVisual();
         ElementCompositionPreview.SetElementChildVisual(_viewport, pagerHost);
         _pagerBlur.Attach(pagerHost);
+        _pagerBlur.Hidden += () => { _pagerBand = false; ApplyPagerClip(); };
         string footerShift = $"Clamp(N.H - {Anim.F(Theme.ExpandedHeight)}, {Anim.F(Theme.MusicExpandedHeight - Theme.ExpandedHeight)}, {Anim.F(Math.Max(Theme.LyricsExpandedHeight, Theme.SpotifyExpandedHeight) - Theme.ExpandedHeight)})";
         _pagerBlur.SetSize(Anim.Expr(c, $"Vector2(B.VW + {Anim.F(2 * PageBleed)}, Max(0, B.VH + {footerShift}))", ("B", _blurBox), ("N", _n)),
                            new System.Numerics.Vector3((float)-PageBleed, 0, 0));
@@ -746,13 +748,29 @@ public sealed class ExpandedFrame : Grid
         FooterBounds(Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right, Theme.FooterHeight);
         _footer.SizeChanged += (_, e) => FooterBounds(e.NewSize.Width, e.NewSize.Height);
         _footerBlur.Drive(BlurExpr.Appear("f.Opacity"), BlurTuning.Entrance, ("f", Anim.VisualOf(_footerInner)));
+        // The pager is only up while its blur is at least SlideFloor and fades in above it (iOS-style page slides).
+        _pagerBlur.SetOpacityFloor(BlurTuning.SlideFloor);
     }
 
-    /// <summary>The window hands over the page spring (read-only): the pager blur shows while it moves and the notch is open.</summary>
+    /// <summary>
+    /// The window hands over the page spring (read-only). Page slides blur iOS-style: subtly, and only through the
+    /// fast part of the slide. The pager layer is up only while the slide's blur is at least
+    /// <see cref="BlurTuning.SlideFloor"/> (<see cref="BlurTiming.Window"/> on the spring's own trajectory), so its slow
+    /// start and long settle tail draw no backdrop: a full-viewport backdrop each frame is what cost frames.
+    /// </summary>
     public void BindBlur(CompSpring page)
     {
         _pageSpring = page;
-        _pagerBlur.Follow(page, when: () => _open);
+        page.Changed += () =>
+        {
+            if (!_open || !MotionBlur.Enabled) return;
+            double k = MotionBlur.K, ask = _vm.Pages.IndexOf(PageId.Ask), pal = _vm.Pages.IndexOf(PageId.Palette);
+            var w = BlurTiming.Window(page.Model, p => k * BlurTuning.Entrance * BlurTerms.PagerSlideValue(p, ask, pal), BlurTuning.SlideFloor);
+            if (w is not { } window) return;
+            if (SlideTouches(PageId.Claude)) _pagerBand = true;
+            ApplyPagerClip();
+            _pagerBlur.ArmWindow(window.Start, window.End);
+        };
         _overlayBlur.Follow(page, when: () => _open && SlideTouchesOverlay());
     }
 
@@ -793,12 +811,15 @@ public sealed class ExpandedFrame : Grid
     }
 
     /// <summary>The page slide that just started passes within a slot of Ask or the palette as a page.</summary>
-    private bool SlideTouchesOverlay()
+    private bool SlideTouchesOverlay() => SlideTouches(PageId.Ask) || SlideTouches(PageId.Palette);
+
+    /// <summary>The page slide that just started shows <paramref name="id"/> at some point (it passes within a slot of it).</summary>
+    private bool SlideTouches(PageId id)
     {
         if (_pageSpring == null) return false;
+        int idx = _vm.Pages.IndexOf(id);
         double lo = Math.Min(_pageSpring.Value, _pageSpring.Target), hi = Math.Max(_pageSpring.Value, _pageSpring.Target);
-        bool Touches(int idx) => idx >= 0 && idx > lo - 1 && idx < hi + 1;
-        return Touches(_vm.Pages.IndexOf(PageId.Ask)) || Touches(_vm.Pages.IndexOf(PageId.Palette));
+        return idx >= 0 && idx > lo - 1 && idx < hi + 1;
     }
 
     private void RecordEntrance(PageId id, IEnumerable<(FrameworkElement element, int order)> blocks) =>
@@ -845,28 +866,34 @@ public sealed class ExpandedFrame : Grid
         double first = _allBlocks.Count > 0 ? _allBlocks.Min(b => b.Order) : 0;
         double lastLayered = _allBlocks.Where(b => b.Layered).Select(b => b.Order).DefaultIfEmpty(0).Max();
         double Tail(IEnumerable<BlurTiming.Block> blocks) => shown ? BlurTiming.ShowTail(blocks, first) : BlurTiming.HideTail(blocks, lastLayered);
+        if (_selectedPage == PageId.Claude || SlideTouches(PageId.Claude)) _pagerBand = true;
+        ApplyPagerClip();
         if (_selectedPage is { } p && _entrance.TryGetValue(p, out var list) && list.Count > 0)
             _pagerBlur.Arm(Math.Max(Tail(list.Select(x => x.block)), _pageSpring?.Model.RemainingDuration ?? 0));
         _footerBlur.Arm(Tail(new[] { FooterBlock }));
     }
 
+    // The Agents panel's top in the pager layer's space (null: no Claude page or no panel), and whether the layer's
+    // current show involves the Claude page (a slide to / from / past it, or its entrance).
+    private double? _mascotTop;
+    private bool _pagerBand;
+
     /// <summary>
-    /// Cuts the Agents panel out of the pager blur: a hole at the panel's spot in the Claude page (plus a margin, down to
-    /// the bottom), moved by expression with the Claude page's slot in the strip, so it's right on every frame of a slide.
+    /// Keeps the Agents panel's mascots out of the pager blur. Pages slide sideways, so while the Claude page is in view
+    /// the layer simply stops above the panel (a rectangle clip: a plain scissor, no mask pass on a layer that redraws
+    /// every frame). The other page's band below that line stays sharp during that one slide. Every other slide and
+    /// entrance gets no clip at all.
     /// </summary>
     private void UpdateMascotHole()
     {
-        int ci = _vm.Pages.IndexOf(PageId.Claude);
-        if (ci < 0 || Claude.MascotBounds is not { } m)
-        {
-            _pagerBlur.SetClip(null);
-            return;
-        }
-        double g = BlurTuning.MascotHoleMargin;
-        // Layer space: the layer starts PageBleed left of the viewport; page ci sits at ci * Slot in the strip.
-        var hole = new Windows.Foundation.Rect(PageBleed + m.X - g, m.Y - g, m.Width + 2 * g, 100_000);
-        var offset = Anim.Expr(_n.Compositor, "Vector2((Ci - N.Page) * N.Slot, 0)", ("N", _n));
-        offset.SetScalarParameter("Ci", ci);
-        _pagerBlur.ClipHole(hole, offset);
+        _mascotTop = _vm.Pages.IndexOf(PageId.Claude) >= 0 && Claude.MascotBounds is { } m
+            ? Math.Max(0, m.Y - BlurTuning.MascotHoleMargin) : null;
+        ApplyPagerClip();
+    }
+
+    private void ApplyPagerClip()
+    {
+        if (_pagerBand && _mascotTop is { } top) _pagerBlur.ClipRect(new Windows.Foundation.Rect(0, 0, 100_000, top));
+        else _pagerBlur.SetClip(null);
     }
 }

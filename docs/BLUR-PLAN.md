@@ -9,7 +9,7 @@ You want a soft blur on the notch's motion, on every page and section, without t
 ### Decisions you made
 - **Default:** "Blur effects" is **on, Standard**. It turns itself off whenever `ClaudeMotion.Plain` is true (performance mode, Windows animations off, Reduced feel).
 - **Old blurs:** the permission card's `ClearBlur` also obeys the new toggle, with its look unchanged. The lyric blurs stay untouched.
-- **Page slides:** position only, a pure ExpressionAnimation on `N.Page`. On a jump across several pages the blur dips briefly at each page it passes.
+- **Page slides:** position only, a pure ExpressionAnimation on `N.Page`, iOS-style since 2026-12-11: subtle, and shown only through the fast part of the slide (see Phases 2 and 3).
 - **Item blurs** (tiles, history rows, screenshot drop, chat bubbles): included, from a pool of at most 4 pre-built layers. A fifth item moving at the same time stays sharp.
 
 ### What the code already gives us (no motion file changes needed)
@@ -206,11 +206,23 @@ The red tint shows each live layer. `%LocalAppData%\DynamicNotch\logs\blur.log` 
 `Animation/MotionBlur.cs`, `Views/BlurTuning.cs`, settings `MotionBlur` / `MotionBlurStrength` (Customisation ▸
 Motion), dev flags, the permission card's ClearBlur gated by the toggle.
 
-### Phases 2 and 3: page slides and open / close entrance (built)
+### Phases 2 and 3: page slides and open / close entrance (built; slides reworked 2026-12-11)
 - Layer **pager** over the viewport (Page term and the current page's entrance) and layer **footer** (entrance only, so
   the navigator stays sharp during slides). Header, page dots and mascots stay sharp. Checked on screen 2026-12-11.
-- `Balanced`, not `Speed`: Speed doubled text at small radii. ClearBlur keeps Speed.
-- Mascots: a hole in the pager clip at `ClaudePage.MascotBounds` that slides with the Claude page.
+- **Page slides, iOS-style** (2026-12-11). On this laptop's Iris Xe at 60 Hz, a full-viewport backdrop on every frame
+  of a slide dropped frames visibly. Now:
+  - The peak is subtler: `BlurTuning.Page` = 4 DIP at Standard (was 6).
+  - The pager is up only while the slide's blur is at least `BlurTuning.SlideFloor` (1 DIP): `BlurTiming.Window`
+    works that stretch out read-only from the page spring's trajectory, and `BlurLayer.ArmWindow` shows the layer for
+    just that (by one timer if it starts later). `SetOpacityFloor` makes the sprite invisible at the floor and fade in
+    above it, so it never pops. At Standard the layer is up 46–233 ms of a 700 ms slide; the slow end, where a dropped
+    frame shows most, has no backdrop at all.
+  - Mascots: while a slide or entrance involves the Claude page, the pager stops above the Agents panel
+    (`ClaudePage.MascotBounds`, a rectangle clip); other slides have no clip. It was first a path-clip hole that slid
+    with the page, which cost a mask pass on every slide. Never put a path clip on a backdrop layer.
+  - The overlay layer's slides next to Ask / the palette still follow the whole spring (rare).
+- `Balanced`, not `Speed`: Speed doubled text at small radii. ClearBlur keeps Speed. (D2D's Speed and Balanced use the
+  same pre-scaling thresholds, so Speed wouldn't be much cheaper.)
 - `MusicPage.EntranceBlocks` must match `RegisterEntrance`.
 
 ### Phase A: overlays and pop-ups (old 4 + 5; code built 2026-12-11)
@@ -252,27 +264,54 @@ Motion), dev flags, the permission card's ClearBlur gated by the toggle.
   ```
   With music playing, the closed lyric line looks the same as before.
 
-### Phase C: media page (old 8)
-1. **Track change** (`MusicPage.cs`): technique B soft copies of title, artist and source on `t`, and technique C, a new
-   `GlowTextures.SoftArt(art)` bake (cached per track next to `BlurredArt`), crossfaded over the art on `t`.
-2. **MusicBlur** for the lyrics morph (`MusicPage.cs`): one sprite over the music page, Between on Max(px, py).
-3. **Spotify panel** (`MusicPage.Spotify.cs`): its terms go into MusicBlur.
+### Phase C: media page (old 8; code built 2026-12-11)
+1. **Track change** "track" (`MusicPage.cs`, `Views/TrackSoftCopy.cs`), no backdrop, `BlurTerms.Track` = Appear(`p.t`):
+   - Technique B: each of title, artist and source sits in a `SoftTextLine` (a dim Border around the TextBlock plus a
+     soft-copy host over the same cell; lays out like the bare text; `TitleLine` takes it as its `host`). The text's own
+     Opacity already carries the slide's fade, so the dimmer does the crossfade (1 at rest and whenever MB.K = 0). The
+     copy is the lyrics' recipe (alpha mask through a DropShadow) and follows the slide by expression
+     (`MusicPage.TrackTextSlide` must match the text's Translation in `BuildControlMotion`).
+   - Technique C: `GlowTextures.SoftArt(art, px)` (centre-cropped, 160 px, plain Gaussian, drawn straight into the
+     surface, latest 3 kept) on the album glow's textures, as `_artImage`'s child visual (`SoftArtCopy`). It's baked
+     when the sharp cover is set, so it never runs ahead of it.
+   - `BlurCopies` (MotionBlur.cs) shows and hides them on `_trackIn`; it shares `BlurClock` with `BlurLayer`.
+2. **Music layer** "music" (`MusicPage.cs`): one backdrop layer, the page's own child visual. `BlurTerms.Music` = Max of
+   **Between** over the lyrics morph (`px`, `py`, `ps` each on their own: one axis waits out its delay at 1 while the
+   other moves), the lyrics panel's `v`, and Spotify's `o, pn, l, q, d0–d2`. Never Appear: the layer covers content at
+   rest. Its **area is set when a motion starts**: the player for the morph, the panel row (plus its 12 DIP drop) for
+   the Spotify panel, the details column to the right edge for playlist / queue swaps (the art stays sharp). Overlapping
+   motions get the union (`BlurArea.Union`).
+3. Dev: `--track-demo` (replays the slide every 2.5 s, no media command). `--perf-all` gained "Track change (replay)",
+   "Lyrics open" and "Lyrics close".
 - *Watch it:*
   ```powershell
-  & $exe @slow --open 0                                   # while music plays: skip tracks, toggle lyrics
-  & $exe @slow --open music --spotify-panel playlist:1    # read-only; never press play
+  & $exe @slow --open 0 --track-demo                      # text softens and sharpens, the cover crossfades; nothing else blurs
+  & $exe @slow --open 0                                   # toggle lyrics: blurred mid-morph, sharp at rest
+  & $exe @slow --open music --spotify-panel playlist:1    # panel row only on open; art sharp on swaps (never press play)
+  & $exe --low-power --blur-debug --open 0 --track-demo   # performance mode: no show lines, the text never dims
   ```
 - **Perf A/B #1** (you run it, notch closed): `.\scripts\blur-perf.ps1 -Exe $exe` with music and lyrics on. If p95 is
   more than 1 ms worse, drop the lyrics-morph blur first.
 
-### Phase D: pooled item blurs, then the notes (old 9 + 10 + 11 + 12)
-1. **Clipboard / Shelf tiles** (`ClipboardShelfPage.cs`, pool on PopIn / Leave) and the **hover preview**
-   (`PreviewCard.cs`, pool on `s` only).
-2. **Screenshot drop** (`ScreenshotPage.cs`, pool on `d`).
-3. **Usage crossfade** (`UsagePage.cs`, a body sprite with Between on the three faders).
-4. **History rows** (`HistoryPanel.cs`, pool on row leave and enter, none while dragging).
-5. **Ask** (`AskPage.cs`, a body sprite for idle ⇄ conversation, the pool for turn pops).
-6. **Chat bubbles** (`ChatBubbleView.cs`, pool on `v` in PlayEntrance / PlayLeave).
+### Phase D: pooled item blurs, then the notes (old 9 + 10 + 11 + 12; code built 2026-12-11)
+- Engine (MotionBlur.cs): `ItemBlur.Follow(element, spring, term, R, corner)` lends a `BlurPool` layer while the spring
+  runs. A start delay (cascade, burst, the answer's 60 ms) is waited out by one timer first, so a layer is held only
+  while its item moves. `ItemBlur.Appear` (PopIn: Appear on "e.Opacity") and `ItemBlur.Leave` (`Motions.Leave`
+  returns no spring: its time is `BlurTiming.Settle(FadeOut, 1, 0)`). A lent layer follows its item's size
+  (SizeChanged) and is refused for an item that isn't laid out. `BodyBlur.Over(body, …)` is a Hard layer as a page
+  body's child visual. Terms: `BlurTerms.Item` (Appear), `Row` (Between), `Crossfade` (Max of Between).
+1. **Clipboard / Shelf tiles** (`ClipboardShelfPage.cs`): pool on PopIn's spring and on Leave. The **hover preview**
+   (`PreviewCard.cs`): pool on `_card`, Item(`p.s`) on `s.Changed` only (never x / y).
+2. **Screenshot drop** (`ScreenshotPage.cs`): pool on `_preview`, Item(`p.d`) on `d.Changed` (drop and delete dip).
+3. **Usage crossfade** (`UsagePage.cs`): "usage" layer over `_body`, Crossfade over the three states' Opacity, armed
+   by the faders only while the page is visible.
+4. **History rows** (`HistoryPanel.cs`): `HistoryRow.Blur()` after EnterFromTop / EnterFromRight / LeaveRight, Row on
+   the row's Opacity (`o`, after its cascade delay). The drag only snaps, so a dragged row never blurs; a fling
+   commit goes through LeaveRight.
+5. **Ask** (`AskPage.cs`): "ask" layer over `_panels`, Crossfade(idle, conversation); the pool for the question card
+   and the answer block's PopIn.
+6. **Chat bubbles** (`ChatBubbleView.cs`): pool on `_body` after PlayEntrance's and PlayLeave's SetTarget (not in
+   plain mode), Item on its Opacity, the bubble's largest corner.
 7. **CLAUDE.md** notes: files, flags, rules.
 - *Watch it:*
   ```powershell

@@ -24,7 +24,8 @@ $protected = @(
 $blurOnly = @(
     'src/DynamicNotch.WinUI/Animation/MotionBlur.cs',
     'src/DynamicNotch.WinUI/Animation/MotionBlurSelfTest.cs',
-    'src/DynamicNotch.WinUI/Views/BlurTuning.cs'
+    'src/DynamicNotch.WinUI/Views/BlurTuning.cs',
+    'src/DynamicNotch.WinUI/Views/TrackSoftCopy.cs'
 )
 # Lines that touch animation behaviour.
 $risky = 'SetTarget\(|\.Snap\(|\.Impulse\(|StartAnimation\(|StopAnimation\(|InsertKeyFrame|InsertExpressionKeyFrame|DelayTime|\.Duration\s*=|SpringPreset|FromResponse\(|ImplicitAnimations|CreateScopedBatch'
