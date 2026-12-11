@@ -6,6 +6,7 @@ using DynamicNotch.ViewModels;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 
 namespace DynamicNotch.Views;
@@ -137,6 +138,8 @@ public sealed class ExpandedFrame : Grid
             // Room below for the media player's lyrics layout and Spotify panel (the notch grows by that much; the body clip still applies).
             // PageBleed either side: the album art's shadow (and other soft edges) may spill into the notch's padding.
             _viewportClip.Rect = new Windows.Foundation.Rect(-PageBleed, 0, e.NewSize.Width + 2 * PageBleed, e.NewSize.Height + Math.Max(Theme.LyricsExtraHeight, Theme.SpotifyPanelHeight));
+            _blurBox.InsertScalar("VW", (float)e.NewSize.Width);  // the pager blur's size follows the viewport
+            _blurBox.InsertScalar("VH", (float)e.NewSize.Height);
             _n.InsertScalar("Slot", (float)(e.NewSize.Width + 2 * PageBleed)); // one page step: its width plus the gap
             LayoutPages();
         };
@@ -168,6 +171,7 @@ public sealed class ExpandedFrame : Grid
         // between the music page, the taller pages and the media player's lyrics layout (compositor transform only).
         var shift = Anim.Expr(notch.Compositor, $"Vector3(0, Clamp(N.H - {Anim.F(Theme.ExpandedHeight)}, {Anim.F(Theme.MusicExpandedHeight - Theme.ExpandedHeight)}, {Anim.F(Math.Max(Theme.LyricsExpandedHeight, Theme.SpotifyExpandedHeight) - Theme.ExpandedHeight)}), 0)", ("N", notch));
         Anim.VisualOf(_footer, translation: true).StartAnimation("Translation", shift);
+        BuildBlurLayers();
 
         Music = new MusicPage(vm.Music, vm.SpotifyLike, vm.Lyrics, vm.SpotifyLibrary, notch.Compositor);
         _pageViews[PageId.Music] = Music;
@@ -246,6 +250,19 @@ public sealed class ExpandedFrame : Grid
         Stagger.Played += shown => { if (shown && _selectedPage == PageId.Claude) Claude.PlayEntrance(); };
         foreach (var (el, order) in Notifications.StaggerBlocks) Stagger.Add(el, order);
         Stagger.Add(_footerInner, 11); // page dots and devices: last, fading up gently
+        // The motion blur that follows the entrance reads the same blocks (read-only: their visuals' Opacity and timing).
+        RecordEntrance(PageId.Music, Music.EntranceBlocks);
+        RecordEntrance(PageId.Clipboard, Shelf.StaggerBlocks);
+        RecordEntrance(PageId.Usage, Usage.StaggerBlocks);
+        RecordEntrance(PageId.Focus, FocusTimer.StaggerBlocks);
+        RecordEntrance(PageId.Screenshots, Screenshots.StaggerBlocks);
+        RecordEntrance(PageId.Phone, Phone.StaggerBlocks);
+        RecordEntrance(PageId.Claude, Claude.StaggerBlocks);
+        RecordEntrance(PageId.Notifications, Notifications.StaggerBlocks);
+        _allBlocks.Add(new BlurTiming.Block(14)); // the date
+        _allBlocks.Add(FooterBlock);
+        Stagger.Played += OnEntranceBlur;
+        Claude.MascotBoundsChanged += UpdateMascotHole;
 
         // ---- Header pop-up (the header-icon features): over the pager and footer, under the header ----
         Popup = new HeaderPopup();
@@ -392,6 +409,7 @@ public sealed class ExpandedFrame : Grid
         if (enabled.Count == 0) return;
         index = Math.Clamp(index, 0, enabled.Count - 1);
         _selectedPage = enabled[index];
+        DrivePagerBlur();
         foreach (var nav in new[] { Navigator, Ask.Dots, Palette.Dots }) nav.SetSelected(index, animate);
         PageBadges.SetPageBadge(enabled[index], false);
     }
@@ -510,6 +528,7 @@ public sealed class ExpandedFrame : Grid
     /// </summary>
     public void SetOverlaysOpen(bool open)
     {
+        _open = open; // the pager blur follows page slides only while the notch is open
         if (open) { if (_overlaysOpen.Target < 1) _overlaysOpen.Snap(1); }
         else _overlaysOpen.SetTarget(0, Motion.FadeOut);
     }
@@ -575,6 +594,7 @@ public sealed class ExpandedFrame : Grid
         Glow.SetMusicIndex(pages.IndexOf(PageId.Music));
         LayoutIcons();
         LayoutPages();
+        UpdateMascotHole(); // the Claude page may have moved in the strip
     }
 
     private static void Detach(FrameworkElement view)
@@ -681,5 +701,126 @@ public sealed class ExpandedFrame : Grid
         if (e.PropertyName is not ("" or null or nameof(MainViewModel.ShowNotificationPrompt) or nameof(MainViewModel.NotificationPromptText))) return;
         _notify.Visibility = _vm.ShowNotificationPrompt ? Visibility.Visible : Visibility.Collapsed;
         _notify.SetContent(Icons.Bell, _vm.NotificationPromptText);
+    }
+
+    // ---- Motion blur (docs/BLUR-PLAN.md Phases 2 and 3) ------------------------------------------------------------
+    // Two backdrop-blur layers that only FOLLOW what already moves: "pager" over the pages (page slides, and the open /
+    // close entrance of the page you're on) and "footer" over the footer row (its entrance only, so the page navigator
+    // stays sharp while pages slide). The header (clock, rings, date, icons) is outside both. The Agents panel's mascots
+    // are cut out of the pager layer (a hole that slides with the Claude page), so they're never blurred.
+    private BlurLayer _pagerBlur = null!, _footerBlur = null!;
+    private CompositionPropertySet _blurBox = null!; // VW, VH: the viewport's size
+    private readonly Dictionary<PageId, List<(Microsoft.UI.Composition.Visual visual, BlurTiming.Block block)>> _entrance = new();
+    private readonly List<BlurTiming.Block> _allBlocks = new();
+    private static readonly BlurTiming.Block FooterBlock = new(11);
+    private CompSpring? _pageSpring;
+    private bool _open, _pagerDriven;
+    private PageId? _blurPage;
+
+    private void BuildBlurLayers()
+    {
+        var c = _n.Compositor;
+        _blurBox = c.CreatePropertySet();
+        _blurBox.InsertScalar("VW", (float)(Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right));
+        _blurBox.InsertScalar("VH", (float)(Theme.ExpandedContentHeight - Theme.HeaderHeight - Theme.S2 - Theme.FooterHeight));
+
+        // Pager: the viewport's clip area (PageBleed either side), down to where the footer starts (the same shift the
+        // footer's translation uses), so it never covers the footer.
+        _pagerBlur = new BlurLayer(c, "pager");
+        var pagerHost = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_viewport, pagerHost);
+        _pagerBlur.Attach(pagerHost);
+        string footerShift = $"Clamp(N.H - {Anim.F(Theme.ExpandedHeight)}, {Anim.F(Theme.MusicExpandedHeight - Theme.ExpandedHeight)}, {Anim.F(Math.Max(Theme.LyricsExpandedHeight, Theme.SpotifyExpandedHeight) - Theme.ExpandedHeight)})";
+        _pagerBlur.SetSize(Anim.Expr(c, $"Vector2(B.VW + {Anim.F(2 * PageBleed)}, Max(0, B.VH + {footerShift}))", ("B", _blurBox), ("N", _n)),
+                           new System.Numerics.Vector3((float)-PageBleed, 0, 0));
+
+        // Footer: rides on the footer (its translation), covering the navigator's overhang above and below the row.
+        _footerBlur = new BlurLayer(c, "footer");
+        var footerHost = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_footer, footerHost);
+        _footerBlur.Attach(footerHost);
+        double over = Math.Max(0, NavigatorTuning.ButtonHeight - Theme.FooterHeight) / 2 + NavigatorTuning.FooterNudgeDown;
+        void FooterBounds(double w, double h) =>
+            _footerBlur.SetBounds(new System.Numerics.Vector3((float)-PageBleed, (float)-over, 0), new System.Numerics.Vector2((float)(w + 2 * PageBleed), (float)(h + 2 * over)));
+        FooterBounds(Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right, Theme.FooterHeight);
+        _footer.SizeChanged += (_, e) => FooterBounds(e.NewSize.Width, e.NewSize.Height);
+        _footerBlur.Drive(BlurExpr.Appear("f.Opacity"), BlurTuning.Entrance, ("f", Anim.VisualOf(_footerInner)));
+    }
+
+    /// <summary>The window hands over the page spring (read-only): the pager blur shows while it moves and the notch is open.</summary>
+    public void BindBlur(CompSpring page)
+    {
+        _pageSpring = page;
+        _pagerBlur.Follow(page, when: () => _open);
+    }
+
+    private void RecordEntrance(PageId id, IEnumerable<(FrameworkElement element, int order)> blocks) =>
+        RecordEntrance(id, blocks.Select(b => (b.element, new BlurTiming.Block(b.order))));
+
+    private void RecordEntrance(PageId id, IEnumerable<(FrameworkElement element, BlurTiming.Block block)> blocks)
+    {
+        var list = new List<(Microsoft.UI.Composition.Visual, BlurTiming.Block)>();
+        foreach (var (el, block) in blocks)
+        {
+            list.Add((Anim.VisualOf(el), block));
+            _allBlocks.Add(block);
+        }
+        _entrance[id] = list;
+    }
+
+    /// <summary>
+    /// The pager's term for the page you're on: the entrance (sharp once its blocks are fully shown: the average of their
+    /// animated Opacity) or the page slide (sharp on a page, most blurred halfway), whichever is larger. Re-bound only when
+    /// the current page changes; the compositor does the rest.
+    /// </summary>
+    private void DrivePagerBlur()
+    {
+        if (_pagerDriven && _blurPage == _selectedPage) return;
+        _pagerDriven = true;
+        _blurPage = _selectedPage;
+        var refs = new List<(string, CompositionObject)> { ("N", _n) };
+        var xs = new List<string>();
+        if (_selectedPage is { } p && _entrance.TryGetValue(p, out var list))
+            for (int i = 0; i < list.Count; i++)
+            {
+                refs.Add(($"b{i}", list[i].visual));
+                xs.Add($"b{i}.Opacity");
+            }
+        string entrance = xs.Count == 0 ? "0" : BlurExpr.Appear(BlurExpr.Avg(xs));
+        string page = $"({BlurExpr.Page("N")} * {Anim.F(BlurTuning.Page / BlurTuning.Entrance)})";
+        _pagerBlur.Drive(BlurExpr.Max(entrance, page), BlurTuning.Entrance, refs.ToArray());
+    }
+
+    /// <summary>The open / close entrance started: both layers show until its last block (as timed by StaggerGroup) settles.</summary>
+    private void OnEntranceBlur(bool shown)
+    {
+        if (!MotionBlur.Enabled) return;
+        DrivePagerBlur();
+        double first = _allBlocks.Count > 0 ? _allBlocks.Min(b => b.Order) : 0;
+        double lastLayered = _allBlocks.Where(b => b.Layered).Select(b => b.Order).DefaultIfEmpty(0).Max();
+        double Tail(IEnumerable<BlurTiming.Block> blocks) => shown ? BlurTiming.ShowTail(blocks, first) : BlurTiming.HideTail(blocks, lastLayered);
+        if (_selectedPage is { } p && _entrance.TryGetValue(p, out var list) && list.Count > 0)
+            _pagerBlur.Arm(Math.Max(Tail(list.Select(x => x.block)), _pageSpring?.Model.RemainingDuration ?? 0));
+        _footerBlur.Arm(Tail(new[] { FooterBlock }));
+    }
+
+    /// <summary>
+    /// Cuts the Agents panel out of the pager blur: a hole at the panel's spot in the Claude page (plus a margin, down to
+    /// the bottom), moved by expression with the Claude page's slot in the strip, so it's right on every frame of a slide.
+    /// </summary>
+    private void UpdateMascotHole()
+    {
+        int ci = _vm.Pages.IndexOf(PageId.Claude);
+        if (ci < 0 || Claude.MascotBounds is not { } m)
+        {
+            _pagerBlur.SetClip(null);
+            return;
+        }
+        double g = BlurTuning.MascotHoleMargin;
+        // Layer space: the layer starts PageBleed left of the viewport; page ci sits at ci * Slot in the strip.
+        var hole = new Windows.Foundation.Rect(PageBleed + m.X - g, m.Y - g, m.Width + 2 * g, 100_000);
+        var offset = Anim.Expr(_n.Compositor, "Vector2((Ci - N.Page) * N.Slot, 0)", ("N", _n));
+        offset.SetScalarParameter("Ci", ci);
+        _pagerBlur.ClipHole(hole, offset);
     }
 }

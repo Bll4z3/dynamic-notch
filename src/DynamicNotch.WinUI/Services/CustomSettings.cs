@@ -28,6 +28,10 @@ public sealed class CustomSettings
     /// <summary>smooth (default), snappy, bouncy, calm, reduced.</summary>
     public string MotionFeel { get; set; } = "smooth";
     public double MotionSpeed { get; set; } = 1.0;
+    /// <summary>Soft blur that follows the animations while things move (off in performance mode; docs/BLUR-PLAN.md).</summary>
+    public bool MotionBlur { get; set; } = true;
+    /// <summary>subtle, standard (default), strong.</summary>
+    public string MotionBlurStrength { get; set; } = "standard";
 
     // ---- Notch look ----
     public double Highlight { get; set; } = Theme.DefaultHighlight;
@@ -132,6 +136,7 @@ public sealed class CustomSettings
         ButtonRoundness = C(ButtonRoundness, 0, 1, 1);
         MotionFeel = Pick(MotionFeel, "smooth", "smooth", "snappy", "bouncy", "calm", "reduced");
         MotionSpeed = C(MotionSpeed, 0.5, 1.5, 1);
+        MotionBlurStrength = Pick(MotionBlurStrength, "standard", "subtle", "standard", "strong");
         Highlight = C(Highlight, 0, 0.2, Theme.DefaultHighlight);
         ShadowIntensity = C(ShadowIntensity, 0, 1.5, 1);
         GlowIntensity = C(GlowIntensity, 0, 1.5, 1);

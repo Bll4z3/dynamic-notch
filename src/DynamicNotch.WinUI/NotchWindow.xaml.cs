@@ -233,6 +233,7 @@ public sealed partial class NotchWindow : Window
             case Native.WM_SETTINGCHANGE:
                 Anim.RefreshSystemSetting();
                 ProgressAmbient.Refresh();
+                MotionBlur.Refresh(); // Windows' animation effects turned off: no motion blur either
                 break;
             case Native.WM_HOTKEY when wParam.ToInt32() == AskHotkeyId:
                 Ui.Post(OnAskHotkey);
@@ -305,6 +306,7 @@ public sealed partial class NotchWindow : Window
         n.InsertScalar("QuickFly", 0); // the indicators' quick plain flight (performance mode / animations off)
         n.InsertScalar("Plain", 0);
         n.InsertScalar("Full", (float)_morphFullHeight);
+        MotionBlur.Warm(c); // the blur effects compile now, not on the first animation that blurs
 
         // All content is clipped to the live body shape, so nothing ever overflows the morph.
         Anim.VisualOf(ContentRoot).Clip = _shape.CreateBodyClip();

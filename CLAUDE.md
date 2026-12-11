@@ -88,6 +88,21 @@
   `--mascot-lab [tour|stress|transitions|alloc|openclose] [--static] [--low]` (openclose: frame gaps after going live, %TEMP%\mascot-open.txt) (galleries + the real page on a fake session,
   runs beside the notch); `--open claude --claude-demo mascots|mascots-stress` in the notch.
 
+## Motion blur (built in phases, `docs/BLUR-PLAN.md` is the source of truth)
+
+- The blur only follows animations: never change a spring, timing, delay, easing or stagger for it. Engine
+  `Animation/MotionBlur.cs` (`MotionBlur` gate + "MB.K", `BlurExpr` terms, `BlurLayer`, `BlurPool`), every number in
+  `Views/BlurTuning.cs`. Settings `MotionBlur` / `MotionBlurStrength` (Customisation ▸ Motion); off whenever
+  `ClaudeMotion.Plain`. Dev: `--blur off|subtle|standard|strong` (session override), `--blur-debug` (tint + `logs\blur.log`),
+  `--low-power` / `--full-power` (force performance mode on / off for the run: Energy Saver on battery turns the blur
+  off), `--blur-selftest [--out f]` (headless). Layers use Balanced blur (Speed ghosted text at small radii). Checks: `scripts/blur-motion-guard.ps1` (protected motion files
+  byte-identical to the recorded baseline, no animation line changed elsewhere; tag blur-only lines `// blur`) and
+  `scripts/blur-perf.ps1 -Exe <exe>` (perf A/B; needs the user's notch closed).
+- Surfaces so far: `ExpandedFrame`'s "pager" layer (page slides + the current page's entrance, read from its stagger
+  blocks' visual Opacity) and "footer" layer (entrance only); timing from `BlurTiming` (StaggerGroup's own numbers,
+  read-only). The Claude page's Agents panel is a hole in the pager clip (`ClaudePage.MascotBounds`) that slides with
+  the page: mascots are never blurred. `MusicPage.EntranceBlocks` must match `RegisterEntrance`.
+
 ## Notch Link (PC ↔ phone link)
 
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.

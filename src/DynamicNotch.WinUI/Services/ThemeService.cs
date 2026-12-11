@@ -68,6 +68,7 @@ public sealed class ThemeService
         Views.ProgressIndicator.SetGlobalStyle(Views.ProgressIndicator.ParseStyle(s.ProgressStyle), animate: false);
         Views.ProgressIndicator.SetColorBlindGlyphs(s.ColorBlindGlyphs, animate: false);
         Motion.SetFeel(s.MotionFeel, s.MotionSpeed);
+        Animation.MotionBlur.SetPreference(s.MotionBlur, s.MotionBlurStrength);
         Theme.HighlightStrength = s.Highlight;
         Theme.ShadowIntensity = s.ShadowIntensity;
         Theme.ApplyAccent(ResolveAccent());
@@ -111,7 +112,9 @@ public sealed class ThemeService
         { parts |= Part.Radius; Theme.SetRadii(b.CornerRadius, EffectiveTileRadius(b)); ScheduleRadiusWalk(); }
         if (a.ButtonRoundness != b.ButtonRoundness) { parts |= Part.Radius; ButtonShape.SetRoundness(b.ButtonRoundness); }
         if (a.MotionFeel != b.MotionFeel || a.MotionSpeed != b.MotionSpeed)
-        { parts |= Part.Motion; Motion.SetFeel(b.MotionFeel, b.MotionSpeed); }
+        { parts |= Part.Motion; Motion.SetFeel(b.MotionFeel, b.MotionSpeed); Animation.MotionBlur.Refresh(); }
+        if (a.MotionBlur != b.MotionBlur || a.MotionBlurStrength != b.MotionBlurStrength)
+        { parts |= Part.Motion; Animation.MotionBlur.SetPreference(b.MotionBlur, b.MotionBlurStrength); }
         if (a.Highlight != b.Highlight || a.ShadowIntensity != b.ShadowIntensity || a.NavigatorAccentTint != b.NavigatorAccentTint)
         {
             parts |= Part.Surface;

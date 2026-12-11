@@ -71,6 +71,13 @@ public partial class App : Application
         int slowAt = Array.FindIndex(_args, a => a.Equals("--anim-slow", StringComparison.OrdinalIgnoreCase));
         if (slowAt >= 0 && slowAt + 1 < _args.Length && double.TryParse(_args[slowAt + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var slow))
             Design.Motion.DevSlowdown = Math.Clamp(slow, 0.02, 1);
+        // Dev: `--blur off|subtle|standard|strong` overrides the Blur effects setting for this run (never saved; for
+        // A/B perf runs, since dev builds share the real settings.json); `--blur-debug` tints live blur layers and logs
+        // each show / hide to logs\blur.log.
+        int blurAt = Array.FindIndex(_args, a => a.Equals("--blur", StringComparison.OrdinalIgnoreCase));
+        string? blurMode = blurAt >= 0 && blurAt + 1 < _args.Length ? _args[blurAt + 1].ToLowerInvariant() : null;
+        if (blurMode is "off" or "subtle" or "standard" or "strong") MotionBlur.DevOverride = blurMode;
+        MotionBlur.Debug = _args.Contains("--blur-debug", StringComparer.OrdinalIgnoreCase);
         var settings = new SettingsService();
         settings.Load();
         // The chosen UI font goes into Theme before any style or view is built.
@@ -81,6 +88,7 @@ public partial class App : Application
         theme.ApplySaved();
         Styles.Register(Resources);
         Anim.RefreshSystemSetting();
+        MotionBlur.Refresh();
 
         // Dev: `--mascot-lab [tour|stress|three]` opens the mascot lab alone (no notch, no tray; see MascotLabWindow).
         if (_args.Contains("--mascot-lab", StringComparer.OrdinalIgnoreCase))
@@ -240,11 +248,16 @@ public partial class App : Application
         _window.AttachTheme(theme);
         _window.AttachClaudeCode(claudeCode);
         // Performance mode: Low power when chosen, or (auto) on battery saver and in remote desktop sessions.
+        // Dev: `--low-power` forces it for this run without touching the setting (scripts/blur-perf.ps1 -LowPower);
+        // `--full-power` keeps it off for this run (e.g. checking motion on battery while Energy Saver is on).
+        bool devLowPower = _args.Contains("--low-power", StringComparer.OrdinalIgnoreCase);
+        bool devFullPower = _args.Contains("--full-power", StringComparer.OrdinalIgnoreCase);
         void ApplyPower()
         {
-            Motion.LowPower = theme.ResolveLowPower(quick.EnergySaverOn);
+            Motion.LowPower = !devFullPower && (devLowPower || theme.ResolveLowPower(quick.EnergySaverOn));
             Views.Visualizer.FrameRate = Motion.LowPower ? 15 : Motion.VisualizerFps;
             Views.ProgressAmbient.Refresh(); // performance mode stops the indicators' breathing and bolt pulse
+            MotionBlur.Refresh();            // and turns motion blur off
         }
         ApplyPower();
         quick.Changed += ApplyPower;

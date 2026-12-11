@@ -193,6 +193,9 @@ public sealed class ClaudePage : UserControl
         _cards.Children.Add(_mascots);
         Grid.SetRow(_cards, 2);
         _root.Children.Add(_cards);
+        // The pager's motion blur leaves the Agents panel sharp: tell it when the panel's spot changes.
+        _mascots.SizeChanged += (_, _) => CheckMascotBounds();
+        SizeChanged += (_, _) => CheckMascotBounds();
 
         // ---- Off / no sessions ----
         _off.Style = PhonePage.StyleOf("CaptionText");
@@ -252,6 +255,7 @@ public sealed class ClaudePage : UserControl
             : "No Claude Code sessions open. Start one and it shows up here";
         _off.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
         foreach (var el in new UIElement[] { _top, _activity, _cards }) el.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        CheckMascotBounds();
 
         UpdateTabs(sessions, s, animate);
         if (s == null)
@@ -605,7 +609,7 @@ public sealed class ClaudePage : UserControl
     public bool InStrip
     {
         get => _inStrip;
-        set { if (_inStrip == value) return; _inStrip = value; _vm.InPopup = !value; }
+        set { if (_inStrip == value) return; _inStrip = value; _vm.InPopup = !value; CheckMascotBounds(); }
     }
     private bool _inStrip = true;
 
@@ -614,6 +618,32 @@ public sealed class ClaudePage : UserControl
 
     /// <summary>Raised when <see cref="TargetExtraHeight"/> changes (the window resizes the notch).</summary>
     public event Action? TargetExtraChanged;
+
+    /// <summary>
+    /// Where the Agents panel (mascots) sits in the page, at rest (layout offsets, no compositor transforms), or null when
+    /// it isn't showing or the page is in the header pop-up. Only its left, top and width are kept up to date: the motion
+    /// blur leaves everything from there down sharp, so the panel's own growing height doesn't matter.
+    /// </summary>
+    public Windows.Foundation.Rect? MascotBounds { get; private set; }
+
+    /// <summary>Raised when <see cref="MascotBounds"/> changes.</summary>
+    public event Action? MascotBoundsChanged;
+
+    private void CheckMascotBounds()
+    {
+        Windows.Foundation.Rect? r = null;
+        if (_inStrip && _mascotsShown && _mascots.Visibility == Visibility.Visible && _cards.Visibility == Visibility.Visible && _mascots.ActualWidth > 0)
+        {
+            var o = _root.ActualOffset + _cards.ActualOffset + _mascots.ActualOffset;
+            r = new Windows.Foundation.Rect(o.X, o.Y, _mascots.ActualWidth, Math.Max(1, _mascots.ActualHeight));
+        }
+        bool same = r is { } a && MascotBounds is { } b
+            ? Math.Abs(a.X - b.X) < 0.5 && Math.Abs(a.Y - b.Y) < 0.5 && Math.Abs(a.Width - b.Width) < 0.5
+            : r == null && MascotBounds == null;
+        if (same) return;
+        MascotBounds = r;
+        MascotBoundsChanged?.Invoke();
+    }
 
     private void UpdatePageHeight()
     {
@@ -634,6 +664,7 @@ public sealed class ClaudePage : UserControl
             else _mascots.SetLive(false);
             UpdatePageHeight();
             TargetExtraChanged?.Invoke();
+            CheckMascotBounds();
         }
         if (!on) { UpdateAgents(s, animate); return; }
         _mascots.SleepAfter = _vm.MascotSleepAfter;

@@ -419,6 +419,24 @@ internal sealed class CustomisationTabView : Grid
             : "Off: Windows' Animation effects setting is off");
         yield return style;
         yield return Slider("Animation speed", null, 0.5, 1.5, 0.05, v => $"{v:0.00}x", s => s.MotionSpeed, (s, v) => s.MotionSpeed = v, demo);
+        // Motion blur (docs/BLUR-PLAN.md): it only follows the animations above and is gone the moment they settle.
+        var blur = Toggle("Blur effects", "", s => s.MotionBlur, (s, v) => s.MotionBlur = v);
+        var blurText = (StackPanel)blur.Children[0];
+        var blurNote = new TextBlock { Style = SettingsUi.StyleOf("CaptionText"), Foreground = Theme.SecondaryText, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None, Margin = Theme.GapTopS1 };
+        blurText.Children.Add(blurNote);
+        _refreshers.Add(_ => blurNote.Text = !_theme.Current.MotionBlur || MotionBlur.Enabled
+            ? "Soft blur while things move. Off in performance mode."
+            : "Paused: performance mode, the Reduced style or Windows' Animation effects setting is on");
+        yield return blur;
+        var strength = Choice("Blur strength", null, s => s.MotionBlurStrength, (s, v) => s.MotionBlurStrength = v, null,
+            ("subtle", "Subtle"), ("standard", "Standard"), ("strong", "Strong"));
+        _refreshers.Add(_ =>
+        {
+            bool on = _theme.Current.MotionBlur;
+            strength.Opacity = on ? 1 : 0.55;
+            strength.IsHitTestVisible = on;
+        });
+        yield return strength;
     }
 
     // ---- Behaviour -------------------------------------------------------------------------------------------

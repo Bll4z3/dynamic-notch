@@ -801,7 +801,7 @@ public sealed class ClaudePermissionCard : UserControl
     public void PlayEntrance()
     {
         if (_current == null) return;
-        if (ClaudeMotion.Rich) ClaudeEffects.ClearBlur(_frame, ClaudeMotion.CardBlur, ClaudeMotion.CardBlurMs);
+        if (ClaudeMotion.Rich && MotionBlur.Enabled) ClaudeEffects.ClearBlur(_frame, ClaudeMotion.CardBlur, ClaudeMotion.CardBlurMs);
         PulseEdge(3);
     }
 

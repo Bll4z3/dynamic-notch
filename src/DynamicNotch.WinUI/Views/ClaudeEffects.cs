@@ -122,16 +122,10 @@ internal static class ClaudeEffects
         {
             var visual = Anim.VisualOf(el);
             var c = visual.Compositor;
-            var effect = new GaussianBlurEffect
-            {
-                Name = "Blur",
-                BlurAmount = (float)amount,
-                BorderMode = EffectBorderMode.Soft,
-                Optimization = EffectOptimization.Speed,
-                Source = new CompositionEffectSourceParameter("backdrop"),
-            };
-            var brush = c.CreateEffectFactory(effect, new[] { "Blur.BlurAmount" }).CreateBrush();
+            // The same effect as before (Gaussian "Blur" over "backdrop", Soft borders, Speed), compiled once and cached.
+            var brush = MotionBlur.Factory(c, hard: false, speed: true).CreateBrush();
             brush.SetSourceParameter("backdrop", c.CreateBackdropBrush());
+            brush.Properties.InsertScalar("Blur.BlurAmount", (float)amount);
             var sprite = c.CreateSpriteVisual();
             sprite.Brush = brush;
             sprite.Size = new Vector2((float)el.ActualWidth, (float)el.ActualHeight);

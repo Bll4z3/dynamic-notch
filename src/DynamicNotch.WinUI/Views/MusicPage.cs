@@ -246,6 +246,27 @@ public sealed partial class MusicPage : Grid
         g.Add(_arrowWrap, 10, layered: true);
     }
 
+    /// <summary>
+    /// Read-only: the same blocks <see cref="RegisterEntrance"/> adds (keep the two in step), with their order, layering
+    /// and preset, for the motion blur that follows the entrance (ExpandedFrame). Nothing here moves anything.
+    /// </summary>
+    public IEnumerable<(FrameworkElement element, BlurTiming.Block block)> EntranceBlocks
+    {
+        get
+        {
+            yield return (_artHost, new BlurTiming.Block(1, true, Motion.ArtEnter));
+            for (int i = 0; i < _lineIn.Count; i++) yield return (_lineIn[i], new BlurTiming.Block(3 + i, true));
+            yield return (_lyricsHost, new BlurTiming.Block(3, true));
+            yield return (_progress, new BlurTiming.Block(5, true));
+            yield return (_buttonIn[_play], new BlurTiming.Block(6.5, true));
+            yield return (_buttonIn[_prev], new BlurTiming.Block(7.5, true));
+            yield return (_buttonIn[_next], new BlurTiming.Block(7.5, true));
+            yield return (_buttonIn[_lyricsButton], new BlurTiming.Block(8, true));
+            yield return (_buttonIn[_heart], new BlurTiming.Block(9, true, Motion.HeartPop));
+            yield return (_arrowWrap, new BlurTiming.Block(10, true));
+        }
+    }
+
     /// <summary>The lyrics panel's host (its stagger block fades without scaling).</summary>
     public FrameworkElement LyricsHostElement => _lyricsHost;
 

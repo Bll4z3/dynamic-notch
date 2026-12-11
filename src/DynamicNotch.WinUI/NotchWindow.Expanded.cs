@@ -51,6 +51,7 @@ public sealed partial class NotchWindow
     {
         _frame = new ExpandedFrame(Vm, _shape.Props) { HorizontalAlignment = HorizontalAlignment.Center };
         ExpandedLayer.Children.Add(_frame);
+        _frame.BindBlur(_page); // blur: the pager blur reads the page spring (never drives it)
 
         // The header ring/time only exist on pages 1-2 (the Ask page gets its own header in stage 4).
         AddMatched(NotchRing, _frame.HeaderRing, edge: +1, parentShifted: false, want: 0,
