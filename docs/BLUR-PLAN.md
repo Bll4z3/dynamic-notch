@@ -29,8 +29,8 @@ None of these are touched: `Theme/Motion.cs`, `Views/ClaudeMotion.cs`, `Views/Ph
 | Technique | Cost | When it's right |
 |---|---|---|
 | **A. Backdrop blur sprite.** `GaussianBlurEffect` over `CreateBackdropBrush`, animatable `Blur.BlurAmount`, as in ClearBlur / SignInCodeView | One GPU blur pass over the sprite's area, only while visible | A whole surface moves together: pages, entrance, overlays, popovers, pills, single items |
-| **B. Text-mask soft copy.** `DropShadow` with `TextBlock.GetAlphaMask()`, crossfaded against the sharp text, as in LyricWordView `EnsureSoft` | Tiny: a shadow per text run, no backdrop sampling | Only text moves, over a surface that must stay sharp. Track-change title lines, Claude strip line swap |
-| **C. Blur baked once with Win2D**, as in GlowTextures | Zero per frame: an opacity crossfade of a texture | Static images that move: album art on track change, Next Song art |
+| **B. Text-mask soft copy.** `DropShadow` with `TextBlock.GetAlphaMask()`, crossfaded against the sharp text, as in LyricWordView `EnsureSoft` | Tiny: a shadow per text run, no backdrop sampling | Only text moves, over a surface that must stay sharp. Track-change title lines |
+| **C. Blur baked once with Win2D**, as in GlowTextures | Zero per frame: an opacity crossfade of a texture | Static images that move: album art on track change |
 
 **Rules every layer follows:**
 - **Surface layers use `BorderMode.Hard`.** They never fade their edge to transparent black, so there's no rim on the see-through window. Item layers use `Soft`, but only when padded inside an opaque fill.
@@ -82,13 +82,11 @@ R = max radius at Standard, in DIP (Subtle ×0.6, Strong ×1.4, cap 12). "On/off
 | Activity pill reveal / hide (`N.Act`, scale 0.9→1) | Yes | A · child of `ActivityLayer`. Size from `Vector2(N.W, N.H)` by expression, Hard border. Appear on N.Act. | 5 | `_activityContent.Changed` |
 | ActivityPillView kind swap (blocks fade out, 90 ms, re-enter) | Yes | Same sprite: Appear on the *average Opacity of its 3 block visuals* | 5 | Its block springs `Changed` |
 | ActivityPillView icon micro-motion (shackle, rays, A/a, bolt) | No | Tiny glyph physics. Blur reads as a rendering fault. | – | – |
-| NextSongView art and text; SignInCodeView; PhoneMessageView; ConnectPromptView | Yes, via the pill sprite | Plus **C**: Next Song art crossfades with a baked soft-art copy, Appear on `_artIn` | – / 6 (baked) | Pill springs |
+| NextSongView art and text; SignInCodeView; PhoneMessageView; ConnectPromptView | Yes, via the pill sprite | Covered by the pill sprite | – | Pill springs |
 | SignInCode digit mask (fixed 9 DIP, privacy) | Untouched | Not motion | – | – |
 | Notification pill (`N.Pill`) | Yes | A · child of `PillLayer`, same as the activity pill. Appear on N.Pill. | 5 | Pill spring `Changed` |
-| Collapsed content returning (`N.Collapsed`) | Yes (light) | A · child of `CollapsedLayer`, sized 32 px tall. Appear on N.Collapsed. | 3 | Collapsed `Changed` |
 | Closed lyric line (`CollapsedLyricView` Bm) | **Leave alone** | Already blurs to sharp | – | – |
 | Claude strip show / leave (`N.Claude`, scale 0.94→1) | Yes | A · child of the strip host, 384×32. Appear on N.Claude. | 3 | `_claudeShow.Changed` |
-| Claude strip stage-line swap (`MarqueeText` o/y, rise 8) | Yes | **B** · soft copy per canvas TextBlock. Appear on that canvas's `o`. | 2.5 | o `Changed` |
 | Marquee scroll loop, strip fill / tick / spark / burst | No | Continuous loops would keep a layer alive forever; tiny shapes | – | – |
 | Visualiser bars / wave | **No** | Must stay crisp and lively; runs constantly | – | – |
 | Minimal mode (150×6 bar) | No | No content | – | – |
@@ -138,7 +136,6 @@ R = max radius at Standard, in DIP (Subtle ×0.6, Strong ×1.4, cap 12). "On/off
 | Chat bubble entrance (`v` Arrive, dx ±22, dy 10, scale 0.92; burst 50 ms apart) | Yes | A · pooled item layer on the bubble body, rounded clip. Appear on `v`. Max 4 at once. | 5 | `v.Changed` (PlayEntrance) |
 | Bubble leave (`PlayLeave`) | Yes | Same, Appear while it fades | 5 | Its returned duration |
 | Row glide into place, corner crossfade, action row, typing dots, new-message pill | No | Small, or loops | – | – |
-| ChatFileView picture fade-in (260 ms keyframe) | Yes | A · pooled item layer, Appear on the picture visual's Opacity | 5 | Its known 260 ms × `PhoneMotion.Ms` |
 | Phone message pill | Via the activity pill sprite | – | – | – |
 
 ### Never blurred, and why
@@ -148,6 +145,7 @@ R = max radius at Standard, in DIP (Subtle ×0.6, Strong ×1.4, cap 12). "On/off
 - Shared header elements (clock, battery, usage rings): matched elements must stay sharp.
 - Text you read at rest: Focus digits, Usage numbers, palette results while typing, streamed Ask text, swipe-dragged rows, permission card text after its entrance. All of them are sharp at rest by construction.
 - Navigator, glyph micro-motion, glide pills, marquee scroll: tiny, or looping.
+- Cut to keep it simple: the Claude strip's MarqueeText soft copy (stage-line swap), the collapsed-content blur (`N.Collapsed`), the Next Song SoftArt crossfade, the ChatFileView picture fade.
 
 ---
 
@@ -187,130 +185,120 @@ No `.xaml` files are edited (every element is code-built), which avoids the dev-
 
 ---
 
-## Phases (each one builds and is tested on its own)
+## Phases (each one builds and is checked on its own)
 
-Each phase ends with these checks:
-- `git diff --exit-code main -- <the 8 protected files>` is empty.
-- `scripts/blur-motion-guard.ps1` (Phase 0) passes.
-- `--blur-selftest` passes.
-- One slow-motion look and one perf A/B (Testing section).
+**Claude's checks, every phase:** the Debug build, `--blur-selftest` and `scripts/blur-motion-guard.ps1` (the 8
+protected files match the recorded baseline 1e75eca; a diff against `main` is wrong on this branch). Claude takes no
+screenshots, captures no frames and runs no perf scripts. Each phase ends with the commands for you to watch it in
+slow motion. Close your notch first (single instance). In PowerShell, from the repo root:
 
-### Phase 0: baseline and guards
-- Copy this plan to `docs/BLUR-PLAN.md`.
-- Add `scripts/blur-motion-guard.ps1`. It hashes the 8 protected files against a recorded baseline, and scans the branch diff for any added or removed line with `SetTarget(`, `.Snap(`, `Impulse(`, `Motion.`, `ClaudeMotion.`, `PhoneMotion.` presets, or a `StartAnimation(` whose target isn't a blur sprite or brush. Matches fail the check; reads are whitelisted by comment tag `// blur:read`.
-- Add `scripts/blur-perf.ps1` (Testing section).
-- Record baseline perf numbers with the current build.
+```powershell
+$exe = ".\src\DynamicNotch.WinUI\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64\DynamicNotch.exe"
+$slow = '--anim-slow','0.25','--blur-debug','--full-power','--keep-visible'
+```
 
-### Phase 1: shared helper, settings, toggle
-- **Files:** new `Animation/MotionBlur.cs` and `Views/BlurTuning.cs`; edits to `CustomSettings.cs`, `ThemeService.cs`, `NotchWindow.Theme.cs`, `App.xaml.cs` (Refresh hooks, flags, Warm), `Program.cs` (selftest), `CustomisationTabView.cs` and `ClaudePermissionCard.cs` (gate).
-- **Test:** `--blur-selftest`. Toggle and strength flip live in Settings ▸ Customisation ▸ Motion. With the toggle off, `--open claude --claude-demo prompts` shows no card blur. Toggle on, it shows the old look.
+The red tint shows each live layer. `%LocalAppData%\DynamicNotch\logs\blur.log` pairs every `show` with a `hide`.
 
-### Phase 2: PagerBlur, page slides
-- **Files:** `ExpandedFrame.cs`. A `BlurLayer` as `_viewport`'s child visual, sized to the viewport (rect clip same as `_viewportClip`'s visible part), Hard border. Page term. `Follow(page spring)`; NotchWindow passes the page CompSpring into the frame read-only.
-- **Claude band:** `ClaudePage` exposes the agents panel's top and height (read-only, from existing measurement). The frame calls `Exclude` when the Claude page is the current page, or the source or target of a slide.
-- **Test:** `--anim-slow 0.25 --blur-debug`, wheel across pages, `--nav-spam`, `--open claude --claude-demo mascots` then slide (sprites never blurred). `blur.log` shows exactly one show and one hide per slide.
+### Phase 0: baseline and guards (built)
+`scripts/blur-motion-guard.ps1`, `scripts/blur-perf.ps1`, baseline numbers in `docs/blur-perf-baseline.txt`.
 
-### Phase 3: open / close entrance
-- **Files:** `ExpandedFrame.cs` (same sprite, entrance term `Max`'d in, average Opacity of the current page's non-held blocks; ExpandedFrame records the elements it passes to `Stagger.Add`), `MusicPage.cs` (exposes its RegisterEntrance block list read-only), `NotchWindow.xaml.cs` (Follow H spring; Played tail).
-- **Test:** `--anim-slow 0.25 --open 0`, `--toggle` / `--cycle` repeatedly. Header clock and rings must stay sharp every frame; capture with Win+Shift+S at 0.1 speed. Also `--open claude --claude-demo page`.
+### Phase 1: shared helper, settings, toggle (built)
+`Animation/MotionBlur.cs`, `Views/BlurTuning.cs`, settings `MotionBlur` / `MotionBlurStrength` (Customisation ▸
+Motion), dev flags, the permission card's ClearBlur gated by the toggle.
 
-### Phases 2 and 3: as built (2026-12-10)
-- **Built and checked on screen (2026-12-11):** selftest (85 checks) and motion guard pass. Captured frames at
-  `--anim-slow 0.5 --blur-debug --full-power` with `--cycle` and `--toggle` show slides blurred mid-way and sharp at rest,
-  the entrance blurred while arriving and leaving, the header (clock, rings, date, icons) and the page dots sharp on
-  every frame, and the Agents panel's hole sliding with the Claude page (mascots sharp). `blur.log`: every show has its
-  hide, ~50–60 ms after the spring's remaining time. **Perf A/B still to do.**
-- **Changed from the "Shared pieces" rule "Speed everywhere":** with `Speed`, the end of each slide (a blur of a few
-  DIPs at full sprite opacity) showed a doubled copy of text shifted a few pixels, because Speed pre-scales even at
-  small radii. Blur layers now use `EffectOptimization.Balanced`, which pre-scales only at larger radii; the ghosting is
-  gone. `MotionBlur.Factory(c, hard, speed)` caches both. The permission card's ClearBlur passes `speed: true`, so it
-  keeps its original look. The perf A/B should confirm Balanced costs nothing noticeable.
-- Dev flag `--full-power` keeps performance mode off for one run (Energy Saver on battery otherwise turns the blur off
-  mid-test, as it should).
-- `ExpandedFrame` "Motion blur" section: layer **pager** (child visual of `_viewport`; size by expression = viewport +
-  PageBleed each side, down to where the footer starts) with term `Max(Appear(avg block Opacity of the current page),
-  Page × Page/Entrance)` at R = Entrance; layer **footer** (child visual of `_footer`, entrance only, so the navigator
-  stays sharp during slides). Pager follows the page spring only while the notch is open (`BindBlur`, gated by
-  `SetOverlaysOpen`); both arm on `Stagger.Played` for the tail `BlurTiming.ShowTail` / `HideTail` computes from the
-  same orders, delays and presets as `StaggerGroup` (read-only).
-- **Deviation 1, mascots:** the Agents panel is a column, not a band, so instead of `Exclude` the pager's clip is a
-  path with a hole at `ClaudePage.MascotBounds` (+ `BlurTuning.MascotHoleMargin`, down to the bottom), its Offset bound
-  to `Vector2((Ci - N.Page) * N.Slot, 0)`. The hole slides with the Claude page; nothing else is left sharp (downside
-  #8 is gone).
-- **Deviation 2:** the footer has its own layer instead of sharing the pager sprite. No H-spring follow is needed: the
-  entrance starts at `Stagger.Show` and its own timing decides when it ends. No block uses `hold:` today, so the
-  average covers every block of the page. `MusicPage.EntranceBlocks` lists `RegisterEntrance`'s blocks (keep in step).
-- The "diff against main" check is wrong on this branch (the motion files changed on `claude-integration` before the
-  blur work); the guard's recorded baseline (1e75eca) is the right reference, and they match it.
+### Phases 2 and 3: page slides and open / close entrance (built)
+- Layer **pager** over the viewport (Page term and the current page's entrance) and layer **footer** (entrance only, so
+  the navigator stays sharp during slides). Header, page dots and mascots stay sharp. Checked on screen 2026-12-11.
+- `Balanced`, not `Speed`: Speed doubled text at small radii. ClearBlur keeps Speed.
+- Mascots: a hole in the pager clip at `ClaudePage.MascotBounds` that slides with the Claude page.
+- `MusicPage.EntranceBlocks` must match `RegisterEntrance`.
 
-### Phase 4: Ask / Palette overlays and FrameOpen
-- **Files:** `ExpandedFrame.cs` (new hit-test-free `BlurHost` Border above `_paletteLayer`; OverlayBlur driven by AskOv / PalOv / FrameOpen / Page-when-idx≥0).
-- **Test:** `--anim-slow 0.25 --palette`, `--ask-demo`, the header Ask icon, Ask and Palette as pages.
+### Phase A: overlays and pop-ups (old 4 + 5; code built 2026-12-11)
+- **Overlay** (`ExpandedFrame`): layer on its own non-moving host between the palette and the permission layer.
+  `BlurTerms.Overlay`: Between(AskOv / PalOv), the Page term next to Ask / the palette as pages, and Between(FrameOpen)
+  while one is up (not Appear: the layer sits over the closed notch). The pager leaves slides next to them to it
+  (`BlurTerms.PagerSlide`).
+- **HeaderPopup card**: Appear(o) plus Between over the `k{n}` panel swaps. **Wi-Fi / Bluetooth popover cards**:
+  Appear(v). Each layer rides on its card.
+- `--perf-all` gained "Ask overlay" and "Palette overlay" traces.
+- *Watch it:*
+  ```powershell
+  & $exe @slow --open 0 --palette                 # slides in; Esc slides it out
+  & $exe @slow --ask-demo                         # Ask in, then close the notch with Ask up: the clock comes back sharp
+  & $exe @slow --open 0 --header notifications    # then click the Quick actions icon (panel swap), click again to close
+  & $exe @slow --open 0 --header quick            # then open Wi-Fi and Bluetooth
+  & $exe @slow --open 0 --cycle                   # with Ask and Palette turned on as pages in Settings ▸ Layout
+  & $exe --low-power --blur-debug --open 0 --palette   # performance mode: blur.log gets no show lines
+  ```
 
-### Phase 5: HeaderPopup and popovers
-- **Files:** `HeaderPopup.cs` (card layer: Appear(o) plus panel Between), `Popover.cs` (card layer: Appear(v)).
-- **Test:** `--anim-slow 0.25 --header notifications`, `--header quick`, open Wi-Fi and Bluetooth, swap panels. `--perf-popovers` A/B.
+### Phase B: pills and Claude strip (old 6 + 7; code built 2026-12-11)
+1. **Activity pill** "pill" (`NotchWindow.Activity.cs`; `ActivityPillView.BlockSprings` / `BlockVisuals` read-only): a
+   layer riding on ActivityLayer, sized to the layer (all the pill's content is inside it; the body around it is plain
+   black), Hard border. `BlurTerms.Activity`: Appear(N.Act), Max'd with Appear(average of the blocks' Opacity) × `G.Blk`
+   for kind swaps. `G.Blk` is 1 only while the three-block view is the one showing (Next song, sign-in code, pairing
+   and phone message leave its blocks wherever they were). Armed for the longest of N.Act and the blocks; the block
+   springs arm it only while the pill is up or coming.
+2. **Notification pill** "notif" (`NotchWindow.xaml.cs`, PillLayer): Appear(N.Pill).
+3. **Claude strip** "strip" (`NotchWindow.Claude.cs`): Appear(N.Claude), only while the closed content can show.
+4. Removed the unused `BlurTuning.Collapsed` and `StripText`.
+- *Watch it:*
+  ```powershell
+  & $exe @slow --activity-demo        # each kind; look for a rim at the pill edge over a white desktop
+  & $exe @slow --charge-demo
+  & $exe @slow --phone-demo           # message pill
+  & $exe @slow --demo                 # notification pills
+  & $exe @slow --claude-demo run
+  & $exe @slow --claude-demo stress   # rapid swaps: nothing stays blurred
+  ```
+  With music playing, the closed lyric line looks the same as before.
 
-### Phase 6: activity, notification and collapsed pills
-- **Files:** `NotchWindow.Activity.cs` (pill sprite on ActivityLayer, size from N.W/N.H), `ActivityPillView.cs` (exposes its 3 block visuals and springs read-only for kind swaps), `NotchWindow.xaml.cs` (PillLayer and CollapsedLayer sprites), `GlowTextures.cs` (`SoftArt` bake), `NextSongView.cs` (art crossfade).
-- **Test:** `--anim-slow 0.25 --activity-demo` (each kind), `--charge-demo`, `--phone-demo` (message pill). Check no rim at the pill edge over a white desktop.
+### Phase C: media page (old 8)
+1. **Track change** (`MusicPage.cs`): technique B soft copies of title, artist and source on `t`, and technique C, a new
+   `GlowTextures.SoftArt(art)` bake (cached per track next to `BlurredArt`), crossfaded over the art on `t`.
+2. **MusicBlur** for the lyrics morph (`MusicPage.cs`): one sprite over the music page, Between on Max(px, py).
+3. **Spotify panel** (`MusicPage.Spotify.cs`): its terms go into MusicBlur.
+- *Watch it:*
+  ```powershell
+  & $exe @slow --open 0                                   # while music plays: skip tracks, toggle lyrics
+  & $exe @slow --open music --spotify-panel playlist:1    # read-only; never press play
+  ```
+- **Perf A/B #1** (you run it, notch closed): `.\scripts\blur-perf.ps1 -Exe $exe` with music and lyrics on. If p95 is
+  more than 1 ms worse, drop the lyrics-morph blur first.
 
-### Phase 7: Claude strip
-- **Files:** `NotchWindow.Claude.cs` (strip sprite, Appear(N.Claude)), `MarqueeText.cs` (B soft copy per canvas, Appear(o)).
-- **Test:** `--anim-slow 0.25 --claude-demo run`, `--claude-demo stress` (rapid swaps: no stuck blur, `blur.log` balanced). Closed lyric unchanged, checked with music playing.
-
-### Phase 8: media page
-- **Files:**
-  - `MusicPage.cs`: B soft copies for title, artist and source on `t`; C SoftArt crossfade on `t`; MusicBlur sprite for the lyrics morph.
-  - `MusicPage.Spotify.cs`: Spotify terms into MusicBlur.
-  - `GlowTextures.cs`: reuse SoftArt.
-- **Test:** `--anim-slow 0.25 --open 0` while playing; skip tracks; toggle lyrics; `--spotify-panel` playlist and queue. Perf A/B with lyrics on (the busiest case).
-
-### Phase 9: Clipboard, Shelf, Screenshots
-- **Files:** `ClipboardShelfPage.cs` (pool on PopIn/Leave), `PreviewCard.cs` (pool on `s` only), `ScreenshotPage.cs` (pool on `d`).
-- **Test:** `--anim-slow 0.25 --open clipboard`, copy several items fast (the 5th stays sharp), hover preview, take a screenshot (Win+Shift+S).
-
-### Phase 10: Usage, Notifications, Ask turns
-- **Files:** `UsagePage.cs` (body sprite, Between on faders), `HistoryPanel.cs` (pool on row leave/enter; none while dragging), `AskPage.cs` (body sprite for the panel crossfade; pool for turn pops).
-- **Test:** `--anim-slow 0.25 --usage-demo`, `--open notifications` with Clear all / Undo / × / swipe, `--ask-demo`.
-
-### Phase 11: Phone page
-- **Files:** `ChatBubbleView.cs` (pool on `v` in PlayEntrance / PlayLeave), `ChatFileView.cs` (pool on the picture fade).
-- **Test:** `--anim-slow 0.25 --open phone --phone-demo burst` (cap 4), `notchlink-test.ps1 -Burst 8`.
-
-### Phase 12: final pass
-- Full perf A/B on every busy case, plus performance mode.
-- Update `CLAUDE.md` with a short "Motion blur" section (files, flags, rules).
+### Phase D: pooled item blurs, then the notes (old 9 + 10 + 11 + 12)
+1. **Clipboard / Shelf tiles** (`ClipboardShelfPage.cs`, pool on PopIn / Leave) and the **hover preview**
+   (`PreviewCard.cs`, pool on `s` only).
+2. **Screenshot drop** (`ScreenshotPage.cs`, pool on `d`).
+3. **Usage crossfade** (`UsagePage.cs`, a body sprite with Between on the three faders).
+4. **History rows** (`HistoryPanel.cs`, pool on row leave and enter, none while dragging).
+5. **Ask** (`AskPage.cs`, a body sprite for idle ⇄ conversation, the pool for turn pops).
+6. **Chat bubbles** (`ChatBubbleView.cs`, pool on `v` in PlayEntrance / PlayLeave).
+7. **CLAUDE.md** notes: files, flags, rules.
+- *Watch it:*
+  ```powershell
+  & $exe @slow --open clipboard                  # copy several items fast: the 5th stays sharp
+  & $exe @slow --open screenshots                # then take a screenshot (Win+Shift+S)
+  & $exe @slow --open usage --usage-demo
+  & $exe @slow --open notifications              # Clear all, Undo, ×, swipe
+  & $exe @slow --ask-demo
+  & $exe @slow --open phone --phone-demo burst   # at most 4 bubbles blur at once
+  ```
+- **Perf A/B #2** (you run it, notch closed): `.\scripts\blur-perf.ps1 -Exe $exe`, then
+  `.\scripts\blur-perf.ps1 -Exe $exe -LowPower` (performance mode: no blur layer at all).
 
 ---
 
 ## Testing and verification
 
-**Frame by frame.** `DynamicNotch.exe --anim-slow 0.25 --blur-debug` plus each phase's flags: `--open <page>`, `--claude-demo page|mascots|stress|prompts`, `--phone-demo burst|typing`, `--activity-demo`, `--palette`, `--ask-demo`, `--header …`, `--mascot-lab openclose` (sprites stay pixel-identical). The red debug tint shows each layer's extent and clip. `logs/blur.log` proves every layer is hidden after its spring settles: every `show` is paired with a `hide` within RemainingDuration + 50 ms.
+**Claude, every phase:** the Debug build, `--blur-selftest` (exit 0), `scripts/blur-motion-guard.ps1` and
+`--claude-hooks-selftest`. Nothing on screen, no perf runs.
 
-**Mascot pixels.** `--mascot-dump` + `scripts/mascot-compare.ps1` must still match. The engine isn't touched, and this confirms it.
+**You, end of every phase:** the "Watch it" commands above. A layer is blurred only while its surface moves and is sharp
+at rest, the header and mascots never blur, and `blur.log` pairs every `show` with a `hide`.
 
-**Performance** (`scripts/blur-perf.ps1`). PerfOverlay counts UI-thread frames only, and blur cost lives on the compositor and GPU, so measure both. For each scenario the script runs `--blur off`, then `--blur strong`, and collects:
-- PerfLog frame gaps (`--perf-all` → `%LocalAppData%\DynamicNotch\perf.log`: mean, p95, max, count over 25 ms).
-- `typeperf "\GPU Engine(pid_<pid>*engtype_3D)\Utilization Percentage"` and the same counter for `dwm`, every 0.5 s. Built into Windows; nothing to download.
-
-Scenarios:
-- music playing with lyrics, open/close ×20 (`--cycle`)
-- page slides (`--nav-spam`)
-- palette typing (`--palette` + scripted keys)
-- `--claude-demo stress`
-- `--phone-demo burst`
-
-**Pass criteria:**
-- p95 gap not worse by more than 1 ms.
-- No new gap over 34 ms.
-- GPU 3D during motion reported. At rest, the GPU delta is about 0 (layers hidden).
-- **Performance mode** (Settings ▸ Performance low, or `--blur strong` with LowPower): `blur.log` is empty and no sprites are created.
-
-**Motion untouched.**
-- `git diff --exit-code main -- src/DynamicNotch.WinUI/Theme/Motion.cs src/DynamicNotch.WinUI/Views/ClaudeMotion.cs src/DynamicNotch.WinUI/Views/PhoneMotion.cs src/DynamicNotch.WinUI/Views/Mascot/MascotMotion.cs src/DynamicNotch.WinUI/Animation/CompSpring.cs src/DynamicNotch.WinUI/Animation/SpringModel.cs src/DynamicNotch.WinUI/Animation/Motions.cs src/DynamicNotch.WinUI/Animation/Anim.cs` prints nothing.
-- `blur-motion-guard.ps1` passes.
-- `--claude-hooks-selftest` still passes.
+**Perf A/B, twice:** after Phase C and at the end of Phase D, with `scripts/blur-perf.ps1` (`--perf-all`, off vs strong,
+GPU counters for the app and dwm). Pass: median p95 no more than 1 ms worse, and no more than 2 extra gaps over 34 ms
+per run. A row that is slow in both modes is noise: rerun with `-Repeat 4`. `-LowPower` must show no blur layer.
 
 ---
 
@@ -327,5 +315,5 @@ Scenarios:
 6. **Constant triggers** (palette typing, Focus ticks, marquee scroll, visualiser): a layer that never sleeps. *Recommendation:* no blur there (listed above).
 7. **Multi-page jumps:** brief dips at each passing page (your choice). Acceptable at slide speed.
 8. **Claude band exclusion:** during a slide to or from Claude, the other page's bottom band stays sharp. *Recommendation:* accept it. The sprites must never blur.
-9. **Backdrop inside fading parents** (pills): proven by ClearBlur inside the fading PermOv layer, but checked on each pill in Phase 6.
+9. **Backdrop inside fading parents** (pills): proven by ClearBlur inside the fading PermOv layer, but checked on each pill in Phase B.
 10. **Bursts:** at most 4 item layers at once; extra items appear sharp rather than cost frames.

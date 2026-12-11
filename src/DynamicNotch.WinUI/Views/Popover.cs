@@ -32,6 +32,7 @@ public sealed class Popover : Grid
     private readonly VectorIcon _icon = new();
     private readonly TextBlock _title = new(), _caption = new();
     private readonly CompSpring _open;
+    private readonly BlurLayer _blur;
     private SpriteVisual? _caster;
 
     public Popover(string icon, string title)
@@ -112,7 +113,17 @@ public sealed class Popover : Grid
             var size = new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height);
             if (_caster != null) SoftShadow.Layout(_caster, size);
             _shadowHost.Width = e.NewSize.Width;
+            _blur.SetBounds(Vector3.Zero, size); // blur
+            _blur.ClipRounded(Vector2.Zero, size, (float)Theme.CornerRadiusSmall); // blur
         };
+        // Motion blur (docs/BLUR-PLAN.md Phase A): a layer riding on the card (its child visual: it scales and fades with
+        // it from the tile), blurred while it springs open or closed, sharp once open. Only reads the open spring.
+        _blur = new BlurLayer(c, "popover");
+        var blurHost = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_card, blurHost);
+        _blur.Attach(blurHost);
+        _blur.Drive(BlurExpr.Appear("p.v"), BlurTuning.Popover, ("p", set));
+        _blur.Follow(_open);
         KeyDown += (_, e) => { if (e.Key == VirtualKey.Escape && IsOpen) { Close(); e.Handled = true; } };
     }
 

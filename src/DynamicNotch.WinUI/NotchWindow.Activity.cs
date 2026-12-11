@@ -55,6 +55,7 @@ public sealed partial class NotchWindow
         ActivityLayer.SizeChanged += (_, e) => lv.CenterPoint = new Vector3((float)e.NewSize.Width / 2, 0, 0);
         // A pairing prompt only answers through its buttons: a click elsewhere must not dismiss it unanswered.
         ActivityLayer.Tapped += (_, e) => { e.Handled = true; if (!IsConnectRequestActivity) Vm.Activity.Click(); };
+        BuildActivityBlur(c, n);
 
         // Open form: a slim capsule in the header's free centre.
         _activityCompact = new ActivityPillView(compact: true)
@@ -79,6 +80,44 @@ public sealed partial class NotchWindow
         _activityView.Track.HoverChanged += over => { if (!over && !_mouseOver) Vm.Activity.Hold(false); };
         Vm.Activity.Updated += OnActivityUpdated;
         Vm.Activity.PropertyChanged += OnActivityChanged;
+    }
+
+    // ---- Motion blur (docs/BLUR-PLAN.md Phase B) ----------------------------------------------------------------------
+    // A layer riding on the activity layer (its child visual: it scales and fades with it), the layer's own size. It
+    // follows the pill's reveal / hide (N.Act) and the three-block view's kind swap (its blocks' Opacity), the latter
+    // only while that view is the one showing ("G.Blk"). Only reads the springs.
+    private BlurLayer _activityBlur = null!;
+    private Microsoft.UI.Composition.CompositionPropertySet _activityBlurGate = null!;
+
+    private void BuildActivityBlur(Microsoft.UI.Composition.Compositor c, Microsoft.UI.Composition.CompositionPropertySet n)
+    {
+        _activityBlurGate = c.CreatePropertySet();
+        _activityBlurGate.InsertScalar("Blk", 1);
+        _activityBlur = new BlurLayer(c, "pill");
+        var host = c.CreateContainerVisual();
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(ActivityLayer, host);
+        _activityBlur.Attach(host);
+        _activityBlur.SetBounds(Vector3.Zero, new Vector2((float)Theme.ActivityWidthSlider, (float)Theme.ActivityHeight));
+        ActivityLayer.SizeChanged += (_, e) => _activityBlur.SetBounds(Vector3.Zero, new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height));
+        var refs = new List<(string, Microsoft.UI.Composition.CompositionObject)> { ("N", n), ("G", _activityBlurGate) };
+        var blocks = new List<string>();
+        for (int i = 0; i < _activityView.BlockVisuals.Count; i++)
+        {
+            blocks.Add($"b{i}.Opacity");
+            refs.Add(($"b{i}", _activityView.BlockVisuals[i]));
+        }
+        _activityBlur.Drive(BlurTerms.Activity("N", blocks, "G.Blk"), BlurTuning.Pill, refs.ToArray());
+        _activityContent.Changed += ArmActivityBlur;
+        foreach (var b in _activityView.BlockSprings)
+            b.Changed += () => { if (_activityContent.Target > 0 || _activityContent.Value > 0.01) ArmActivityBlur(); };
+    }
+
+    /// <summary>Shows the pill's blur until the reveal / hide and the blocks' stagger have all settled.</summary>
+    private void ArmActivityBlur()
+    {
+        double d = _activityContent.Model.RemainingDuration;
+        foreach (var b in _activityView.BlockSprings) d = Math.Max(d, b.Model.RemainingDuration);
+        if (d > 0.001) _activityBlur.Arm(d);
     }
 
     private NextSongView _nextSongView = null!;
@@ -108,6 +147,7 @@ public sealed partial class NotchWindow
         _signInCodeView.Visibility = code ? Visibility.Visible : Visibility.Collapsed;
         _connectPromptView.Visibility = connect ? Visibility.Visible : Visibility.Collapsed;
         _phoneMessageView.Visibility = phone ? Visibility.Visible : Visibility.Collapsed;
+        _activityBlurGate.InsertScalar("Blk", song || code || connect || phone ? 0 : 1); // blur: the blocks count only while their view shows
         if (song) _nextSongView.Apply(a, entering || !sameKind);
         else if (code) _signInCodeView.Apply(a, entering);
         else if (connect) _connectPromptView.Apply(a, entering);

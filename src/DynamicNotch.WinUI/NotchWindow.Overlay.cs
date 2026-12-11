@@ -30,6 +30,7 @@ public sealed partial class NotchWindow
     {
         _askOv = new CompSpring(_shape.Props, "AskOv", Motion.HeaderPopupOpen, 0);
         _palOv = new CompSpring(_shape.Props, "PalOv", Motion.HeaderPopupOpen, 0);
+        _frame.BindOverlayBlur(_askOv, _palOv); // blur: the overlay blur reads these springs (never drives them)
         _frame.OverlayRequested += o => { _overlayFromHotkey = false; SetOverlay(o); };
         _frame.FeatureRequested += id => OpenFeature(id, toggle: true);
         var pal = _frame.Palette;

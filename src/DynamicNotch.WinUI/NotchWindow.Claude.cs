@@ -53,6 +53,16 @@ public sealed partial class NotchWindow
         sv.CenterPoint = new Vector3((float)ClaudeMotion.StripWidth / 2, (float)Theme.CollapsedHeight / 2, 0);
         sv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(N.Collapsed, 0, 1) * Clamp(N.Claude, 0, 1)", ("N", n)));
         sv.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.94 + 0.06 * Clamp(N.Claude, 0, 1), 0.94 + 0.06 * Clamp(N.Claude, 0, 1), 1)", ("N", n)));
+        // Motion blur (docs/BLUR-PLAN.md Phase B): a layer riding on the strip, blurred while it shows or leaves, sharp
+        // once up. Only while the closed content can show (the strip is invisible in the open notch). Reads N.Claude only.
+        var stripBlur = new BlurLayer(c, "strip");
+        var stripBlurHost = c.CreateContainerVisual();
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(_claudeStrip, stripBlurHost);
+        stripBlur.Attach(stripBlurHost);
+        stripBlur.SetBounds(Vector3.Zero, new Vector2((float)ClaudeMotion.StripWidth, (float)Theme.CollapsedHeight));
+        _claudeStrip.SizeChanged += (_, e) => stripBlur.SetBounds(Vector3.Zero, new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height));
+        stripBlur.Drive(BlurExpr.Appear("N.Claude"), BlurTuning.ClaudeStrip, ("N", n));
+        stripBlur.Follow(_claudeShow, when: () => _collapsedContent.Target > 0 || _collapsedContent.Value > 0.01);
 
         _claudeCompact = new ClaudeProgressView(compact: true)
         {

@@ -1,0 +1,21 @@
+﻿Motion blur perf A/B  2026-12-11T09:32:50  exe=C:\Users\ayaan\OneDrive\Documents\Dynamic Island Project\src\DynamicNotch.WinUI\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64\DynamicNotch.exe  repeat=2  extra=
+[off] GPU 3D app 4.7% (max 17.4%) | dwm 2.5% (max 8.1%) | blur layers shown: 0
+[strong] GPU 3D app 4.3% (max 17.8%) | dwm 2.2% (max 8.6%) | blur layers shown: 44
+
+Trace (median p95 ms / gaps >34 ms, all runs)              off          strong
+Expand (collapsed → open)                           17.4 / 0        17.8 / 2
+Page switch Music → Clipboard                       17.2 / 0        17.1 / 0
+Page switch Clipboard → Screenshots                 17.2 / 0        17.3 / 0
+Page switch Screenshots → Phone                     17.2 / 0        17.2 / 0
+Page switch Phone → Claude                          17.3 / 0        17.1 / 0
+Quick actions pop-up                                17.8 / 2        20.6 / 3   <-- strong worse
+Bluetooth popup                                     30.9 / 5        31.1 / 7
+Wi-Fi popup                                         17.5 / 2        17.5 / 2
+Notifications pop-up                                17.4 / 0        17.3 / 1
+Ask overlay                                         17.5 / 7        17.3 / 6
+Palette overlay                                     17.6 / 8       17.4 / 10
+Page switch → Clipboard                             17.2 / 0        17.3 / 0
+Clipboard hover preview                             17.3 / 0        17.2 / 0
+Collapse (open → collapsed)                         17.3 / 3        24.3 / 6   <-- strong worse
+
+RESULT: FAIL (see <-- rows)

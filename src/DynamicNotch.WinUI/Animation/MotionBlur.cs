@@ -171,6 +171,9 @@ public static class BlurExpr
     public static string Between(string x) => $"Clamp(4 * ({x}) * (1 - ({x})), 0, 1)";
     /// <summary>The pager's fractional page on set <paramref name="n"/>: sharp on a page, most blurred halfway between two.</summary>
     public static string Page(string n) => $"Clamp(2 * Abs({n}.Page - Floor({n}.Page + 0.5)), 0, 1)";
+    /// <summary>How close the pager on set <paramref name="n"/> is to the page index stored in <c>{n}.{idx}</c>: 1 on it,
+    /// 0 a slot or more away (and 0 when the index is negative: that page isn't in the strip).</summary>
+    public static string Near(string n, string idx) => $"({n}.{idx} >= 0 ? 1 - Clamp(Abs({n}.Page - {n}.{idx}), 0, 1) : 0)";
     /// <summary>The average of several 0..1 values (e.g. block visuals' Opacity).</summary>
     public static string Avg(IReadOnlyList<string> xs) => xs.Count == 0 ? "1" : $"(({string.Join(" + ", xs)}) / {xs.Count})";
     /// <summary>The largest of several terms.</summary>
@@ -179,8 +182,66 @@ public static class BlurExpr
     public static double AppearValue(double x) => 1 - Math.Clamp(x, 0, 1);
     public static double BetweenValue(double x) => Math.Clamp(4 * x * (1 - x), 0, 1);
     public static double PageValue(double page) => Math.Clamp(2 * Math.Abs(page - Math.Floor(page + 0.5)), 0, 1);
+    public static double NearValue(double page, double idx) => idx >= 0 ? 1 - Math.Clamp(Math.Abs(page - idx), 0, 1) : 0;
     /// <summary>The blur a layer draws for a term (what its expression computes).</summary>
     public static double Amount(double k, double radius, double term) => Math.Min(BlurTuning.Cap, k * radius * term);
+}
+
+/// <summary>
+/// The open notch's surface terms over the notch set (Page, AskIdx, PalIdx, AskOv, PalOv, FrameOpen), as expression
+/// text and the same maths in C# for the selftest. Each is 0 at every resting position.
+/// </summary>
+public static class BlurTerms
+{
+    private static string NearOverlay(string n) => $"Max({BlurExpr.Near(n, "AskIdx")}, {BlurExpr.Near(n, "PalIdx")})";
+
+    /// <summary>1 while the pager is within a slot of Ask or the palette as a page (their layers slide with the pager
+    /// there and cover everything), else 0. It flips only on a whole page, where the Page term is 0.</summary>
+    public static string OverlayMask(string n) => $"({NearOverlay(n)} > 0 ? 1 : 0)";
+
+    /// <summary>
+    /// The overlay layer (over Ask and the palette): their slide in / out as header-icon overlays (sharp at both ends),
+    /// a page slide to or from them as pages (the same radius as any page slide), and the fade as the notch closes
+    /// with one up (sharp at both ends: this layer doesn't fade with them and sits above the closed notch's layers).
+    /// </summary>
+    public static string Overlay(string n) => BlurExpr.Max(
+        BlurExpr.Between($"{n}.AskOv"),
+        BlurExpr.Between($"{n}.PalOv"),
+        $"({BlurExpr.Page(n)} * {OverlayMask(n)} * {Anim.F(BlurTuning.Page / BlurTuning.Overlay)})",
+        $"({BlurExpr.Between($"{n}.FrameOpen")} * Clamp(Max(Max({n}.AskOv, {n}.PalOv), {NearOverlay(n)}), 0, 1))");
+
+    /// <summary>The pager's page-slide term (relative to its Entrance radius), left to the overlay layer next to Ask /
+    /// the palette so nothing blurs twice.</summary>
+    public static string PagerSlide(string n) =>
+        $"({BlurExpr.Page(n)} * (1 - {OverlayMask(n)}) * {Anim.F(BlurTuning.Page / BlurTuning.Entrance)})";
+
+    private static double NearOverlayValue(double page, double askIdx, double palIdx) =>
+        Math.Max(BlurExpr.NearValue(page, askIdx), BlurExpr.NearValue(page, palIdx));
+    public static double OverlayMaskValue(double page, double askIdx, double palIdx) => NearOverlayValue(page, askIdx, palIdx) > 0 ? 1 : 0;
+
+    public static double OverlayValue(double page, double askIdx, double palIdx, double askOv, double palOv, double frameOpen) =>
+        new[]
+        {
+            BlurExpr.BetweenValue(askOv),
+            BlurExpr.BetweenValue(palOv),
+            BlurExpr.PageValue(page) * OverlayMaskValue(page, askIdx, palIdx) * BlurTuning.Page / BlurTuning.Overlay,
+            BlurExpr.BetweenValue(frameOpen) * Math.Clamp(Math.Max(Math.Max(askOv, palOv), NearOverlayValue(page, askIdx, palIdx)), 0, 1),
+        }.Max();
+
+    public static double PagerSlideValue(double page, double askIdx, double palIdx) =>
+        BlurExpr.PageValue(page) * (1 - OverlayMaskValue(page, askIdx, palIdx)) * BlurTuning.Page / BlurTuning.Entrance;
+
+    /// <summary>
+    /// The closed activity pill (Phase B): its reveal / hide on <c>{n}.Act</c>, and the kind swap of the three-block view
+    /// (the average of the block visuals' Opacity), counted only while <paramref name="gate"/> (a 0 / 1 scalar) says that
+    /// view is the one showing: the other views (Next song, sign-in code, pairing, phone message) leave its blocks
+    /// wherever they were.
+    /// </summary>
+    public static string Activity(string n, IReadOnlyList<string> blocks, string gate) =>
+        BlurExpr.Max(BlurExpr.Appear($"{n}.Act"), $"({BlurExpr.Appear(BlurExpr.Avg(blocks))} * {gate})");
+
+    public static double ActivityValue(double act, double blocksAverage, double gate) =>
+        Math.Max(BlurExpr.AppearValue(act), BlurExpr.AppearValue(blocksAverage) * gate);
 }
 
 /// <summary>

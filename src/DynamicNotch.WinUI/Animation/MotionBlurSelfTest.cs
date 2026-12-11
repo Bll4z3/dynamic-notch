@@ -66,7 +66,7 @@ internal static class MotionBlurSelfTest
             Check("factor unknown falls back to standard", Near(BlurTuning.Factor("loud"), BlurTuning.Standard) && Near(BlurTuning.Factor(null), BlurTuning.Standard));
             Check("subtle < standard < strong", BlurTuning.Subtle < BlurTuning.Standard && BlurTuning.Standard < BlurTuning.Strong);
             double[] radii = { BlurTuning.Entrance, BlurTuning.Page, BlurTuning.Overlay, BlurTuning.Popup, BlurTuning.PopupPanel, BlurTuning.Popover,
-                               BlurTuning.Pill, BlurTuning.Collapsed, BlurTuning.ClaudeStrip, BlurTuning.StripText, BlurTuning.MusicMorph,
+                               BlurTuning.Pill, BlurTuning.ClaudeStrip, BlurTuning.MusicMorph,
                                BlurTuning.Item, BlurTuning.Usage, BlurTuning.AskSwap, BlurTuning.AskTurn, BlurTuning.SoftArt };
             Check("every radius > 0", radii.All(r => r > 0));
             Check("strong never exceeds the cap", radii.All(r => BlurExpr.Amount(BlurTuning.Strong, r, 1) <= BlurTuning.Cap));
@@ -118,6 +118,37 @@ internal static class MotionBlurSelfTest
             Check("pager: page slide peaks at the Page radius", Near(BlurExpr.Amount(1, BlurTuning.Entrance, PagerTerm(0.5, 1)), BlurTuning.Page));
             Check("pager: fully blurred with the blocks hidden", Near(PagerTerm(3, 0, 0), 1));
             Check("pager: a page without blocks only blurs while sliding", PagerTerm(4) == 0 && PagerTerm(4.5) > 0);
+
+            // ---- Phase A: the overlay layer (Ask / palette) and the pager's slide next to them ----
+            // OverlayValue(page, askIdx, palIdx, askOv, palOv, frameOpen); -100 = not a page.
+            double Ov(double page, double askIdx = -100, double palIdx = -100, double askOv = 0, double palOv = 0, double open = 1) =>
+                BlurTerms.OverlayValue(page, askIdx, palIdx, askOv, palOv, open);
+            Check("overlay: sharp with Ask closed or fully open", Ov(0) == 0 && Ov(0, askOv: 1) == 0 && Ov(0, palOv: 1) == 0);
+            Check("overlay: sharp past an overshoot", Ov(0, askOv: 1.06) == 0);
+            Check("overlay: blurred mid slide-in", Near(Ov(0, askOv: 0.5), 1) && Near(Ov(0, palOv: 0.5), 1));
+            Check("overlay: sharp on every page (Ask and palette as pages)", Enumerable.Range(0, 8).All(p => Ov(p, 2, 5) == 0));
+            Check("overlay: a slide next to Ask peaks at the Page radius", Near(BlurExpr.Amount(1, BlurTuning.Overlay, Ov(2.5, 2, 5)), BlurTuning.Page)
+                                                                          && Near(BlurExpr.Amount(1, BlurTuning.Overlay, Ov(1.5, 2, 5)), BlurTuning.Page));
+            Check("overlay: a slide away from Ask / palette stays sharp", Ov(0.5, 2, 5) == 0 && Ov(6.5, 2, 5) == 0 && Ov(3.5, 2, -100) == 0);
+            Check("overlay: no step at the mask's edges", Ov(1, 2, 5) == 0 && Ov(1.0001, 2, 5) < 0.01 && Ov(3, 2, 5) == 0);
+            Check("overlay: sharp closed on the Ask page (the layer sits over the closed notch)", Ov(2, 2, 5, open: 0) == 0);
+            Check("overlay: sharp closed with Ask up", Ov(0, askOv: 1, open: 0) == 0);
+            Check("overlay: blurred mid close with Ask up / on the Ask page", Ov(0, askOv: 1, open: 0.5) > 0.9 && Ov(2, 2, 5, open: 0.5) > 0.9);
+            Check("overlay: no close blur without an overlay", Ov(0, 2, 5, open: 0.5) == 0);
+            Check("pager slide: unchanged away from Ask / palette", Near(BlurTerms.PagerSlideValue(0.5, 2, 5), BlurExpr.PageValue(0.5) * BlurTuning.Page / BlurTuning.Entrance));
+            Check("pager slide: left to the overlay next to Ask / palette", BlurTerms.PagerSlideValue(1.5, 2, 5) == 0 && BlurTerms.PagerSlideValue(4.5, 2, 5) == 0);
+            Check("pager slide: no pages for Ask / palette = as before", Enumerable.Range(0, 40).All(i => Near(BlurTerms.PagerSlideValue(i / 4.0, -100, -100), BlurExpr.PageValue(i / 4.0) * BlurTuning.Page / BlurTuning.Entrance)));
+            Check("overlay expressions have balanced brackets", Balanced(BlurTerms.Overlay("N")) && Balanced(BlurTerms.PagerSlide("N")) && Balanced(BlurExpr.Near("N", "AskIdx")));
+
+            // ---- Phase B: the activity pill (reveal / hide, and the three-block view's kind swap while it shows) ----
+            // ActivityValue(act, blocksAverage, gate)
+            Check("activity: sharp with the pill and its blocks up", BlurTerms.ActivityValue(1, 1, 1) == 0 && BlurTerms.ActivityValue(1, 1, 0) == 0);
+            Check("activity: sharp past the pill's overshoot", BlurTerms.ActivityValue(1.1, 1.04, 1) == 0);
+            Check("activity: full when hidden", Near(BlurTerms.ActivityValue(0, 1, 1), 1) && Near(BlurTerms.ActivityValue(0, 1, 0), 1));
+            Check("activity: other views ignore the block view's blocks", BlurTerms.ActivityValue(1, 0, 0) == 0);
+            Check("activity: blurred mid kind swap", Near(BlurTerms.ActivityValue(1, 0.5, 1), 0.5));
+            Check("activity: never negative / above 1", Samples().All(x => BlurTerms.ActivityValue(x, 1 - x, 1) is >= 0 and <= 1));
+            Check("activity expression has balanced brackets", Balanced(BlurTerms.Activity("N", new[] { "b0.Opacity", "b1.Opacity", "b2.Opacity" }, "G.Blk")));
 
             // ---- Phases 2-3: entrance timing, read from the same numbers as StaggerGroup ----
             double savedSpeed2 = Motion.Speed;

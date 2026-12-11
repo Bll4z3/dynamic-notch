@@ -27,8 +27,8 @@ public static class BlurTuning
     public const byte DebugTintAlpha = 0x38;
 
     // ---- Per surface (max radius at Standard, DIPs) ----
-    public const double Entrance = 8, Page = 6, Overlay = 8, Popup = 6, PopupPanel = 4, Popover = 6, Pill = 5, Collapsed = 3,
-                        ClaudeStrip = 3, StripText = 2.5, MusicMorph = 5, Item = 5, Usage = 6, AskSwap = 6, AskTurn = 4, SoftArt = 6;
+    public const double Entrance = 8, Page = 6, Overlay = 8, Popup = 6, PopupPanel = 4, Popover = 6, Pill = 5,
+                        ClaudeStrip = 3, MusicMorph = 5, Item = 5, Usage = 6, AskSwap = 6, AskTurn = 4, SoftArt = 6;
 
     /// <summary>The factor for a strength setting (subtle | standard | strong).</summary>
     public static double Factor(string? strength) => strength switch { "subtle" => Subtle, "strong" => Strong, _ => Standard };

@@ -220,6 +220,7 @@ public sealed class ExpandedFrame : Grid
         Palette.CloseRequested += () => OverlayRequested?.Invoke(NotchOverlay.None);
         _pageViews[PageId.Palette] = new Grid();
         AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "Max(N.AskOv, N.PermOv)");
+        AddOverlayBlurHost(); // blur: above Ask and the palette, below the permission card
         // ---- Claude Code permission prompts: their own layer above Ask and the palette (never a page), covering
         // whatever is showing until the prompt is answered.
         Permission = new ClaudePermissionCard(vm.Settings);
@@ -752,6 +753,52 @@ public sealed class ExpandedFrame : Grid
     {
         _pageSpring = page;
         _pagerBlur.Follow(page, when: () => _open);
+        _overlayBlur.Follow(page, when: () => _open && SlideTouchesOverlay());
+    }
+
+    // ---- Motion blur over Ask and the palette (docs/BLUR-PLAN.md Phase A) -------------------------------------------
+    // One layer on its own non-moving host above the Ask and palette layers (and below the permission card, which keeps
+    // its own ClearBlur): their slide in / out from the header icons, page slides to or from them as pages (the pager
+    // layer leaves those to this one), and their fade as the notch closes. Term: BlurTerms.Overlay.
+    private readonly Border _overlayBlurHost = new();
+    private BlurLayer _overlayBlur = null!;
+    private CompSpring? _askOvSpring, _palOvSpring;
+
+    private void AddOverlayBlurHost()
+    {
+        var c = _n.Compositor;
+        _overlayBlurHost.Width = Theme.ExpandedWidth;
+        _overlayBlurHost.Height = Theme.ExpandedMaxHeight;
+        _overlayBlurHost.VerticalAlignment = VerticalAlignment.Top;
+        _overlayBlurHost.IsHitTestVisible = false;
+        Children.Add(_overlayBlurHost);
+        var host = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_overlayBlurHost, host);
+        _overlayBlur = new BlurLayer(c, "overlay");
+        _overlayBlur.Attach(host);
+        // Only the live notch (its height), not the whole frame; the body clip still cuts it to the notch's shape.
+        _overlayBlur.SetSize(Anim.Expr(c, $"Vector2({Anim.F(Theme.ExpandedWidth)}, Max(0, N.H))", ("N", _n)), System.Numerics.Vector3.Zero);
+        _overlayBlur.Drive(BlurTerms.Overlay("N"), BlurTuning.Overlay, ("N", _n));
+        _overlayBlur.Follow(_overlaysOpen, when: () => _askOvSpring?.Value > 0.01 || _palOvSpring?.Value > 0.01
+                                                      || _selectedPage is PageId.Ask or PageId.Palette);
+    }
+
+    /// <summary>The window hands over the Ask / palette springs (read-only): the overlay blur shows while they move.</summary>
+    public void BindOverlayBlur(CompSpring askOv, CompSpring palOv)
+    {
+        _askOvSpring = askOv;
+        _palOvSpring = palOv;
+        _overlayBlur.Follow(askOv);
+        _overlayBlur.Follow(palOv);
+    }
+
+    /// <summary>The page slide that just started passes within a slot of Ask or the palette as a page.</summary>
+    private bool SlideTouchesOverlay()
+    {
+        if (_pageSpring == null) return false;
+        double lo = Math.Min(_pageSpring.Value, _pageSpring.Target), hi = Math.Max(_pageSpring.Value, _pageSpring.Target);
+        bool Touches(int idx) => idx >= 0 && idx > lo - 1 && idx < hi + 1;
+        return Touches(_vm.Pages.IndexOf(PageId.Ask)) || Touches(_vm.Pages.IndexOf(PageId.Palette));
     }
 
     private void RecordEntrance(PageId id, IEnumerable<(FrameworkElement element, int order)> blocks) =>
@@ -787,8 +834,7 @@ public sealed class ExpandedFrame : Grid
                 xs.Add($"b{i}.Opacity");
             }
         string entrance = xs.Count == 0 ? "0" : BlurExpr.Appear(BlurExpr.Avg(xs));
-        string page = $"({BlurExpr.Page("N")} * {Anim.F(BlurTuning.Page / BlurTuning.Entrance)})";
-        _pagerBlur.Drive(BlurExpr.Max(entrance, page), BlurTuning.Entrance, refs.ToArray());
+        _pagerBlur.Drive(BlurExpr.Max(entrance, BlurTerms.PagerSlide("N")), BlurTuning.Entrance, refs.ToArray());
     }
 
     /// <summary>The open / close entrance started: both layers show until its last block (as timed by StaggerGroup) settles.</summary>

@@ -101,7 +101,11 @@
 - Surfaces so far: `ExpandedFrame`'s "pager" layer (page slides + the current page's entrance, read from its stagger
   blocks' visual Opacity) and "footer" layer (entrance only); timing from `BlurTiming` (StaggerGroup's own numbers,
   read-only). The Claude page's Agents panel is a hole in the pager clip (`ClaudePage.MascotBounds`) that slides with
-  the page: mascots are never blurred. `MusicPage.EntranceBlocks` must match `RegisterEntrance`.
+  the page: mascots are never blurred. `MusicPage.EntranceBlocks` must match `RegisterEntrance`. Phase A: the
+  "overlay" layer over Ask / the palette (`BlurTerms.Overlay`; the pager leaves slides next to them to it), the header
+  pop-up card ("popup") and the Wi-Fi / Bluetooth popover cards ("popover"), each riding on its card. Phase B: the
+  closed notch's activity pill ("pill", `BlurTerms.Activity`: reveal plus the three-block view's kind swap, gated by
+  `G.Blk`), notification pill ("notif") and Claude strip ("strip"), each riding on its layer.
 
 ## Notch Link (PC ↔ phone link)
 

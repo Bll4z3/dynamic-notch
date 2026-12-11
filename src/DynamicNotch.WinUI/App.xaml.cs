@@ -772,6 +772,11 @@ public partial class App : Application
         steps.Add(("-close", () => _window?.DevQuickActions.ClosePopover()));
         steps.Add(("Notifications pop-up", () => _window?.DevHeaderPopup(PageId.Notifications)));
         steps.Add(("-close", () => _window?.DevHeaderPopup(null)));
+        // Ask and the palette as they open from their header icons (slide in over the pages, then back).
+        steps.Add(("Ask overlay", () => _window?.DevHeaderPopup(PageId.Ask)));
+        steps.Add(("-close", () => _window?.DevCloseOverlay()));
+        steps.Add(("Palette overlay", () => _window?.DevHeaderPopup(PageId.Palette)));
+        steps.Add(("-close", () => _window?.DevCloseOverlay()));
         int clip = vm.Pages.Enabled.ToList().IndexOf(PageId.Clipboard);
         if (clip >= 0)
         {

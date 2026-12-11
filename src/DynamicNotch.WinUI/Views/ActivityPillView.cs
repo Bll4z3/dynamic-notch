@@ -41,6 +41,7 @@ public sealed class ActivityPillView : Grid
     private readonly CompositionPropertySet _p;
     private readonly CompSpring _shackle, _click, _upper, _rays, _glowLevel, _iconPop;
     private readonly List<CompSpring> _blocks = new();
+    private readonly List<Microsoft.UI.Composition.Visual> _blockVisuals = new(); // blur: read-only
     private readonly DispatcherQueueTimer _swap, _count;
     private ActivityKind? _kind;
     private Activity? _pendingSwap;
@@ -218,6 +219,7 @@ public sealed class ActivityPillView : Grid
             rise.SetScalarParameter("R", (float)Motion.ActivityRise);
             v.StartAnimation("Translation", rise);
             _blocks.Add(spring);
+            _blockVisuals.Add(v); // blur
         }
 
         _swap = DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -232,6 +234,10 @@ public sealed class ActivityPillView : Grid
     }
 
     public Activity? Current { get; private set; }
+    /// <summary>The three staggered blocks' springs (icon, centre, value), read-only: the motion blur follows them.</summary>
+    public IReadOnlyList<CompSpring> BlockSprings => _blocks;
+    /// <summary>The three blocks' visuals (their Opacity is the block's fade), read-only: the motion blur reads them.</summary>
+    public IReadOnlyList<Microsoft.UI.Composition.Visual> BlockVisuals => _blockVisuals;
     /// <summary>The level track (its hover keeps the pill open; dragging sets the real value).</summary>
     public LevelTrack Track => _track;
 

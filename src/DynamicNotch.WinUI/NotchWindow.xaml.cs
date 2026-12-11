@@ -328,6 +328,16 @@ public sealed partial class NotchWindow : Window
         var pillScale = Anim.Expr(c, "Vector3(S + (1 - S) * N.Pill, S + (1 - S) * N.Pill, 1)", ("N", n));
         pillScale.SetScalarParameter("S", (float)Motion.PillStartScale);
         pill.StartAnimation("Scale", pillScale);
+        // Motion blur (docs/BLUR-PLAN.md Phase B): a layer riding on the pill (it scales and fades with it), blurred
+        // while it pops in or out, sharp once up. Only reads the pill spring.
+        var pillBlur = new BlurLayer(c, "notif");
+        var pillBlurHost = c.CreateContainerVisual();
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(PillLayer, pillBlurHost);
+        pillBlur.Attach(pillBlurHost);
+        pillBlur.SetBounds(Vector3.Zero, new Vector2((float)Theme.PillWidth, (float)Theme.PillHeight));
+        PillLayer.SizeChanged += (_, e) => pillBlur.SetBounds(Vector3.Zero, new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height));
+        pillBlur.Drive(BlurExpr.Appear("N.Pill"), BlurTuning.Pill, ("N", n));
+        pillBlur.Follow(_pillContent);
 
         // Any retarget may move a reveal threshold or change how much room the shape needs.
         _width.Changed += OnMorphChanged;
