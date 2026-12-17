@@ -39,11 +39,11 @@ public static class ClipLayout
     public const double ShelfHeight = 100, ShelfTileWidth = 160, ShelfTileHeight = 52, DropTileWidth = 104, ShelfGap = 8;
     public const double TypeBadgeSize = 36, RemoveSize = 22;
     public const double SectionGap = 8;
-    /// <summary>The card container's padding; room above the cards for the overlapping buttons.</summary>
     /// <summary>Opening / closing the Shelf: the strip fades and slides this far (ms on Ease.Out; leaving is a little
     /// quicker, arriving waits a beat for the notch to grow and the card above to draw back), then the "Shelf" toggle takes over.</summary>
     public const double ShelfInMs = 200, ShelfOutMs = 160, ShelfInDelayMs = 80, ShelfSlide = 20;
     public const double ShelfToggleScale = 0.96;
+    /// <summary>The card container's padding; room above the cards for the overlapping buttons.</summary>
     public const double CarouselPadX = 12, CarouselPadTop = 10, CarouselPadBottom = 10, ControlRoom = 18;
 }
 
