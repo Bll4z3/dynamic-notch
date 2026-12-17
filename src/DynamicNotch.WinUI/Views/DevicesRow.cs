@@ -9,9 +9,10 @@ using Microsoft.UI.Xaml.Controls;
 namespace DynamicNotch.Views;
 
 /// <summary>
-/// Connected devices (bottom-right of the open notch): one battery indicator per device (its icon and %), right-aligned,
-/// newest on the far right. Items pop in, leaving items fade and shrink out in place, and the rest slide to their new
-/// slots with a spring (compositor Translation only, never layout per frame). The slots follow the progress style.
+/// Connected devices (bottom-right of the open notch): one battery indicator per device, right-aligned, newest on the far
+/// right. Ring style: a small ring with the device glyph and its % beside it. Pill style: a small circle with just the
+/// glyph, which widens on hover to show the % (its neighbours slide aside). Items pop in, leaving items fade and shrink
+/// out in place, and the rest slide to their new slots with a spring (compositor Translation only, never layout per frame).
 /// </summary>
 public sealed class DevicesRow : Grid
 {
@@ -28,7 +29,7 @@ public sealed class DevicesRow : Grid
 
     public DevicesRow(DevicesViewModel vm)
     {
-        Height = Theme.DeviceRingSize;
+        Height = Math.Max(Theme.DeviceRingSize, Theme.DevicePillSize);
         HorizontalAlignment = HorizontalAlignment.Right;
         foreach (var d in vm.Items) Add(d, animate: false);
         vm.Items.CollectionChanged += (_, e) =>
@@ -50,26 +51,37 @@ public sealed class DevicesRow : Grid
         Reflow();
     }
 
-    /// <summary>One slot: a device with battery data in the current style, plus spacing.</summary>
-    private static double SlotWidth => ProgressIndicator.SlotWidth(Theme.DeviceRingSize, glyph: true) + Theme.S2;
+    /// <summary>The indicator size for the current style (the pill's circle is a little smaller than the ring).</summary>
+    private static double Size => ProgressIndicator.GlobalStyle == ProgressStyle.Pill ? Theme.DevicePillSize : Theme.DeviceRingSize;
 
-    private void OnStyle(bool animate) => Reflow(animate);
+    /// <summary>Space between two devices.</summary>
+    private const double Gap = Theme.S2;
+
+    /// <summary>An item's room: its resting width, plus the % it shows while hovered (pill style).</summary>
+    private static double ItemWidth(Item i) => i.Ring.RestWidth + (i.Ring.IsHovered ? i.Ring.ExpandedExtra : 0);
+
+    private void OnStyle(bool animate)
+    {
+        foreach (var i in _items) i.Ring.RingSize = Size;
+        Reflow(animate);
+    }
 
     private void Add(DeviceItemViewModel d, bool animate)
     {
         var ring = new ProgressIndicator
         {
-            RingSize = Theme.DeviceRingSize,
+            RingSize = Size,
             Thickness = Theme.DeviceRingThickness,
             Glyph = d.Glyph,
             Percent = d.RingPercent,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            CompactPill = true,
+            HorizontalAlignment = HorizontalAlignment.Right, // a hovered pill widens to the left
             VerticalAlignment = VerticalAlignment.Center,
         };
         var body = new Grid { Background = Theme.TransparentBrush };
         body.Children.Add(ring);
         ToolTipService.SetToolTip(body, d.Tooltip);
-        var slot = new Grid { Width = SlotWidth, HorizontalAlignment = HorizontalAlignment.Right };
+        var slot = new Grid { HorizontalAlignment = HorizontalAlignment.Right };
         slot.Children.Add(body);
         Children.Add(slot);
 
@@ -80,7 +92,11 @@ public sealed class DevicesRow : Grid
         _items.Add(item);
 
         d.PropertyChanged += (_, e) => OnItemChanged(item, e);
+        // Hovering a pill (or its % gaining a digit) changes its room: the devices to its left slide aside.
+        ring.HoverChanged += _ => Reflow();
+        ring.RestWidthChanged += () => Reflow();
         if (animate) body.Loaded += (_, _) => Motions.PopIn(body);
+        slot.Width = ItemWidth(item);
         x.Snap(SlotX(item)); // new items appear in their slot
     }
 
@@ -115,16 +131,16 @@ public sealed class DevicesRow : Grid
         var active = _items.Where(i => !i.Vm.IsLeaving).ToList();
         int index = active.IndexOf(item);
         if (index < 0) return item.X.Target; // leaving: stay put while fading out
-        return -(active.Count - 1 - index) * SlotWidth;
+        return -active.Skip(index + 1).Sum(i => ItemWidth(i) + Gap);
     }
 
     private void Reflow(bool animate = true)
     {
-        double slot = SlotWidth;
-        Width = Math.Max(1, _items.Count(i => !i.Vm.IsLeaving)) * slot;
+        var active = _items.Where(i => !i.Vm.IsLeaving).ToList();
+        Width = Math.Max(1, active.Sum(ItemWidth) + Gap * Math.Max(0, active.Count - 1));
         foreach (var i in _items)
         {
-            i.Slot.Width = slot;
+            if (!i.Vm.IsLeaving) i.Slot.Width = Math.Max(1, ItemWidth(i));
             if (animate) i.X.SetTarget(SlotX(i), Motion.Reflow); else i.X.Snap(SlotX(i));
         }
     }

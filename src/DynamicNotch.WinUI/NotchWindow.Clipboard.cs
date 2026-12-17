@@ -19,6 +19,7 @@ namespace DynamicNotch;
 public sealed partial class NotchWindow
 {
     private bool _dragIn, _outgoingDrag, _previewFlipped;
+    private bool _dragOpenedShelf; // files arrived over a closed Shelf: it opened for them (and closes again if they leave)
     private CompSpring _dropGlow = null!;
     private DispatcherQueueTimer _dragLeaveTimer = null!;
     private Point _pointer; // last pointer position over the open notch, in the expanded frame's coordinates
@@ -29,15 +30,17 @@ public sealed partial class NotchWindow
         _dragLeaveTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _dragLeaveTimer.IsRepeating = false;
         _dragLeaveTimer.Interval = TimeSpan.FromMilliseconds(180);
-        _dragLeaveTimer.Tick += (_, _) => { _dragLeaveTimer.Stop(); SetDragIn(false); SetPhoneDrop(false); ScheduleCollapseCheck(); };
+        _dragLeaveTimer.Tick += (_, _) => { _dragLeaveTimer.Stop(); SetDragIn(false); if (_dragOpenedShelf) { _dragOpenedShelf = false; Vm.Shelf.IsOpen = false; } SetPhoneDrop(false); ScheduleCollapseCheck(); };
 
         var page = _frame.Shelf;
         page.OutgoingDrag += active => { _outgoingDrag = active; if (!active) ScheduleCollapseCheck(); else UpdateState(); };
         // A Shelf file dragged onto the "Send to <phone>" strip goes to the phone (Notch Link).
         page.PhoneTarget = () => Vm.Phone.HasDevice && !Vm.Phone.HistoryUnavailable ? Vm.Phone.DeviceName : null;
         page.SendToPhone = items => SendFilesToPhoneAsync(items);
+        Vm.Shelf.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(ShelfViewModel.IsOpen)) ApplyTargets(); }; // the page's height
         page.PreviewRequested += ShowPreview;
         page.PreviewEnded += () => _frame.Preview.SetShown(false);
+        page.AddFilesRequested += () => _ = PickShelfFilesAsync();
         // Re-clamp once the card has laid out its new content (text / image sizes differ).
         _frame.Preview.SizeChanged2 += () => { if (_frame.Preview.IsShown) PositionPreview(snap: false); };
         // The card follows the cursor while it shows.
@@ -60,6 +63,38 @@ public sealed partial class NotchWindow
         bool clip = Vm.Pages.IsEnabled(PageId.Clipboard);
         NotchRoot.AllowDrop = clip || Vm.Pages.IsShown(PageId.Phone);
         if (!clip) _frame.Shelf.ClosePreview();
+    }
+
+    /// <summary>Dev (`--clip-demo`): the Clipboard + Shelf page.</summary>
+    internal Views.ClipboardShelfPage DevShelfPage => _frame.Shelf;
+
+    /// <summary>The Shelf's "Drop or add files" tile: the Windows file picker (several at once), the files onto the Shelf.
+    /// The notch stays open while the picker is up (like the Phone page's +).</summary>
+    private async Task PickShelfFilesAsync()
+    {
+        if (_pickingFiles || _hwnd == IntPtr.Zero) return;
+        _pickingFiles = true;
+        UpdateState();
+        try
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker
+            {
+                ViewMode = Windows.Storage.Pickers.PickerViewMode.List,
+                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary,
+            };
+            picker.FileTypeFilter.Add("*");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, _hwnd);
+            var files = await picker.PickMultipleFilesAsync();
+            if (files is { Count: > 0 }) Vm.Shelf.AddPaths(files.Select(f => f.Path));
+        }
+        catch (Exception ex) { App.LogError(ex); }
+        finally
+        {
+            _pickingFiles = false;
+            _hover = true; // back on the page after picking, like after a drop
+            UpdateState();
+            ScheduleCollapseCheck();
+        }
     }
 
     // ---- Preview card -----------------------------------------------------------------------------
@@ -134,6 +169,7 @@ public sealed partial class NotchWindow
         if (!_dragIn)
         {
             Vm.GoTo(PageId.Clipboard);
+            if (!Vm.Shelf.IsOpen) _dragOpenedShelf = Vm.Shelf.IsOpen = true;
             SetDragIn(true);
         }
         e.Handled = true;
@@ -166,6 +202,7 @@ public sealed partial class NotchWindow
     {
         _dragLeaveTimer.Stop();
         e.Handled = true;
+        _dragOpenedShelf = false; // the files land on it: it stays open
         if (_dragToPhone)
         {
             if (!_outgoingDrag && HasFiles(e)) await DropOnPhoneAsync(e);

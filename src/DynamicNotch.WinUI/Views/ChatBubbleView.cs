@@ -113,7 +113,7 @@ internal sealed class ChatBubbleView : StackPanel
         _p.InsertScalar("s0", 1);
         _enter = new CompSpring(_p, "v", PhoneMotion.Arrive, 1);
         _press = new CompSpring(_p, "k", Motion.Press, 1); // the press squash, multiplied into the same scale
-        visual.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", _p)));
+        visual.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", _p)));
         visual.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - p.v) * p.dx, (1 - p.v) * p.dy, 0)", ("p", _p)));
         visual.StartAnimation("Scale", Anim.Expr(c, "Vector3((p.s0 + (1 - p.s0) * p.v) * p.k, (p.s0 + (1 - p.s0) * p.v) * p.k, 1)", ("p", _p)));
         _body.SizeChanged += (_, _) => UpdateGrowOrigin();
@@ -216,7 +216,7 @@ internal sealed class ChatBubbleView : StackPanel
         }
         var c = row.Compositor;
         var fade = c.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(1, 0, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.4f, 0), new System.Numerics.Vector2(1, 1)));
+        fade.InsertKeyFrame(1, 0, Ease.Out(c));
         fade.Duration = PhoneMotion.Ms(130);
         row.StartAnimation("Opacity", fade);
         var lift = c.CreateVector3KeyFrameAnimation();

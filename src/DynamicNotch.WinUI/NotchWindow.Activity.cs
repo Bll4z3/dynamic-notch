@@ -69,7 +69,7 @@ public sealed partial class NotchWindow
         _compactShow = show;
         var cv = Anim.VisualOf(_activityCompact, translation: true);
         cv.CenterPoint = new Vector3((float)Theme.ActivityCompactWidth / 2, (float)Theme.ActivityCompactHeight / 2, 0);
-        cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        cv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         cv.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.85 + 0.15 * p.v, 0.85 + 0.15 * p.v, 1)", ("p", set)));
         cv.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * -6, 0)", ("p", set)));
         _activityCompact.IsHitTestVisible = false;

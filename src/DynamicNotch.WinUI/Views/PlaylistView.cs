@@ -279,7 +279,7 @@ public sealed class NoticePill : Grid
         var c = Anim.VisualOf(this).Compositor;
         (_show, var set) = Motions.Value(c, Motion.Pop, 0);
         var v = Anim.VisualOf(this, translation: true);
-        v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        v.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * 10, 0)", ("p", set)));
         _timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _timer.IsRepeating = false;

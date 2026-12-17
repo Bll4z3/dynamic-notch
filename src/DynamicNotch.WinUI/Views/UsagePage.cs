@@ -121,7 +121,7 @@ public sealed class UsagePage : Grid
     private static CompSpring Fader(Compositor c, UIElement el)
     {
         var (spring, set) = Motions.Value(c, Motion.StateFade, 0);
-        Anim.VisualOf(el).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        Anim.VisualOf(el).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         return spring;
     }
 

@@ -477,16 +477,16 @@ public sealed class AlbumGlow
         _gliding = on;
         if (on && _glide == null)
         {
-            var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.85f), new Vector2(0.25f, 1f));
+            var ease = Ease.Out(_c);
             _glide = _c.CreateImplicitAnimationCollection();
             var offset = _c.CreateVector3KeyFrameAnimation();
             offset.Target = "Offset";
             offset.InsertExpressionKeyFrame(1, "this.FinalValue", ease);
-            offset.Duration = TimeSpan.FromMilliseconds(560);
+            offset.Duration = TimeSpan.FromMilliseconds(Motion.Ms(560));
             var size = _c.CreateVector2KeyFrameAnimation();
             size.Target = "Size";
             size.InsertExpressionKeyFrame(1, "this.FinalValue", ease);
-            size.Duration = TimeSpan.FromMilliseconds(560);
+            size.Duration = TimeSpan.FromMilliseconds(Motion.Ms(560));
             _glide["Offset"] = offset;
             _glide["Size"] = size;
         }
@@ -548,8 +548,8 @@ public sealed class AlbumGlow
         if (!animate) { brush.Color = target; return; }
         var a = _c.CreateColorKeyFrameAnimation();
         a.InterpolationColorSpace = CompositionColorSpace.Rgb;
-        a.InsertKeyFrame(1, target, _c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.2f, 1)));
-        a.Duration = TimeSpan.FromMilliseconds(900);
+        a.InsertKeyFrame(1, target, Ease.InOut(_c));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(900));
         brush.StartAnimation("Color", a);
     }
 
@@ -792,8 +792,8 @@ public sealed class AlbumGlow
         var ring = _rings[_nextRing];
         _nextRing = (_nextRing + 1) % Rings;
         float reach = big ? 4.2f : 2.3f * (0.85f + 0.15f * Math.Min(_wk, 1.7f));
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.05f, 0.7f), new Vector2(0.2f, 1f));
-        var duration = TimeSpan.FromMilliseconds(big ? 1300 : 680);
+        var ease = Ease.Out(_c);
+        var duration = TimeSpan.FromMilliseconds(Motion.Ms(big ? 1300 : 680));
         var scale = _c.CreateVector3KeyFrameAnimation();
         scale.InsertKeyFrame(0, new Vector3(0.45f, 0.45f, 1));
         scale.InsertKeyFrame(1, new Vector3(reach, reach * 0.9f, 1), ease);
@@ -819,8 +819,8 @@ public sealed class AlbumGlow
         float y = SceneH * (0.25f + 0.4f * (float)_rng.NextDouble()) - 60;
         bool leftToRight = _rng.Next(2) == 0;
         float from = leftToRight ? -520 : SceneW - 40, to = leftToRight ? SceneW - 40 : -520;
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.15f, 0.6f), new Vector2(0.3f, 1f));
-        var duration = TimeSpan.FromMilliseconds(320);
+        var ease = Ease.Out(_c);
+        var duration = TimeSpan.FromMilliseconds(Motion.Ms(320));
         var move = _c.CreateVector3KeyFrameAnimation();
         move.InsertKeyFrame(0, new Vector3(from, y, 0));
         move.InsertKeyFrame(1, new Vector3(to, y, 0), ease);
@@ -844,15 +844,15 @@ public sealed class AlbumGlow
     {
         var burst = _c.CreateScalarKeyFrameAnimation();
         burst.InsertKeyFrame(0, 1);
-        burst.InsertKeyFrame(1, 0, _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.5f), new Vector2(0.3f, 1f)));
-        burst.Duration = TimeSpan.FromMilliseconds(1600);
+        burst.InsertKeyFrame(1, 0, Ease.Out(_c));
+        burst.Duration = TimeSpan.FromMilliseconds(Motion.Ms(1600));
         _g.StartAnimation("Drop", burst);
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.7f), new Vector2(0.25f, 1f));
+        var ease = Ease.Out(_c);
         var fade = _c.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(0, 0);
         fade.InsertKeyFrame(0.1f, Math.Min(0.85f, 0.6f * _wd));
         fade.InsertKeyFrame(1, 0, ease);
-        fade.Duration = TimeSpan.FromMilliseconds(1400);
+        fade.Duration = TimeSpan.FromMilliseconds(Motion.Ms(1400));
         var scale = _c.CreateVector3KeyFrameAnimation();
         scale.InsertKeyFrame(0, new Vector3(0.5f, 0.5f, 1));
         scale.InsertKeyFrame(1, new Vector3(1.4f, 1.4f, 1), ease);
@@ -895,7 +895,7 @@ public sealed class AlbumGlow
         v.CenterPoint = new Vector3(size / 2, size / 2, 0);
         var half = new Vector2(size / 2);
         var duration = TimeSpan.FromSeconds(seconds);
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.5f), new Vector2(0.4f, 1f));
+        var ease = Ease.Out(_c);
         var move = _c.CreateVector3KeyFrameAnimation();
         move.InsertKeyFrame(0, new Vector3(from - half, 0));
         move.InsertKeyFrame(1, new Vector3(to - half, 0), ease);

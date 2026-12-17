@@ -121,6 +121,15 @@
   "usage" and "ask" blur the state crossfades (`BlurTerms.Crossfade`). An item that already has a non-container child
   visual is skipped.
 
+## Page change and the Shelf strip
+
+- Page change styles (`PageTransition`: depth | slide | smooth): every number in `PageMotion` (`Views/PageTransition.cs`),
+  `PageDepth` places the pages for depth and smooth (`PageMotion.Stacked`, `N.Stacked` in expressions). Smooth uses timed
+  eases (`CompSpring.EaseTo`, curve `Ease.Out`), depth uses springs; both start from the current value when interrupted.
+- The Clipboard page's Shelf strip opens and closes (`ShelfViewModel.IsOpen`, setting `ShelfOpen`). Both heights come from
+  `ClipLayout.PageExtraHeight(open)`. Nothing is laid out again while it moves: see `ClipboardShelfPage.ArrangeShelf`.
+- Dev: `--pages depth|slide|smooth`, `--page-demo`, `--shelf open|closed|demo` (none of them saved), `--pages-selftest`.
+
 ## Notch Link (PC ↔ phone link)
 
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.

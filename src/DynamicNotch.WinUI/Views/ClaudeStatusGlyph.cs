@@ -183,11 +183,11 @@ public sealed class ClaudeStatusGlyph : Grid
 
     private void DrawTick(double delay)
     {
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.3f, 0.1f), new Vector2(0.2f, 1));
+        var ease = Ease.Standard(_c);
         var draw = _c.CreateScalarKeyFrameAnimation();
         draw.InsertKeyFrame(0, 12);
         draw.InsertKeyFrame(1, 0, ease);
-        draw.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(0.26));
+        draw.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(0.26) * Motion.FeelTime);
         draw.DelayTime = TimeSpan.FromSeconds(delay);
         draw.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
         _tickClip.StartAnimation("RightInset", draw);
@@ -196,7 +196,7 @@ public sealed class ClaudeStatusGlyph : Grid
         pop.InsertKeyFrame(0, 0);
         pop.InsertKeyFrame(0.45f, 1, ease);
         pop.InsertKeyFrame(1, 0, ease);
-        pop.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(0.32));
+        pop.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(0.32) * Motion.FeelTime);
         pop.DelayTime = TimeSpan.FromSeconds(delay + ClaudeMotion.Seconds(0.18));
         _p.StartAnimation("pop", pop);
     }

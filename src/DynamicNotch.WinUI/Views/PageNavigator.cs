@@ -34,7 +34,7 @@ namespace DynamicNotch.Views;
 /// spring, "Open", morphs the whole thing between dots and bar; every position is an expression over these few values.
 ///
 /// Also: a faint hover pill that follows the pointer (the page-name label above it is off), an icon pop on selection, press feedback (the
-/// button squashes and bounces back, a soft light blooms under the finger, the pill under it gives a little), wheel /
+/// button squashes and bounces back, a soft light fills the pill, the pill under it gives a little), wheel /
 /// touchpad paging, "something new" badges (<see cref="PageBadges"/>) and keyboard focus rings. Performance mode or
 /// reduced motion: short critically damped springs and plain fades (<see cref="NavigatorTuning.Reduced"/>).
 /// Tuning: <see cref="NavigatorTuning"/>.
@@ -47,7 +47,8 @@ public sealed class PageNavigator : Grid
         public required string Name;
         public required NavButton Button;
         public required FrameworkElement Icon;
-        public required Ellipse Badge, Bloom;
+        public required Ellipse Badge;
+        public required Border Bloom;
         public bool BadgeShown;
     }
 
@@ -379,15 +380,16 @@ public sealed class PageNavigator : Grid
         };
         root.Children.Add(ring);
         // Touch / press light, under the icon.
-        var bloom = new Ellipse
+        double pillW = T.ButtonWidth - 2 * T.PillInset, pillH = T.ButtonHeight - 2 * T.PillInset;
+        var bloom = new Border
         {
-            Width = T.BloomSize, Height = T.BloomSize, Fill = Theme.PrimaryText, IsHitTestVisible = false,
+            Width = pillW, Height = pillH, CornerRadius = new CornerRadius(pillH / 2), Background = Theme.PrimaryText, IsHitTestVisible = false,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         };
         root.Children.Add(bloom);
         var bloomVisual = Anim.VisualOf(bloom);
         bloomVisual.Opacity = 0;
-        bloomVisual.CenterPoint = new Vector3((float)T.BloomSize / 2, (float)T.BloomSize / 2, 0);
+        bloomVisual.CenterPoint = new Vector3((float)pillW / 2, (float)pillH / 2, 0);
         // morph: grows and fades in as the bar opens (from the middle outwards); icon: its state opacity and the pop.
         var morph = new Grid
         {
@@ -551,10 +553,10 @@ public sealed class PageNavigator : Grid
     // Motion
     // ============================================================================================================
     private static double TimeScale => 1 / Math.Max(0.1, Motion.Speed * Motion.DevSlowdown);
-    private static TimeSpan Ms(double ms) => TimeSpan.FromMilliseconds(Math.Max(1, ms * TimeScale));
+    private static TimeSpan Ms(double ms) => TimeSpan.FromMilliseconds(Math.Max(1, ms * TimeScale * Motion.FeelTime));
 
     private CompositionEasingFunction? _easeOut;
-    private CompositionEasingFunction EaseOut => _easeOut ??= _c.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1f));
+    private CompositionEasingFunction EaseOut => _easeOut ??= DynamicNotch.Animation.Ease.Out(_c);
 
     private ScalarKeyFrameAnimation Ease(float to, double ms)
     {
@@ -647,9 +649,9 @@ public sealed class PageNavigator : Grid
     }
 
     /// <summary>
-    /// Press / touch feedback: the button squashes quickly and a soft light blooms under the finger while held; the pill
+    /// Press / touch feedback: the button squashes quickly and a soft light fills the pill while held; the pill
     /// under it (the selection, or the hover pill) gives a little and brightens. On release the button bounces back,
-    /// the light spreads out and fades, and the pill springs back with a wobble.
+    /// the light fades out, and the pill springs back with a wobble.
     /// </summary>
     private void AttachPress(Slot slot, int index)
     {
@@ -663,14 +665,7 @@ public sealed class PageNavigator : Grid
             held = true;
             bool reduced = T.Reduced;
             v.StartAnimation("Scale", EaseV3(new Vector3(T.PressScale, T.PressScale, 1), reduced ? T.ReducedMs : T.PressMs));
-            if (!reduced)
-            {
-                var grow = _c.CreateVector3KeyFrameAnimation();
-                grow.InsertKeyFrame(0, new Vector3(T.BloomStartScale, T.BloomStartScale, 1));
-                grow.InsertKeyFrame(1, new Vector3(T.BloomHeldScale, T.BloomHeldScale, 1), EaseOut);
-                grow.Duration = Ms(T.BloomInMs);
-                bloom.StartAnimation("Scale", grow);
-            }
+            bloom.StartAnimation("Scale", EaseV3(new Vector3(T.BloomHeldScale, T.BloomHeldScale, 1), reduced ? T.ReducedMs : T.PressMs));
             bloom.StartAnimation("Opacity", Ease(T.BloomPeakOpacity, reduced ? T.ReducedMs : T.BloomInMs * 0.6));
             if (index == _selected) _pressSel.SetTarget(1, reduced ? T.ReducedSpring : T.PillPress);
             else
@@ -692,8 +687,8 @@ public sealed class PageNavigator : Grid
                 spring.DampingRatio = T.ReleaseDamping;
                 spring.Period = Ms(T.ReleasePeriodMs);
                 v.StartAnimation("Scale", spring);
-                bloom.StartAnimation("Scale", EaseV3(new Vector3(T.BloomReleaseScale, T.BloomReleaseScale, 1), T.BloomOutMs));
             }
+            bloom.StartAnimation("Scale", EaseV3(Vector3.One, reduced ? T.ReducedMs : T.PressMs));
             bloom.StartAnimation("Opacity", Ease(0, reduced ? T.ReducedMs : T.BloomOutMs));
             _pressSel.SetTarget(0, reduced ? T.ReducedSpring : T.PillRelease);
             _pressHover.SetTarget(0, reduced ? T.ReducedSpring : T.PillRelease);

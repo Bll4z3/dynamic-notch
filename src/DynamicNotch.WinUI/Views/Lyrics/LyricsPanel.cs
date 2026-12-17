@@ -142,7 +142,7 @@ public sealed class LyricsPanel : Grid
     {
         var v = Anim.VisualOf(el, translation: true);
         var (spring, set) = Motions.Value(_c, Motion.FadeIn, initial);
-        v.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.v, 0, 1)", ("p", set)));
+        v.StartAnimation("Opacity", Anim.Expr(_c, Anim.Fade("p.v"), ("p", set)));
         if (rise > 0)
         {
             var t = Anim.Expr(_c, "Vector3(0, (1 - p.v) * R, 0)", ("p", set));
@@ -157,7 +157,7 @@ public sealed class LyricsPanel : Grid
         var v = Anim.VisualOf(el, translation: true);
         var (spring, set) = Motions.Value(_c, Motion.Pop, 0);
         Motions.CentreOrigin(el);
-        v.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.v, 0, 1)", ("p", set)));
+        v.StartAnimation("Opacity", Anim.Expr(_c, Anim.Fade("p.v"), ("p", set)));
         v.StartAnimation("Scale", Anim.Expr(_c, "Vector3(0.9 + 0.1 * p.v, 0.9 + 0.1 * p.v, 1)", ("p", set)));
         v.StartAnimation("Translation", Anim.Expr(_c, "Vector3(0, (1 - p.v) * 6, 0)", ("p", set)));
         return spring;
@@ -528,7 +528,7 @@ public sealed class LyricsPanel : Grid
                 var v = Anim.VisualOf(sweep, translation: true);
                 var a = _c.CreateScalarKeyFrameAnimation();
                 a.InsertKeyFrame(0, -130);
-                a.InsertKeyFrame(1, 420, _c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0), new Vector2(0.6f, 1)));
+                a.InsertKeyFrame(1, 420, Ease.InOut(_c));
                 a.Duration = TimeSpan.FromMilliseconds(1300);
                 a.DelayTime = TimeSpan.FromMilliseconds(delayMs);
                 a.IterationBehavior = AnimationIterationBehavior.Forever;

@@ -130,6 +130,9 @@ public sealed class AppSettings
     public List<string> HeaderIconOrder { get; set; } = new();
     public List<string> HiddenHeaderIcons { get; set; } = new();
 
+    /// <summary>The Clipboard page shows its Shelf strip (closed, the page is as tall as any other).</summary>
+    public bool ShelfOpen { get; set; } = true;
+
     // ---- Lyrics: the panel stays open (or closed) between songs and sessions ----
     public bool LyricsPanelOpen { get; set; }
 

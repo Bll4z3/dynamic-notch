@@ -40,7 +40,7 @@ public sealed partial class NotchWindow
             var v = Anim.VisualOf(Root);
             var (spring, set) = Motions.Value(v.Compositor, Motion.FadeOut, 1);
             _visibleFade = spring;
-            v.StartAnimation("Opacity", Anim.Expr(v.Compositor, "Clamp(p.v, 0, 1)", ("p", set)));
+            v.StartAnimation("Opacity", Anim.Expr(v.Compositor, Anim.Fade("p.v"), ("p", set)));
             _hideTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             _hideTimer.IsRepeating = false;
             _hideTimer.Tick += (_, _) => { _hideTimer.Stop(); if (_fullscreenHidden) { Native.ShowWindow(_hwnd, Native.SW_HIDE); _shadowWindow?.Hide(); } };

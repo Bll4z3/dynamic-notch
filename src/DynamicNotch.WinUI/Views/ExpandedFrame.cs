@@ -43,6 +43,7 @@ public sealed class ExpandedFrame : Grid
     {
         _vm = vm;
         _n = notch;
+        _depth = new PageDepth(notch); // the depth page change (Settings ▸ Customisation ▸ Motion ▸ Page change)
         Width = Theme.ExpandedWidth;
         Height = Theme.ExpandedMaxHeight;
         VerticalAlignment = VerticalAlignment.Top;
@@ -144,7 +145,8 @@ public sealed class ExpandedFrame : Grid
             LayoutPages();
         };
         _n.InsertScalar("Slot", (float)(Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right + 2 * PageBleed));
-        Anim.VisualOf(_strip, translation: true).StartAnimation("Translation", Anim.Expr(notch.Compositor, "Vector3(-N.Page * N.Slot, 0, 0)", ("N", notch)));
+        // Slide: the strip moves by the page spring. Depth / smooth: the strip stays and each page places itself (PageDepth).
+        Anim.VisualOf(_strip, translation: true).StartAnimation("Translation", Anim.Expr(notch.Compositor, "Vector3(N.Stacked > 0.5 ? 0 : -N.Page * N.Slot, 0, 0)", ("N", notch)));
 
         // ---- Footer: notification-permission hint · page navigator · connected devices ----
         SetRow(_footer, 3);
@@ -216,11 +218,11 @@ public sealed class ExpandedFrame : Grid
         _n.InsertScalar("PalOv", 0);
         _n.InsertScalar("PermOv", 0);
         _overlaysOpen = new CompSpring(_n, "FrameOpen", Motion.FadeOut, 1);
-        AddOverlayLayer(_askLayer, Ask, "AskOv", "AskIdx", other: "Max(N.PalOv, N.PermOv)");
+        AddOverlayLayer(_askLayer, Ask, "AskOv", "AskIdx", other: "Max(N.PalOv, N.PermOv)", page: PageId.Ask);
         Palette = new CommandPaletteView(vm.Palette, notch);
         Palette.CloseRequested += () => OverlayRequested?.Invoke(NotchOverlay.None);
         _pageViews[PageId.Palette] = new Grid();
-        AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "Max(N.AskOv, N.PermOv)");
+        AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "Max(N.AskOv, N.PermOv)", page: PageId.Palette);
         AddOverlayBlurHost(); // blur: above Ask and the palette, below the permission card
         // ---- Claude Code permission prompts: their own layer above Ask and the palette (never a page), covering
         // whatever is showing until the prompt is answered.
@@ -229,9 +231,11 @@ public sealed class ExpandedFrame : Grid
         // Ask / the palette as a page: their own page dots switch pages like the footer's.
         Ask.Dots.PageClicked += i => _vm.PageIndex = i;
         Palette.Dots.PageClicked += i => _vm.PageIndex = i;
-        string Near(string idx) => $"(N.{idx} >= 0 ? 1 - Clamp(Abs(N.Page - N.{idx}), 0, 1) : 0)";
+        // How much Ask / the palette as a page shows: the pager's distance to it (slide) or its own fade (depth, smooth).
+        string Near(string idx, string d) => $"(N.{idx} >= 0 ? (N.Stacked > 0.5 ? Clamp({d}.O, 0, 1) : 1 - Clamp(Abs(N.Page - N.{idx}), 0, 1)) : 0)";
         Anim.VisualOf(_content).StartAnimation("Opacity", Anim.Expr(notch.Compositor,
-            $"1 - Clamp(Max(Max(Max(N.AskOv, N.PalOv), N.PermOv), Max({Near("AskIdx")}, {Near("PalIdx")})), 0, 1)", ("N", notch)));
+            $"1 - Clamp(Max(Max(Max(N.AskOv, N.PalOv), N.PermOv), Max({Near("AskIdx", "DA")}, {Near("PalIdx", "DP")})), 0, 1)",
+            ("N", notch), ("DA", _depth.Props(PageId.Ask)), ("DP", _depth.Props(PageId.Palette))));
         SetSurfaces(false, false);
 
         // The open's choreography (see MusicPage.RegisterEntrance for the player's blocks; ~30 ms a step). The clock, battery
@@ -279,7 +283,7 @@ public sealed class ExpandedFrame : Grid
         var (badgeSpring, badgeSet) = Motions.Value(notch.Compositor, Motion.Pop, 0);
         _badgeShow = badgeSpring;
         badge.StartAnimation("Scale", Anim.Expr(notch.Compositor, "Vector3(p.v, p.v, 1)", ("p", badgeSet)));
-        badge.StartAnimation("Opacity", Anim.Expr(notch.Compositor, "Clamp(p.v, 0, 1)", ("p", badgeSet)));
+        badge.StartAnimation("Opacity", Anim.Expr(notch.Compositor, Anim.Fade("p.v"), ("p", badgeSet)));
         vm.Hub.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(HubViewModel.UnreadCount)) UpdateBadge(); };
         UpdateBadge();
         // The Phone page's unread messages: a dot on its page slot (footer, and Ask's / the palette's own dots) or header icon.
@@ -288,7 +292,7 @@ public sealed class ExpandedFrame : Grid
         var (phoneSpring, phoneSet) = Motions.Value(notch.Compositor, Motion.Pop, 0);
         _phoneBadgeShow = phoneSpring;
         phoneBadge.StartAnimation("Scale", Anim.Expr(notch.Compositor, "Vector3(p.v, p.v, 1)", ("p", phoneSet)));
-        phoneBadge.StartAnimation("Opacity", Anim.Expr(notch.Compositor, "Clamp(p.v, 0, 1)", ("p", phoneSet)));
+        phoneBadge.StartAnimation("Opacity", Anim.Expr(notch.Compositor, Anim.Fade("p.v"), ("p", phoneSet)));
         vm.Phone.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PhoneViewModel.UnreadCount)) UpdatePhoneBadge(); };
         UpdatePhoneBadge();
 
@@ -410,8 +414,14 @@ public sealed class ExpandedFrame : Grid
         var enabled = _vm.Pages.Enabled;
         if (enabled.Count == 0) return;
         index = Math.Clamp(index, 0, enabled.Count - 1);
+        var prev = _selectedPage;
+        int prevIndex = prev is { } pp ? _vm.Pages.IndexOf(pp) : -1;
         _selectedPage = enabled[index];
+        // Depth: forward (the new page comes from the right) unless the old page sits to the right of the new one.
+        int dir = prevIndex > index ? -1 : 1;
+        _depth.Go(prev, enabled[index], dir, animate && prev != null);
         DrivePagerBlur();
+        if (animate && prev != null && prev != enabled[index]) ArmDepthBlur(prev.Value, enabled[index]);
         foreach (var nav in new[] { Navigator, Ask.Dots, Palette.Dots }) nav.SetSelected(index, animate);
         PageBadges.SetPageBadge(enabled[index], false);
     }
@@ -493,7 +503,8 @@ public sealed class ExpandedFrame : Grid
 
     /// <param name="other">The other overlay's spring: while it slides in over this layer (e.g. the palette opened
     /// on the Ask page), this one fades out underneath so the two never show at once.</param>
-    private void AddOverlayLayer(Grid layer, FrameworkElement view, string key, string idx, string other, bool drop = false)
+    /// <param name="page">Ask / the palette: as a page, the layer changes page like the others (slide, depth or smooth).</param>
+    private void AddOverlayLayer(Grid layer, FrameworkElement view, string key, string idx, string other, bool drop = false, PageId? page = null)
     {
         layer.Width = Theme.ExpandedWidth;
         layer.Height = Theme.ExpandedMaxHeight;
@@ -515,10 +526,15 @@ public sealed class ExpandedFrame : Grid
                 $"Clamp(N.{key} * 1.4, 0, 1) * (1 - Clamp(({other}) * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
             return;
         }
+        // As a page in a stacked style (depth, smooth) the layer follows its page's values (D: PageDepth); otherwise as before.
+        var d = _depth.Props(page ?? PageId.Ask);
+        v.CenterPoint = new System.Numerics.Vector3((float)Theme.ExpandedWidth / 2, (float)Theme.ExpandedHeight / 2, 0);
         v.StartAnimation("Translation", Anim.Expr(_n.Compositor,
-            $"Vector3(N.{idx} >= 0 ? (N.{idx} - N.Page) * N.Slot : (1 - Clamp(N.{key}, 0, 1)) * {Anim.F(Motion.HeaderPopupSlide)}, 0, 0)", ("N", _n)));
+            $"Vector3(N.{idx} >= 0 ? (N.Stacked > 0.5 ? D.X : (N.{idx} - N.Page) * N.Slot) : (1 - Clamp(N.{key}, 0, 1)) * {Anim.F(Motion.HeaderPopupSlide)}, 0, 0)", ("N", _n), ("D", d)));
         v.StartAnimation("Opacity", Anim.Expr(_n.Compositor,
-            $"(N.{idx} >= 0 ? 1 : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(({other}) * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n)));
+            $"(N.{idx} >= 0 ? (N.Stacked > 0.5 ? Clamp(D.O, 0, 1) : 1) : Clamp(N.{key} * 1.3, 0, 1)) * (1 - Clamp(({other}) * 1.6, 0, 1)) * Clamp(N.FrameOpen, 0, 1)", ("N", _n), ("D", d)));
+        string sc = $"(N.{idx} >= 0 ? (N.Stacked > 0.5 ? D.S : 1) : 1)";
+        v.StartAnimation("Scale", Anim.Expr(_n.Compositor, $"Vector3({sc}, {sc}, 1)", ("N", _n), ("D", d)));
     }
 
     private readonly CompSpring _overlaysOpen;
@@ -574,8 +590,10 @@ public sealed class ExpandedFrame : Grid
             if (pages.IsEnabled(id)) { if (Popup.Has(id)) Popup.RemovePanel(id); }
             else if (!Popup.Has(id))
             {
+                _depth.Unbind(id); // the pop-up leaves its visual alone
                 Detach(view);
                 if (view is ClaudePage claudeInPopup) claudeInPopup.InStrip = false;
+                if (view is ClipboardShelfPage shelfInPopup) shelfInPopup.InStrip = false;
                 bool narrow = id is PageId.Notifications or PageId.QuickActions;
                 double width = narrow ? Theme.HeaderPopupWidth : Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right;
                 view.Width = narrow ? double.NaN : width - Theme.HeaderPopupPadding.Left - Theme.HeaderPopupPadding.Right - 2;
@@ -584,6 +602,8 @@ public sealed class ExpandedFrame : Grid
             }
         }
         foreach (var id in pages.Enabled) { Detach(_pageViews[id]); _strip.Children.Add(_pageViews[id]); }
+        for (int i = 0; i < pages.Enabled.Count; i++) _depth.Bind(pages.Enabled[i], _pageViews[pages.Enabled[i]], i);
+        _depthTermsDirty = true; // the focus blur reads every page in the pager
         _n.InsertScalar("AskIdx", pages.IndexOf(PageId.Ask) is var a and >= 0 ? a : -100);
         _n.InsertScalar("PalIdx", pages.IndexOf(PageId.Palette) is var b and >= 0 ? b : -100);
         var enabled = pages.Enabled.Select(PageRegistry.Def).ToList();
@@ -625,7 +645,7 @@ public sealed class ExpandedFrame : Grid
                 var v = Anim.VisualOf(el, translation: true);
                 var c = v.Compositor;
                 (spring, var set) = Motions.Value(c, Motion.StaggerIn, show ? 0 : 1);
-                v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+                v.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
                 v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * -28, 0)", ("p", set)));
                 _iconDrop[el] = spring;
             }
@@ -647,11 +667,16 @@ public sealed class ExpandedFrame : Grid
         double w = _viewport.ActualWidth > 0 ? _viewport.ActualWidth : Theme.ExpandedWidth - Theme.ExpandedPadding.Left - Theme.ExpandedPadding.Right;
         double h = _viewport.ActualHeight > 0 ? _viewport.ActualHeight
             : Theme.ExpandedContentHeight - Theme.HeaderHeight - Theme.S2 - Theme.FooterHeight;
+        _depth.SetCentre(w, h); // the old page shrinks about the viewport's centre
+        _blurBox.InsertScalar("CX", (float)(w / 2)); // the pager blur's hole round the mascots follows that scale
+        _blurBox.InsertScalar("CY", (float)(h / 2));
         foreach (var page in _strip.Children.OfType<FrameworkElement>())
         {
             page.Width = w;
             // The Claude page grows below the viewport for its mascot panel (the notch grows to match, the footer follows).
-            if (page is ClaudePage claude) claude.BaseHeight = h; else page.Height = h;
+            if (page is ClaudePage claude) claude.BaseHeight = h;
+            else if (page is ClipboardShelfPage shelf) shelf.BaseHeight = h; // taller while its Shelf strip is open
+            else page.Height = h;
             page.VerticalAlignment = VerticalAlignment.Top;
         }
         // The music page is shorter: its content centres in the space above the raised footer.
@@ -732,10 +757,11 @@ public sealed class ExpandedFrame : Grid
         var pagerHost = c.CreateContainerVisual();
         ElementCompositionPreview.SetElementChildVisual(_viewport, pagerHost);
         _pagerBlur.Attach(pagerHost);
-        _pagerBlur.Hidden += () => { _pagerBand = false; ApplyPagerClip(); };
+        _pagerBlur.Hidden += () => { foreach (var l in _pagerSides) l.Hide(); _pagerBand = false; ApplyPagerClip(); };
         string footerShift = $"Clamp(N.H - {Anim.F(Theme.ExpandedHeight)}, {Anim.F(Theme.MusicExpandedHeight - Theme.ExpandedHeight)}, {Anim.F(Math.Max(Theme.LyricsExpandedHeight, Theme.SpotifyExpandedHeight) - Theme.ExpandedHeight)})";
-        _pagerBlur.SetSize(Anim.Expr(c, $"Vector2(B.VW + {Anim.F(2 * PageBleed)}, Max(0, B.VH + {footerShift}))", ("B", _blurBox), ("N", _n)),
-                           new System.Numerics.Vector3((float)-PageBleed, 0, 0));
+        var pagerSize = Anim.Expr(c, $"Vector2(B.VW + {Anim.F(2 * PageBleed)}, Max(0, B.VH + {footerShift}))", ("B", _blurBox), ("N", _n));
+        _pagerBlur.SetSize(pagerSize, new System.Numerics.Vector3((float)-PageBleed, 0, 0));
+        BuildMascotClips(c, pagerHost, pagerSize);
 
         // Footer: rides on the footer (its translation), covering the navigator's overhang above and below the row.
         _footerBlur = new BlurLayer(c, "footer");
@@ -763,15 +789,15 @@ public sealed class ExpandedFrame : Grid
         _pageSpring = page;
         page.Changed += () =>
         {
-            if (!_open || !MotionBlur.Enabled) return;
+            if (!_open || !MotionBlur.Enabled || PageMotion.Stacked) return; // stacked: ArmDepthBlur
             double k = MotionBlur.K, ask = _vm.Pages.IndexOf(PageId.Ask), pal = _vm.Pages.IndexOf(PageId.Palette);
             var w = BlurTiming.Window(page.Model, p => k * BlurTuning.Entrance * BlurTerms.PagerSlideValue(p, ask, pal), BlurTuning.SlideFloor);
             if (w is not { } window) return;
             if (SlideTouches(PageId.Claude)) _pagerBand = true;
             ApplyPagerClip();
-            _pagerBlur.ArmWindow(window.Start, window.End);
+            PagerArmWindow(window.Start, window.End);
         };
-        _overlayBlur.Follow(page, when: () => _open && SlideTouchesOverlay());
+        _overlayBlur.Follow(page, when: () => _open && !PageMotion.Stacked && SlideTouchesOverlay());
     }
 
     // ---- Motion blur over Ask and the palette (docs/BLUR-PLAN.md Phase A) -------------------------------------------
@@ -843,7 +869,7 @@ public sealed class ExpandedFrame : Grid
     /// </summary>
     private void DrivePagerBlur()
     {
-        if (_pagerDriven && _blurPage == _selectedPage) return;
+        if (_pagerDriven && _blurPage == _selectedPage && !_depthTermsDirty) return;
         _pagerDriven = true;
         _blurPage = _selectedPage;
         var refs = new List<(string, CompositionObject)> { ("N", _n) };
@@ -855,7 +881,82 @@ public sealed class ExpandedFrame : Grid
                 xs.Add($"b{i}.Opacity");
             }
         string entrance = xs.Count == 0 ? "0" : BlurExpr.Appear(BlurExpr.Avg(xs));
-        _pagerBlur.Drive(BlurExpr.Max(entrance, BlurTerms.PagerSlide("N")), BlurTuning.Entrance, refs.ToArray());
+        if (PageMotion.Stacked)
+        {
+            // Depth / smooth: the focus blur, up to MaxBlur. While Ask / the palette as a page shows it's the overlay layer's (their
+            // layers cover the pager), so nothing blurs twice.
+            string focus = _depth.Focus(_vm.Pages.Enabled, "d", refs);
+            string mask = DepthOverlayMask(refs);
+            PagerDrive(BlurExpr.Max(entrance, $"({focus} * (1 - {mask}) * {Anim.F(PageMotion.Blur / BlurTuning.Entrance)})"),
+                       BlurTuning.Entrance, PageMotion.MaxBlur, refs.ToArray());
+        }
+        else PagerDrive(BlurExpr.Max(entrance, BlurTerms.PagerSlide("N")), BlurTuning.Entrance, BlurTuning.Cap, refs.ToArray());
+        if (_depthTermsDirty) DriveOverlayBlur();
+        _depthTermsDirty = false;
+    }
+
+    // ---- The depth page change's blur ------------------------------------------------------------------------------
+    private readonly PageDepth _depth;
+    private bool _depthTermsDirty = true;
+
+    /// <summary>1 while Ask or the palette as a page shows at all in depth mode (its layer covers the pages), else 0.</summary>
+    private string DepthOverlayMask(List<(string, CompositionObject)> refs)
+    {
+        if (!refs.Any(r => r.Item1 == "DA")) refs.Add(("DA", _depth.Props(PageId.Ask)));
+        if (!refs.Any(r => r.Item1 == "DP")) refs.Add(("DP", _depth.Props(PageId.Palette)));
+        return "((N.AskIdx >= 0 ? DA.O : 0) + (N.PalIdx >= 0 ? DP.O : 0) > 0.001 ? 1 : 0)";
+    }
+
+    /// <summary>The overlay layer's term: as designed in slide mode; in depth mode a change of page to or from Ask / the
+    /// palette uses the focus blur (up to MaxBlur) instead of the slide's.</summary>
+    private void DriveOverlayBlur()
+    {
+        if (!PageMotion.Stacked)
+        {
+            _overlayBlur.Cap = BlurTuning.Cap;
+            _overlayBlur.Drive(BlurTerms.Overlay("N"), BlurTuning.Overlay, ("N", _n));
+            return;
+        }
+        var refs = new List<(string, CompositionObject)> { ("N", _n) };
+        string focus = _depth.Focus(_vm.Pages.Enabled, "d", refs);
+        string mask = DepthOverlayMask(refs);
+        string term = BlurExpr.Max(
+            BlurExpr.Between("N.AskOv"),
+            BlurExpr.Between("N.PalOv"),
+            $"({focus} * {mask} * {Anim.F(PageMotion.Blur / BlurTuning.Overlay)})",
+            $"({BlurExpr.Between("N.FrameOpen")} * Clamp(Max(Max(N.AskOv, N.PalOv), Max(N.AskIdx >= 0 ? DA.O : 0, N.PalIdx >= 0 ? DP.O : 0)), 0, 1))");
+        _overlayBlur.Cap = PageMotion.MaxBlur;
+        _overlayBlur.Drive(term, BlurTuning.Overlay, refs.ToArray());
+    }
+
+    /// <summary>
+    /// A depth or smooth change of page started: the pager layer (and the overlay layer, next to Ask / the palette) shows only while
+    /// the focus blur is at least <see cref="PageMotion.BlurFloor"/>, like the slide's window, so the settle tail draws
+    /// no backdrop.
+    /// </summary>
+    private void ArmDepthBlur(PageId prev, PageId next)
+    {
+        if (!_open || !MotionBlur.Enabled || !PageMotion.Stacked) return;
+        double k = MotionBlur.K;
+        var w = _depth.Window(_vm.Pages.Enabled, f => Math.Min(PageMotion.MaxBlur, k * PageMotion.Blur * f), PageMotion.BlurFloor);
+        if (w is not { } window) return;
+        bool overlay = prev is PageId.Ask or PageId.Palette || next is PageId.Ask or PageId.Palette
+                       || _depth.IsShowing(PageId.Ask) || _depth.IsShowing(PageId.Palette);
+        if (overlay) _overlayBlur.ArmWindow(window.Start, window.End);
+        if (prev == PageId.Claude || next == PageId.Claude || _depth.IsShowing(PageId.Claude)) _pagerBand = true;
+        ApplyPagerClip();
+        PagerArmWindow(window.Start, window.End);
+    }
+
+    /// <summary>Settings ▸ Customisation ▸ Motion ▸ Page change switched (or the dev override): every page to rest in the
+    /// new mode, the pager on the current page, the blur terms re-bound.</summary>
+    public void ApplyPageTransition()
+    {
+        _pagerBlur.Hide();
+        _overlayBlur.Hide();
+        if (_selectedPage is { } p) _depth.SnapTo(p);
+        _depthTermsDirty = true;
+        DrivePagerBlur();
     }
 
     /// <summary>The open / close entrance started: both layers show until its last block (as timed by StaggerGroup) settles.</summary>
@@ -869,31 +970,103 @@ public sealed class ExpandedFrame : Grid
         if (_selectedPage == PageId.Claude || SlideTouches(PageId.Claude)) _pagerBand = true;
         ApplyPagerClip();
         if (_selectedPage is { } p && _entrance.TryGetValue(p, out var list) && list.Count > 0)
-            _pagerBlur.Arm(Math.Max(Tail(list.Select(x => x.block)), _pageSpring?.Model.RemainingDuration ?? 0));
+            PagerArm(Math.Max(Tail(list.Select(x => x.block)), _pageSpring?.Model.RemainingDuration ?? 0));
         _footerBlur.Arm(Tail(new[] { FooterBlock }));
     }
 
-    // The Agents panel's top in the pager layer's space (null: no Claude page or no panel), and whether the layer's
-    // current show involves the Claude page (a slide to / from / past it, or its entrance).
-    private double? _mascotTop;
+    // Whether the Claude page has an Agents panel in the pager (its rest rect is in _blurBox: MX, MY, MW), and whether the
+    // layer's current show involves the Claude page (a change to / from / past it, or its entrance).
+    private bool _mascotHole;
     private bool _pagerBand;
+    // While it does, the pager blur is three rectangles round the panel: the main layer above it, and two side layers to
+    // its left and right (each a plain rectangle clip: a scissor, no mask pass on layers that redraw every frame).
+    private BlurLayer[] _pagerSides = Array.Empty<BlurLayer>();
+    private RectangleClip? _bandClip;
+
+    private bool HoleOn => _pagerBand && _mascotHole;
+    /// <summary>Depth: the hole round the mascots is fully open while the Claude page is at least this opaque.</summary>
+    private const double MascotHoleOpacity = 0.15;
 
     /// <summary>
-    /// Keeps the Agents panel's mascots out of the pager blur. Pages slide sideways, so while the Claude page is in view
-    /// the layer simply stops above the panel (a rectangle clip: a plain scissor, no mask pass on a layer that redraws
-    /// every frame). The other page's band below that line stays sharp during that one slide. Every other slide and
-    /// entrance gets no clip at all.
+    /// Keeps the Agents panel's mascots out of the pager blur, and only them: the hole is the panel's own rectangle (plus a
+    /// margin), following the Claude page as it moves (the slide's offset, or depth's offset and scale), so the rest of
+    /// both pages blurs as on any other change. Every other change and entrance draws the main layer with no clip.
     /// </summary>
     private void UpdateMascotHole()
     {
-        _mascotTop = _vm.Pages.IndexOf(PageId.Claude) >= 0 && Claude.MascotBounds is { } m
-            ? Math.Max(0, m.Y - BlurTuning.MascotHoleMargin) : null;
+        if (_vm.Pages.IndexOf(PageId.Claude) >= 0 && Claude.MascotBounds is { } m)
+        {
+            _blurBox.InsertScalar("MX", (float)m.X);
+            _blurBox.InsertScalar("MY", (float)m.Y);
+            _blurBox.InsertScalar("MW", (float)m.Width);
+            _mascotHole = true;
+        }
+        else _mascotHole = false;
         ApplyPagerClip();
     }
 
-    private void ApplyPagerClip()
+    /// <summary>Builds the clips round the Agents panel (expressions over the Claude page's motion; layer space).</summary>
+    private void BuildMascotClips(Compositor c, ContainerVisual host, ExpressionAnimation size)
     {
-        if (_pagerBand && _mascotTop is { } top) _pagerBlur.ClipRect(new Windows.Foundation.Rect(0, 0, 100_000, top));
-        else _pagerBlur.SetClip(null);
+        foreach (var k in new[] { "MX", "MY", "MW" }) _blurBox.InsertScalar(k, 0);
+        _blurBox.InsertScalar("CX", (float)(Theme.ExpandedWidth / 2));
+        _blurBox.InsertScalar("CY", 0);
+        // The Claude page's origin in the viewport and its scale (about the viewport's centre CX, CY): depth or slide.
+        string ox = "(N.Stacked > 0.5 ? C.X : (C.I - N.Page) * N.Slot)";
+        string s = "(N.Stacked > 0.5 ? C.S : 1)";
+        string m = Anim.F(BlurTuning.MascotHoleMargin), bleed = Anim.F(PageBleed);
+        string left = $"({ox} + B.CX + (B.MX - B.CX) * {s} - {m} + {bleed})";
+        string right = $"({ox} + B.CX + (B.MX + B.MW - B.CX) * {s} + {m} + {bleed})";
+        // Depth: the hole is only needed while the mascots can be seen. As the Claude page fades out (or before it has
+        // faded in) the hole's top sweeps down out of the way, so the page underneath blurs all over; the mascots are
+        // below MascotHoleOpacity by then.
+        string open = $"(N.Stacked > 0.5 ? Clamp((C.O - {Anim.F(PageMotion.HiddenBelow)}) / {Anim.F(MascotHoleOpacity - PageMotion.HiddenBelow)}, 0, 1) : 1)";
+        string top = $"Max(0, B.CY + (B.MY - B.CY) * {s} - {m} + (1 - {open}) * 2 * B.VH)";
+        var refs = new (string, CompositionObject)[] { ("N", _n), ("B", _blurBox), ("C", _depth.Props(PageId.Claude)) };
+        RectangleClip Clip(string l, string t, string r, string b)
+        {
+            var clip = c.CreateRectangleClip();
+            foreach (var (prop, e) in new[] { ("Left", l), ("Top", t), ("Right", r), ("Bottom", b) })
+                clip.StartAnimation(prop, Anim.Expr(c, e, refs)); // blur: the hole follows the page (read-only)
+            return clip;
+        }
+        _bandClip = Clip("0", "0", "100000", top);
+        var leftSide = new BlurLayer(c, "pager-left");
+        var rightSide = new BlurLayer(c, "pager-right");
+        _pagerSides = new[] { leftSide, rightSide };
+        foreach (var side in _pagerSides)
+        {
+            side.Attach(host);
+            side.SetSize(size, new System.Numerics.Vector3((float)-PageBleed, 0, 0));
+            side.SetOpacityFloor(BlurTuning.SlideFloor);
+        }
+        leftSide.SetClip(Clip("0", top, $"Max(0, {left})", "100000"));
+        rightSide.SetClip(Clip($"Max(0, {right})", top, "100000", "100000"));
+    }
+
+    private void ApplyPagerClip() => _pagerBlur.SetClip(HoleOn ? _bandClip : null);
+
+    // The pager's layers together: the main one always, the side ones only while the hole is in use.
+    private void PagerDrive(string term, double radius, double cap, (string, CompositionObject)[] refs)
+    {
+        foreach (var l in _pagerSides.Prepend(_pagerBlur)) { l.Cap = cap; l.SetOpacityFloor(PageMotion.BlurFloor); l.Drive(term, radius, refs); }
+    }
+
+    private void PagerArm(double seconds)
+    {
+        _pagerBlur.Arm(seconds);
+        if (HoleOn) foreach (var l in _pagerSides) l.Arm(seconds);
+    }
+
+    private void PagerArmWindow(double start, double end)
+    {
+        _pagerBlur.ArmWindow(start, end);
+        if (HoleOn) foreach (var l in _pagerSides) l.ArmWindow(start, end);
+    }
+
+    private void PagerHide()
+    {
+        _pagerBlur.Hide();
+        foreach (var l in _pagerSides) l.Hide();
     }
 }

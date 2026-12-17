@@ -232,7 +232,7 @@ public sealed class ClaudePage : UserControl
         // Rows past the cap arrive with the last staggered one.
         foreach (var child in _taskRows.Children)
             if (child is ClaudeRow { Tag: not "leaving" } row)
-                row.Enter(first + Math.Min(i++, ClaudeMotion.EntranceRowCap) * ClaudeMotion.EntranceRowStep, fromHidden: true);
+                row.Enter(first + Math.Min(i++, ClaudeMotion.EntranceRowCap) * ClaudeMotion.EntranceRowStep * Motion.StaggerScale, fromHidden: true);
         if (_laneShown) StretchLane(first);
     }
 
@@ -487,7 +487,7 @@ public sealed class ClaudePage : UserControl
                 _taskViews[item.Key] = row;
                 _taskRows.Children.Insert(Math.Min(LiveIndex(_taskRows, i), _taskRows.Children.Count), row);
                 row.Apply(item, animate: false);
-                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
+                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0 * Motion.StaggerScale);
                 else row.Show();
             }
             else
@@ -693,7 +693,7 @@ public sealed class ClaudePage : UserControl
                 row = new AgentRow();
                 _agentViews[a.Id] = row;
                 _agentRows.Children.Add(row);
-                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
+                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0 * Motion.StaggerScale);
                 else row.Show();
             }
             row.Apply(a, animate);
@@ -1164,8 +1164,8 @@ public sealed class ClaudeRing : Grid
         _value = fraction;
         if (!animate || ClaudeMotion.Plain) { _arc.StopAnimation("TrimEnd"); _arc.TrimEnd = (float)fraction; return; }
         var a = _arc.Compositor.CreateScalarKeyFrameAnimation();
-        a.InsertKeyFrame(1, (float)fraction, _arc.Compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.3f, 1f)));
-        a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.RingFillMs);
+        a.InsertKeyFrame(1, (float)fraction, Ease.Out(_arc.Compositor));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ClaudeMotion.RingFillMs));
         _arc.StartAnimation("TrimEnd", a);
     }
 
@@ -1198,8 +1198,8 @@ public sealed class ClaudeRing : Grid
         if (ClaudeMotion.Plain) { _brush.StopAnimation("Color"); _brush.Color = color; return; }
         var c = _brush.Compositor;
         var a = c.CreateColorKeyFrameAnimation();
-        a.InsertKeyFrame(1, color, c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1)));
-        a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs);
+        a.InsertKeyFrame(1, color, Ease.Out(c));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ClaudeMotion.ColorMs));
         _brush.StartAnimation("Color", a);
     }
 

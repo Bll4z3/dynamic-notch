@@ -235,7 +235,7 @@ internal sealed class ClaudeAgentTag
         if (on == _pinging) return;
         _pinging = on;
         if (!on) { _ping.StopAnimation("Scale"); _ping.StopAnimation("Opacity"); _ping.Opacity = 0; return; }
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1), new Vector2(0.36f, 1));
+        var ease = DynamicNotch.Animation.Ease.Out(_c);
         var s = _c.CreateVector3KeyFrameAnimation();
         s.InsertKeyFrame(0, new Vector3((float)M.PingFrom, (float)M.PingFrom, 1));
         s.InsertKeyFrame(1, new Vector3((float)M.PingTo, (float)M.PingTo, 1), ease);

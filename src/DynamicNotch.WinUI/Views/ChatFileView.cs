@@ -224,12 +224,12 @@ internal sealed class ChatFileView : StackPanel
             var c = v.Compositor;
             var fade = c.CreateScalarKeyFrameAnimation();
             fade.InsertKeyFrame(0, 0);
-            fade.InsertKeyFrame(1, 1, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.8f), new System.Numerics.Vector2(0.3f, 1)));
+            fade.InsertKeyFrame(1, 1, Ease.Out(c));
             fade.Duration = PhoneMotion.Ms(260);
             v.StartAnimation("Opacity", fade);
             var grow = c.CreateVector3KeyFrameAnimation();
             grow.InsertKeyFrame(0, new System.Numerics.Vector3(0.96f, 0.96f, 1));
-            grow.InsertKeyFrame(1, System.Numerics.Vector3.One, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.9f), new System.Numerics.Vector2(0.3f, 1)));
+            grow.InsertKeyFrame(1, System.Numerics.Vector3.One, Ease.Out(c));
             grow.Duration = PhoneMotion.Ms(320);
             v.StartAnimation("Scale", grow);
         }
@@ -242,7 +242,7 @@ internal sealed class ChatFileView : StackPanel
         var c = v.Compositor;
         var a = c.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(0, 0);
-        a.InsertKeyFrame(1, to, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.8f), new System.Numerics.Vector2(0.3f, 1)));
+        a.InsertKeyFrame(1, to, Ease.Out(c));
         a.Duration = PhoneMotion.Ms(ms);
         v.StartAnimation("Opacity", a); // ends at the element's usual opacity (the status line is 0.75)
     }

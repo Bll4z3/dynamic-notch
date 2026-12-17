@@ -25,7 +25,7 @@ namespace DynamicNotch.Views;
 /// Motion: the spec's <c>loop()</c> runs on <see cref="CompositionTarget.Rendering"/> (vsync) and writes Composition
 /// properties only (plus the list's and panel's heights, which the spec animates through layout too); sprites tick at
 /// 8 fps from cached frames. Nothing runs unless the page is on screen (<see cref="SetLive"/>). Performance mode: ~30 fps,
-/// no glow, pulse dots, ping or blur. Animations off / Reduced: no loop, instant changes, still sprites.
+/// no sparks, pulse dots, ping or blur. Animations off / Reduced: no loop, instant changes, still sprites.
 /// </para>
 /// </summary>
 public sealed class ClaudeAgentsPanel : Grid
@@ -40,9 +40,10 @@ public sealed class ClaudeAgentsPanel : Grid
     private readonly Compositor _c;
     private readonly ContainerVisual _scene, _backAgents, _backTags, _mainLayer, _frontAgents, _frontTags;
     private readonly ShapeVisual _shapes;
-    private readonly CompositionEllipseGeometry _ringGeo, _glowGeo, _flashGeo;
+    private readonly CompositionEllipseGeometry _ringGeo;
     private readonly CompositionSpriteShape _ringShape;
-    private readonly CompositionColorBrush _ringBrush, _glowBrush, _flashBrush;
+    private readonly CompositionColorBrush _ringBrush, _sparkBrush, _burstBrush;
+    private readonly SpriteVisual[] _sparks, _burst; // the main ghost's pixel sparks, and the burst when an agent arrives
     private readonly MascotVisual _main;
     private CompositionGeometricClip? _clip;
     private CompositionRoundedRectangleGeometry? _clipGeo;
@@ -111,15 +112,17 @@ public sealed class ClaudeAgentsPanel : Grid
         _ringShape.StrokeDashArray.Add(3);
         _ringShape.StrokeDashArray.Add(5);
         _ringGeo.Radius = new Vector2((float)M.RX, (float)M.RY);
-        (_glowGeo, _, _glowBrush) = MakeEllipse(stroke: M.Glow, thickness: (float)M.GlowStroke);
-        (_flashGeo, _, _flashBrush) = MakeEllipse(stroke: Color.FromArgb(0, 255, 255, 255), thickness: (float)M.FlashStroke);
         _backAgents = _c.CreateContainerVisual();
         _backTags = _c.CreateContainerVisual();
         _mainLayer = _c.CreateContainerVisual();
         _frontAgents = _c.CreateContainerVisual();
         _frontTags = _c.CreateContainerVisual();
-        foreach (var v in new Visual[] { _shapes, _backAgents, _backTags, _mainLayer, _frontAgents, _frontTags }) _scene.Children.InsertAtTop(v);
-        BuildHalo();
+        var sparkLayer = _c.CreateContainerVisual(); // behind the main ghost: they come out from behind it
+        _sparkBrush = _c.CreateColorBrush(Color.FromArgb(255, 255, 255, 255));
+        _burstBrush = _c.CreateColorBrush(Color.FromArgb(255, 255, 255, 255));
+        _sparks = MakeSparks(M.Sparks, _sparkBrush, sparkLayer);
+        _burst = MakeSparks(M.BurstSparks, _burstBrush, sparkLayer);
+        foreach (var v in new Visual[] { _shapes, _backAgents, _backTags, sparkLayer, _mainLayer, _frontAgents, _frontTags }) _scene.Children.InsertAtTop(v);
         // Every sprite the panel can show is baked ahead, at idle priority (opening the page never bakes while it animates).
         var warm = new List<(byte, byte, byte)>();
         for (int s = 0; s < 8; s++) warm.Add(((byte)(MascotFrameKey.StateBase + s), (byte)MascotPainter.MainW, (byte)MascotPainter.MainH));
@@ -313,7 +316,7 @@ public sealed class ClaudeAgentsPanel : Grid
         a.Tag.SetPing(_live && !M.Static && !M.Low);
         a.Tag.SetBlur(_live && !M.Low);
         a.TextAt = Now;
-        // The SVG's line (2 4 dashes, flowing) and pulse dot, appended after the ring, glow and flash.
+        // The SVG's line (2 4 dashes, flowing) and pulse dot, appended after the ring.
         a.LineGeo = _c.CreateLineGeometry();
         a.LineBrush = _c.CreateColorBrush(WithAlpha(col, 0));
         a.LineShape = _c.CreateSpriteShape(a.LineGeo);
@@ -628,29 +631,7 @@ public sealed class ClaudeAgentsPanel : Grid
         double ms = _mainScale * (1 + bump) * size;
         _main.Root.Offset = new Vector3((float)CX, (float)CY, 0);
         _main.Root.Scale = new Vector3((float)ms, (float)ms, 1);
-        double gp = (T % M.GlowPeriod) / M.GlowPeriod;
-        _glowGeo.Center = _ringGeo.Center;
-        _glowGeo.Radius = new Vector2((float)((M.GlowR0 + M.GlowRGrow * gp) * ms / M.TeamScale));
-        // The glow takes the main ghost's colour (its state's), easing to a new one with the state's cross-fade.
-        var want = M.FromArgb(MascotData.States[(int)_shownState].Col0);
-        double ck = instant ? 1 : 1 - Math.Exp(-dt * M.GlowColourRate);
-        _glowR += (want.R - _glowR) * ck; _glowG += (want.G - _glowG) * ck; _glowB += (want.B - _glowB) * ck;
-        var glowCol = Color.FromArgb(255, (byte)Math.Round(_glowR), (byte)Math.Round(_glowG), (byte)Math.Round(_glowB));
-        _glowBrush.Color = WithAlpha(glowCol, low ? 0 : M.GlowOpacity * (1 - gp) * (_alone ? M.GlowAloneOpacity : 1));
-        double fp = Cl(_bumpT / M.FlashDur);
-        _flashGeo.Center = _ringGeo.Center;
-        _flashGeo.Radius = new Vector2((float)(M.FlashR0 + M.FlashRGrow * OutCubic(fp)));
-        _flashBrush.Color = WithAlpha(_bumpCol, M.FlashOpacity * (1 - fp));
-        if (_halo != null)
-        {
-            // The rings' soft glow follows their own colour and fade (same geometry), a little stronger before the blur.
-            _halo.IsVisible = !low;
-            _glowHaloBrush!.Color = WithAlpha(glowCol, Math.Min(1, _glowBrush.Color.A / 255.0 * M.HaloGain));
-            // Only the area the rings can reach is blurred (not the whole orbit).
-            _halo.Offset = new Vector3((float)(CX - HaloR), (float)(CY - HaloR), 0);
-            _haloShapes!.Offset = new Vector3((float)(HaloR - CX) - ShapePad, (float)(HaloR - CY) - ShapePad, 0);
-            _flashHaloBrush!.Color = WithAlpha(_bumpCol, Math.Min(1, M.FlashOpacity * (1 - fp) * M.HaloGain));
-        }
+        UpdateSparks(dt, T, CX, CY, ms, hidden: low || instant);
 
         _act.Clear();
         foreach (var a in _agents) if (a.Leave < 0) _act.Add(a);
@@ -726,48 +707,58 @@ public sealed class ClaudeAgentsPanel : Grid
         }
     }
 
-    // ---- The expanding rings' glow --------------------------------------------------------------------------------------
-    private LayerVisual? _halo;
-    private ShapeVisual? _haloShapes;
-    private double _glowR = 0x1D, _glowG = 0x9E, _glowB = 0x75;
-    /// <summary>Half the blurred square: the glow ring at its widest (alone, swelling, large size) plus the halo and its blur.</summary>
-    private static readonly double HaloR = (M.GlowR0 + M.GlowRGrow) * M.AloneScale * (1 + M.BumpAmount) * 1.25 / M.TeamScale + M.HaloWidth + 3 * M.HaloBlur;
-    private CompositionColorBrush? _glowHaloBrush, _flashHaloBrush;
+    // ---- Pixel sparks ---------------------------------------------------------------------------------------------------
+    private double _sparkR = 0x1D, _sparkG = 0x9E, _sparkB = 0x75, _sparkAmount;
+
+    private SpriteVisual[] MakeSparks(int count, CompositionBrush brush, ContainerVisual into)
+    {
+        var all = new SpriteVisual[count];
+        for (int i = 0; i < count; i++)
+        {
+            all[i] = _c.CreateSpriteVisual();
+            all[i].Brush = brush;
+            all[i].AnchorPoint = new Vector2(0.5f);
+            all[i].Opacity = 0;
+            into.Children.InsertAtTop(all[i]);
+        }
+        return all;
+    }
 
     /// <summary>
-    /// A soft glow under the pulsing glow ring and the arrival flash: wider strokes on the same geometry, blurred as one
-    /// layer, beneath the crisp 1.5 px lines. Not in performance mode.
+    /// Little squares in the main ghost's colour drift up around it and fade, each on its own beat and from a new spot every
+    /// time; an arriving agent sends a burst of them out in its colour. Nothing is drawn in performance mode or when still.
     /// </summary>
-    private void BuildHalo()
+    private void UpdateSparks(double dt, double T, double cx, double cy, double scale, bool hidden)
     {
-        try
+        var want = M.FromArgb(MascotData.States[(int)_shownState].Col0);
+        double ck = hidden ? 1 : 1 - Math.Exp(-dt * M.SparkColourRate);
+        _sparkR += (want.R - _sparkR) * ck; _sparkG += (want.G - _sparkG) * ck; _sparkB += (want.B - _sparkB) * ck;
+        _sparkBrush.Color = Color.FromArgb(255, (byte)Math.Round(_sparkR), (byte)Math.Round(_sparkG), (byte)Math.Round(_sparkB));
+        double amount = hidden || _shownState == MascotState.Sleeping ? 0 : _shownState == MascotState.Idle ? M.SparkIdle : 1;
+        _sparkAmount = hidden ? 0 : _sparkAmount + (amount - _sparkAmount) * (1 - Math.Exp(-dt * M.SparkRate));
+        for (int i = 0; i < _sparks.Length; i++)
         {
-            var shapes = _haloShapes = _c.CreateShapeVisual();
-            shapes.Size = _shapes.Size;
-            _glowHaloBrush = _c.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
-            _flashHaloBrush = _c.CreateColorBrush(Color.FromArgb(0, 0, 0, 0));
-            foreach (var (geo, brush) in new[] { (_glowGeo, _glowHaloBrush), (_flashGeo, _flashHaloBrush) })
-            {
-                var s = _c.CreateSpriteShape(geo);
-                s.StrokeBrush = brush;
-                s.StrokeThickness = (float)M.HaloWidth;
-                shapes.Shapes.Add(s);
-            }
-            var blur = new Microsoft.Graphics.Canvas.Effects.GaussianBlurEffect
-            {
-                BlurAmount = (float)M.HaloBlur, BorderMode = Microsoft.Graphics.Canvas.Effects.EffectBorderMode.Soft,
-                Source = new CompositionEffectSourceParameter("source"),
-            };
-            var layer = _c.CreateLayerVisual();
-            layer.Size = new Vector2((float)(2 * HaloR));
-
-            layer.Effect = _c.CreateEffectFactory(blur).CreateBrush();
-            layer.Children.InsertAtTop(shapes);
-            _scene.Children.InsertAtBottom(layer);
-            _halo = layer;
+            double at = T / M.SparkPeriod + i * 0.618034, turn = Math.Floor(at), p = at - turn;
+            double spot = Frac((turn * 7 + i) * 0.754878 + 0.2); // spread evenly, different each time round
+            double size = M.SparkSize * scale * (i % 3 == 0 ? 0.7 : 1);
+            var v = _sparks[i];
+            v.Size = new Vector2((float)size);
+            v.Offset = new Vector3((float)(cx + (spot * 2 - 1) * M.SparkSpread * scale), (float)(cy + (M.SparkFrom - M.SparkRise * p) * scale), 0);
+            v.Opacity = (float)(M.SparkOpacity * _sparkAmount * Math.Sin(Math.PI * p));
         }
-        catch (Exception ex) { App.LogError(new InvalidOperationException("Ring glow unavailable", ex)); _halo = null; }
+        double fp = hidden ? 1 : Cl(_bumpT / M.FlashDur);
+        _burstBrush.Color = _bumpCol;
+        for (int i = 0; i < _burst.Length; i++)
+        {
+            double angle = (i + 0.5) / _burst.Length * 2 * Math.PI, r = M.BurstR0 + M.BurstGrow * (i % 2 == 0 ? 1 : 0.75) * OutCubic(fp);
+            var v = _burst[i];
+            v.Size = new Vector2((float)M.BurstSize);
+            v.Offset = new Vector3((float)(cx + Math.Cos(angle) * r), (float)(cy + Math.Sin(angle) * r), 0);
+            v.Opacity = (float)(M.BurstOpacity * (1 - fp));
+        }
     }
+
+    private static double Frac(double x) => x - Math.Floor(x);
 
     // ---- Helpers ------------------------------------------------------------------------------------------------------
     /// <summary>The rows, also kept in a managed list so the frame loop never reads the XAML collection (no interop or

@@ -172,7 +172,7 @@ public sealed class LevelTrack : Grid
             {
                 var a = _p.Compositor.CreateScalarKeyFrameAnimation();
                 a.InsertKeyFrame(0, 0);
-                a.InsertKeyFrame(1, 1, _p.Compositor.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1)));
+                a.InsertKeyFrame(1, 1, Ease.InOut(_p.Compositor));
                 a.Duration = TimeSpan.FromSeconds(Motion.ShimmerPeriod);
                 a.IterationBehavior = AnimationIterationBehavior.Forever;
                 _p.StartAnimation("s", a);

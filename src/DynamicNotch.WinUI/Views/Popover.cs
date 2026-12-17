@@ -104,7 +104,7 @@ public sealed class Popover : Grid
         string s = $"({Anim.F(Motion.PopoverStartScale)} + (1 - {Anim.F(Motion.PopoverStartScale)}) * p.v)";
         cv.StartAnimation("Scale", Anim.Expr(c, $"Vector3({s}, {s}, 1)", ("p", set)));
         cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v * 1.8, 0, 1)", ("p", set)));
-        Anim.VisualOf(_dim).StartAnimation("Opacity", Anim.Expr(c, $"Clamp(p.v, 0, 1) * {Anim.F(Theme.PopoverDimOpacity)}", ("p", set)));
+        Anim.VisualOf(_dim).StartAnimation("Opacity", Anim.Expr(c, $"{Anim.Fade("p.v")} * {Anim.F(Theme.PopoverDimOpacity)}", ("p", set)));
         // The shadow (a Win2D-rendered surface) is built off the start-up path: a moment after load, or on first open.
         _shadowSet = set;
         Loaded += (_, _) => DispatcherQueue.GetForCurrentThread().CreateTimer().Also(t => { t.IsRepeating = false; t.Interval = TimeSpan.FromSeconds(2.5); t.Tick += (_, _) => { t.Stop(); EnsureShadow(); }; t.Start(); });
@@ -205,7 +205,7 @@ public sealed class Popover : Grid
         _shadowHost.HorizontalAlignment = HorizontalAlignment.Right;
         _shadowHost.IsHitTestVisible = false;
         _caster = SoftShadow.Create(c, Theme.CornerRadiusSmall, Theme.PopoverShadowBlur, 1, Theme.PopoverShadowOffsetY);
-        _caster.StartAnimation("Opacity", Anim.Expr(c, $"Clamp(p.v, 0, 1) * {Anim.F(Theme.PopoverShadowOpacity)}", ("p", set)));
+        _caster.StartAnimation("Opacity", Anim.Expr(c, $"{Anim.Fade("p.v")} * {Anim.F(Theme.PopoverShadowOpacity)}", ("p", set)));
         ElementCompositionPreview.SetElementChildVisual(_shadowHost, _caster);
         // The shadow follows the card's open motion.
         var sv = ElementCompositionPreview.GetElementVisual(_shadowHost);

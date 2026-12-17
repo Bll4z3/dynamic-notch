@@ -47,7 +47,7 @@ public sealed class PanelState : StackPanel
         var c = Anim.VisualOf(this).Compositor;
         (_show, var set) = Motions.Value(c, Motion.FadeIn, 0);
         var v = Anim.VisualOf(this, translation: true);
-        v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        v.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - Clamp(p.v, 0, 1)) * 6, 0)", ("p", set)));
     }
 

@@ -118,6 +118,7 @@ public static class Icons
     public const string Cast = "M2 8 V6 a2 2 0 0 1 2 -2 h16 a2 2 0 0 1 2 2 v12 a2 2 0 0 1 -2 2 h-6 M2 12 a9 9 0 0 1 8 8 M2 16 a5 5 0 0 1 4 4 M2 20 h.01";
     public const string Dashboard = "M4 3 h5 a1 1 0 0 1 1 1 v7 a1 1 0 0 1 -1 1 H4 a1 1 0 0 1 -1 -1 V4 a1 1 0 0 1 1 -1 z M15 3 h5 a1 1 0 0 1 1 1 v3 a1 1 0 0 1 -1 1 h-5 a1 1 0 0 1 -1 -1 V4 a1 1 0 0 1 1 -1 z M15 12 h5 a1 1 0 0 1 1 1 v7 a1 1 0 0 1 -1 1 h-5 a1 1 0 0 1 -1 -1 v-7 a1 1 0 0 1 1 -1 z M4 16 h5 a1 1 0 0 1 1 1 v3 a1 1 0 0 1 -1 1 H4 a1 1 0 0 1 -1 -1 v-3 a1 1 0 0 1 1 -1 z";
     public const string ChevronRight = "M9 18 l6 -6 l-6 -6";
+    public const string ChevronLeft = "M15 18 l-6 -6 l6 -6";
     /// <summary>Wi-Fi signal levels (Wifi is full strength).</summary>
     public const string WifiMid = "M12 20 h.01 M5 12.86 a10 10 0 0 1 14 0 M8.5 16.43 a5 5 0 0 1 7 0";
     public const string WifiLow = "M12 20 h.01 M8.5 16.43 a5 5 0 0 1 7 0";

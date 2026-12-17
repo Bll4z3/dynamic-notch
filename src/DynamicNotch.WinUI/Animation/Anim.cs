@@ -77,7 +77,17 @@ public static class Anim
     /// <summary>Expression text for Clamp((x - a) / (b - a), 0, 1).</summary>
     public static string Ramp(double a, double b, string x) => $"Clamp(({x} - {F(a)}) / {F(b - a)}, 0, 1)";
 
-    /// <summary>Expression text for a smoothstep of <paramref name="x"/> between a and b (same curve as the WPF app).</summary>
+    /// <summary>
+    /// Expression text for an opacity driven by a spring value <paramref name="v"/> (0..1, may overshoot): the same as
+    /// Clamp(v, 0, 1) up to 0.7, then eases into 1 with zero slope, so a fade never ends against a hard clamp.
+    /// </summary>
+    public static string Fade(string v)
+    {
+        string s = $"Clamp(({v} - 0.7) / 0.3, 0, 1)";
+        return $"(Clamp({v}, 0, 0.7) + 0.3 * {s} * (1 + {s} - {s} * {s}))";
+    }
+
+    /// <summary>Expression text for a smoothstep of<paramref name="x"/> between a and b (same curve as the WPF app).</summary>
     public static string SmoothStep(double a, double b, string x)
     {
         string t = Ramp(a, b, x);

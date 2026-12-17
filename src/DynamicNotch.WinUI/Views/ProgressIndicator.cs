@@ -203,7 +203,7 @@ public sealed class ProgressIndicator : Grid
         var (pop, ps) = Motions.Value(_c, Motion.Pop, 1);
         _pop = pop;
         var bv = Anim.VisualOf(_body);
-        bv.StartAnimation("Opacity", Anim.Expr(_c, "Clamp(p.v, 0, 1)", ("p", ps)));
+        bv.StartAnimation("Opacity", Anim.Expr(_c, Anim.Fade("p.v"), ("p", ps)));
         _p.InsertScalar("sf", 1); // 1: showing / hiding pops (grows from 40%); 0: a plain fade in place
         // (Expression parameter names are case-insensitive: the pop spring is "s", the indicator's own properties "q".)
         string popScale = "(1 - q.sf * 0.6 * (1 - s.v)) * q.pr";
@@ -246,6 +246,15 @@ public sealed class ProgressIndicator : Grid
     // ---- Properties ----------------------------------------------------------------------------------------------
     /// <summary>The ring's diameter in DIPs; the pill's size follows from it (and the notch scale scales both).</summary>
     public double RingSize { get => _size; set { if (_size == value) return; _size = value; Relayout(); } }
+    /// <summary>
+    /// A device in the Pill style shows as a circle with just its glyph, widening on hover to show the % (the connected
+    /// devices row). <see cref="RestWidth"/> is the circle, <see cref="ExpandedExtra"/> the room the % takes.
+    /// </summary>
+    public bool CompactPill
+    {
+        get => _pill.Compact;
+        set { if (_pill.Compact == value) return; _pill.Compact = value; if (IsPillShown) { PlaceParts(); RestWidthChanged?.Invoke(); } }
+    }
     /// <summary>The ring's stroke in DIPs.</summary>
     public double Thickness { get => _thickness; set { if (_thickness == value) return; _thickness = value; Relayout(); } }
 
@@ -447,12 +456,12 @@ public sealed class ProgressIndicator : Grid
         // No keyframe at 0: it starts from wherever "v" is now, so a change mid-animation retargets smoothly.
         var a = _c.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(1, (float)target, EaseOut(_c));
-        a.Duration = TimeSpan.FromMilliseconds(ProgressPalette.ValueMs);
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ProgressPalette.ValueMs));
         _p.StartAnimation("v", a);
     }
 
     private static CompositionEasingFunction EaseOut(Compositor c) =>
-        c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1f)); // ease-out cubic
+        Ease.Out(c); // ease-out cubic
 
     private bool ChargeColour => GreenWhileCharging && _charging && HasValue;
 
@@ -464,7 +473,7 @@ public sealed class ProgressIndicator : Grid
         {
             var a = _c.CreateScalarKeyFrameAnimation();
             a.InsertKeyFrame(1, target);
-            a.Duration = TimeSpan.FromMilliseconds(ProgressPalette.ChargeMs);
+            a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ProgressPalette.ChargeMs));
             _p.StartAnimation("chg", a);
         }
         UpdateGlow();
@@ -583,7 +592,7 @@ public sealed class ProgressIndicator : Grid
             return;
         }
         float small = (float)ProgressPalette.StyleSwitchScale;
-        var ms = TimeSpan.FromMilliseconds(ProgressPalette.StyleSwitchMs);
+        var ms = TimeSpan.FromMilliseconds(Motion.Ms(ProgressPalette.StyleSwitchMs));
         var ease = EaseOut(_c);
         void Run(Visual v, float opacity, float scaleFrom, float scaleTo)
         {

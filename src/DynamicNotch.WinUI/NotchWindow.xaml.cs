@@ -421,6 +421,7 @@ public sealed partial class NotchWindow : Window
         : (Theme.ExpandedWidth, Vm.IsMusicPage && !_frame.Popup.IsOpen
             ? (_frame.Music.IsLyricsLayout ? Theme.LyricsExpandedHeight : Theme.MusicExpandedHeight + (Vm.SpotifyLibrary.IsOpen ? Theme.SpotifyPanelHeight : 0))
             : ClaudePageTall ? ClaudePageHeight
+            : Vm.IsShelfPage && !_frame.Popup.IsOpen ? Theme.ExpandedHeight + Views.ClipLayout.PageExtraHeight(Vm.Shelf.IsOpen) // taller for the Shelf strip
             : Theme.ExpandedHeight);
 
     private void ApplyTargets(bool immediate = false)
@@ -458,7 +459,7 @@ public sealed partial class NotchWindow : Window
                     // lyrics close, shrinks only once they've moved back up (follow), so nothing is cut off at the edge.
                     bool grow = h > _height.Target;
                     preset = grow ? Motion.LyricsLead : Motion.LyricsFollow;
-                    if (!grow) heightDelay = Motion.LyricsAxisDelay / Math.Max(0.5, Motion.Speed);
+                    if (!grow) heightDelay = Motion.LyricsAxisDelay * Motion.FeelTime / Math.Max(0.5, Motion.Speed);
                 }
                 break;
             case NotchState.Pill:
@@ -488,9 +489,7 @@ public sealed partial class NotchWindow : Window
             // One continuous expansion: both axes on the same spring, so width, height and position move as one shape
             // (a lead / follow pair here read as two separate jumps). Closing is the same, a little quicker. Performance
             // mode: critically damped, no overshoot.
-            bool opening = h > _height.Target + 0.5;
-            var morph = opening ? (Motion.LowPower ? Motion.NotchOpenPlain : Motion.NotchOpen)
-                                : (Motion.LowPower ? Motion.NotchClosePlain : Motion.NotchClose);
+            var morph = Motion.NotchResize(grow: h > _height.Target + 0.5);
             _width.SetTarget(w, morph);
             _height.SetTarget(h, morph);
             preset = morph;
@@ -666,7 +665,7 @@ public sealed partial class NotchWindow : Window
         switch (e.PropertyName)
         {
             case nameof(MainViewModel.PageIndex):
-                _page.SetTarget(Vm.PageIndex, Motion.Page);
+                _page.SetTarget(Vm.PageIndex, Views.PageMotion.PagerSpring);
                 _frame.SelectPage(Vm.PageIndex); // the navigators' jelly pill follows
                 if (Vm.IsShelfPage) Vm.Shelf.RefreshExistence();
                 else _frame.Shelf.ClosePreview();

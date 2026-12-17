@@ -102,16 +102,16 @@ public sealed class SignInCodeView : Grid
         tv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v * 1.6, 0, 1)", ("p", tileSet)));
         (_textIn, var textSet) = Motions.Value(c, Motion.FadeIn, 1);
         var xv = Anim.VisualOf(_text, translation: true);
-        xv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", textSet)));
+        xv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", textSet)));
         xv.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - p.v) * -10, (1 - p.v) * 4, 0)", ("p", textSet)));
         (_buttonIn, var buttonSet) = Motions.Value(c, Motion.FadeIn, 1);
         var bv = Anim.VisualOf(_copy, translation: true);
-        bv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", buttonSet)));
+        bv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", buttonSet)));
         var rise = Anim.Expr(c, "Vector3(0, (1 - p.v) * R, 0)", ("p", buttonSet));
         rise.SetScalarParameter("R", (float)Motion.ActivityRise);
         bv.StartAnimation("Translation", rise);
         (_blurShown, var blurSet) = Motions.Value(c, Motion.FadeIn, 0);
-        Anim.VisualOf(_blurHost).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", blurSet)));
+        Anim.VisualOf(_blurHost).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", blurSet)));
 
         _dismiss = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _dismiss.IsRepeating = false;
@@ -146,9 +146,9 @@ public sealed class SignInCodeView : Grid
         _tileIn.Snap(0);
         _tileIn.SetTarget(1, Motion.Pop);
         _textIn.Snap(0);
-        _textIn.SetTarget(1, Motion.FadeIn, Motion.ActivityStaggerMs * 2 / 1000.0);
+        _textIn.SetTarget(1, Motion.FadeIn, Motion.ActivityStaggerMs * 2 / 1000.0 * Motion.StaggerScale);
         _buttonIn.Snap(0);
-        _buttonIn.SetTarget(1, Motion.FadeIn, Motion.ActivityStaggerMs * 3 / 1000.0);
+        _buttonIn.SetTarget(1, Motion.FadeIn, Motion.ActivityStaggerMs * 3 / 1000.0 * Motion.StaggerScale);
     }
 
     private void OnCopy()

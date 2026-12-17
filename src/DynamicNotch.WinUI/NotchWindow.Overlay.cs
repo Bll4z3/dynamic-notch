@@ -95,7 +95,7 @@ public sealed partial class NotchWindow
         {
             if (Vm.Overlay != NotchOverlay.None) SetOverlay(NotchOverlay.None);
             _frame.Popup.CloseAll();
-            if (Vm.GoTo(id)) _page.SetTarget(Vm.PageIndex, Motion.Page);
+            if (Vm.GoTo(id)) _page.SetTarget(Vm.PageIndex, Views.PageMotion.PagerSpring);
             _overlayFromHotkey = fromHotkey && !wasOpen;
             Pin();
             if (id == PageId.Ask) { TakeFocus(); _frame.Ask.FocusInput(); }

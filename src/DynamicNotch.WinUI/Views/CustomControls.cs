@@ -101,7 +101,7 @@ internal sealed class ValueSlider : UserControl
         var bv = Anim.VisualOf(_bubble, translation: true);
         var (show, set) = Motions.Value(bv.Compositor, Motion.Pop, 0);
         _bubbleShow = show;
-        bv.StartAnimation("Opacity", Anim.Expr(bv.Compositor, "Clamp(p.v, 0, 1)", ("p", set)));
+        bv.StartAnimation("Opacity", Anim.Expr(bv.Compositor, Anim.Fade("p.v"), ("p", set)));
         bv.StartAnimation("Scale", Anim.Expr(bv.Compositor, "Vector3(0.7 + 0.3 * Clamp(p.v, 0, 1.1), 0.7 + 0.3 * Clamp(p.v, 0, 1.1), 1)", ("p", set)));
         _bubble.SizeChanged += (_, e) => bv.CenterPoint = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height, 0);
 
@@ -388,7 +388,7 @@ internal sealed class SwatchGrid : Grid
         var rv = Anim.VisualOf(ring);
         rv.CenterPoint = new Vector3((float)outer / 2, (float)outer / 2, 0);
         var (spring, set) = Motions.Value(rv.Compositor, Motion.Pop, 0);
-        rv.StartAnimation("Opacity", Anim.Expr(rv.Compositor, "Clamp(p.v, 0, 1)", ("p", set)));
+        rv.StartAnimation("Opacity", Anim.Expr(rv.Compositor, Anim.Fade("p.v"), ("p", set)));
         rv.StartAnimation("Scale", Anim.Expr(rv.Compositor, "Vector3(0.6 + 0.4 * p.v, 0.6 + 0.4 * p.v, 1)", ("p", set)));
         Motions.PressScale(host);
         host.Tapped += (_, e) =>
@@ -409,8 +409,8 @@ internal sealed class SwatchGrid : Grid
         var c = v.Compositor;
         var s = c.CreateVector3KeyFrameAnimation();
         s.InsertKeyFrame(0, new Vector3(1, 1, 1));
-        s.InsertKeyFrame(1, new Vector3(2.4f, 2.4f, 1), c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.8f), new Vector2(0.3f, 1)));
-        s.Duration = TimeSpan.FromMilliseconds(520);
+        s.InsertKeyFrame(1, new Vector3(2.4f, 2.4f, 1), Ease.Out(c));
+        s.Duration = TimeSpan.FromMilliseconds(Motion.Ms(520));
         var o = c.CreateScalarKeyFrameAnimation();
         o.InsertKeyFrame(0, 0.45f);
         o.InsertKeyFrame(1, 0);

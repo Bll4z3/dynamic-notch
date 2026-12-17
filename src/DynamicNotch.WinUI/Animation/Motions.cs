@@ -42,19 +42,13 @@ public static class Motions
         el.PointerCaptureLost += (_, _) => spring.SetTarget(1, Motion.Press);
     }
 
-    /// <summary>When layout moves <paramref name="el"/> (a reorder, a neighbour removed), it glides to its new spot.</summary>
+    /// <summary>
+    /// When layout moves <paramref name="el"/> (a reorder, a neighbour removed), it glides to its new spot, as a spring
+    /// (<see cref="SpringIntoPlace"/>) so an interrupted glide turns around smoothly. <paramref name="ms"/> is only a size
+    /// hint now: the default uses <see cref="Motion.Reflow"/>, another value a spring with response ms * 1.2.
+    /// </summary>
     public static void SlideIntoPlace(UIElement el, double ms = 260)
-    {
-        var v = Anim.VisualOf(el);
-        var c = v.Compositor;
-        var offset = c.CreateVector3KeyFrameAnimation();
-        offset.Target = "Offset";
-        offset.InsertExpressionKeyFrame(1, "this.FinalValue", c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.2f, 0.9f), new System.Numerics.Vector2(0.3f, 1f)));
-        offset.Duration = TimeSpan.FromMilliseconds(ms);
-        var set = c.CreateImplicitAnimationCollection();
-        set["Offset"] = offset;
-        v.ImplicitAnimations = set;
-    }
+        => SpringIntoPlace(el, Math.Abs(ms - 260) < 0.5 ? Motion.Reflow : SpringPreset.FromResponse(ms / 1000.0 * 1.2, 0.9));
 
     /// <summary>
     /// Like <see cref="SlideIntoPlace"/>, but the glide is a spring (a natural-motion animation, so an interrupted glide
@@ -112,7 +106,7 @@ public static class Motions
         fill.IsHitTestVisible = false;
         var visual = Anim.VisualOf(fill);
         var (spring, set) = Value(visual.Compositor, Motion.Hover, 0);
-        visual.StartAnimation("Opacity", Anim.Expr(visual.Compositor, "Clamp(p.v, 0, 1)", ("p", set)));
+        visual.StartAnimation("Opacity", Anim.Expr(visual.Compositor, Anim.Fade("p.v"), ("p", set)));
         source.PointerEntered += (_, _) => { if (enabled?.Invoke() != false) spring.SetTarget(1, Motion.Hover); };
         source.PointerExited += (_, _) => spring.SetTarget(0, Motion.Hover);
         return spring;
@@ -125,7 +119,7 @@ public static class Motions
         var c = visual.Compositor;
         var (spring, set) = Value(c, Motion.Pop, 0);
         CentreOrigin(el);
-        visual.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        visual.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         visual.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.88 + 0.12 * p.v, 0.88 + 0.12 * p.v, 1)", ("p", set)));
         var t = Anim.Expr(c, "Vector3(0, (1 - p.v) * -S, 0)", ("p", set));
         t.SetScalarParameter("S", (float)Theme.S2);
@@ -142,7 +136,7 @@ public static class Motions
         var c = visual.Compositor;
         var (spring, set) = Value(c, Motion.FadeOut, 1);
         CentreOrigin(el);
-        visual.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        visual.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         visual.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.8 + 0.2 * p.v, 0.8 + 0.2 * p.v, 1)", ("p", set)));
         spring.SetTarget(0, Motion.FadeOut);
     }
@@ -176,7 +170,7 @@ public sealed class StaggerGroup
         var visual = Anim.VisualOf(el, translation: true);
         var c = visual.Compositor;
         var (spring, set) = Motions.Value(c, Motion.FadeIn, 0);
-        visual.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        visual.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         var t = Anim.Expr(c, "Vector3((1 - p.v) * X, (1 - p.v) * R, 0)", ("p", set));
         t.SetScalarParameter("X", (float)dx);
         t.SetScalarParameter("R", (float)(dy ?? Motion.StaggerRise));

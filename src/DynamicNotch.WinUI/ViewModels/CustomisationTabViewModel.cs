@@ -22,6 +22,28 @@ public sealed class SettingsExport
     public bool ShowDevicePills { get; set; } = true;
     public bool ShowNetworkPills { get; set; } = true;
     public bool ShowAppNotifications { get; set; } = true;
+    public bool ShelfOpen { get; set; } = true;
+
+    public static SettingsExport From(AppSettings s) => new()
+    {
+        Version = UpdateService.CurrentVersionText,
+        Custom = s.Custom.Clone(),
+        FontId = s.FontId,
+        MinimalNotch = s.MinimalNotch, HideWhenFullscreen = s.HideWhenFullscreen,
+        ShowVolumePill = s.ShowVolumePill, ShowBrightnessPill = s.ShowBrightnessPill, ShowCapsLockPill = s.ShowCapsLockPill,
+        ShowDownloadPill = s.ShowDownloadPill, ShowNextSongPill = s.ShowNextSongPill, ShowBatteryPills = s.ShowBatteryPills, ShowDevicePills = s.ShowDevicePills,
+        ShowNetworkPills = s.ShowNetworkPills, ShowAppNotifications = s.ShowAppNotifications, ShelfOpen = s.ShelfOpen,
+    };
+
+    /// <summary>Everything but the customisation and the font, which the theme and font services apply themselves.</summary>
+    public void ApplyTo(AppSettings s)
+    {
+        s.HideWhenFullscreen = HideWhenFullscreen;
+        s.ShowVolumePill = ShowVolumePill; s.ShowBrightnessPill = ShowBrightnessPill; s.ShowCapsLockPill = ShowCapsLockPill;
+        s.ShowDownloadPill = ShowDownloadPill; s.ShowNextSongPill = ShowNextSongPill; s.ShowBatteryPills = ShowBatteryPills; s.ShowDevicePills = ShowDevicePills;
+        s.ShowNetworkPills = ShowNetworkPills; s.ShowAppNotifications = ShowAppNotifications;
+        s.ShelfOpen = ShelfOpen;
+    }
 }
 
 /// <summary>
@@ -67,21 +89,7 @@ public sealed class CustomisationTabViewModel
     public void ForgetUndo() => _undo = null;
 
     // ---- Export / import ----
-    public string ExportJson()
-    {
-        var s = _settings.Current;
-        var e = new SettingsExport
-        {
-            Version = UpdateService.CurrentVersionText,
-            Custom = s.Custom.Clone(),
-            FontId = s.FontId,
-            MinimalNotch = s.MinimalNotch, HideWhenFullscreen = s.HideWhenFullscreen,
-            ShowVolumePill = s.ShowVolumePill, ShowBrightnessPill = s.ShowBrightnessPill, ShowCapsLockPill = s.ShowCapsLockPill,
-            ShowDownloadPill = s.ShowDownloadPill, ShowNextSongPill = s.ShowNextSongPill, ShowBatteryPills = s.ShowBatteryPills, ShowDevicePills = s.ShowDevicePills,
-            ShowNetworkPills = s.ShowNetworkPills, ShowAppNotifications = s.ShowAppNotifications,
-        };
-        return JsonSerializer.Serialize(e, Json);
-    }
+    public string ExportJson() => JsonSerializer.Serialize(SettingsExport.From(_settings.Current), Json);
 
     /// <summary>Validates and applies an export file. Returns null on success, or what was wrong.</summary>
     public string? ImportJson(string json)
@@ -95,13 +103,7 @@ public sealed class CustomisationTabViewModel
         _undo = (Current.Clone(), _settings.Current.FontId);
         Theme.ReplaceAll(e.Custom);
         if (Fonts.Find(e.FontId) is { } font) Fonts.Apply(font); else if (e.FontId == null) Fonts.ResetToDefault();
-        _settings.Update(s =>
-        {
-            s.HideWhenFullscreen = e.HideWhenFullscreen;
-            s.ShowVolumePill = e.ShowVolumePill; s.ShowBrightnessPill = e.ShowBrightnessPill; s.ShowCapsLockPill = e.ShowCapsLockPill;
-            s.ShowDownloadPill = e.ShowDownloadPill; s.ShowNextSongPill = e.ShowNextSongPill; s.ShowBatteryPills = e.ShowBatteryPills; s.ShowDevicePills = e.ShowDevicePills;
-            s.ShowNetworkPills = e.ShowNetworkPills; s.ShowAppNotifications = e.ShowAppNotifications;
-        });
+        _settings.Update(e.ApplyTo);
         return null;
     }
 }

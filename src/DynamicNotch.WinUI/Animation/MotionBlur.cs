@@ -520,6 +520,14 @@ public sealed class BlurLayer : IBlurSurface
 
     public string Name { get; }
     public Compositor Compositor => _c;
+    /// <summary>The most blur this layer draws (DIPs); <see cref="BlurTuning.Cap"/> unless a surface sets its own
+    /// (the depth page change: <see cref="Views.PageMotion.MaxBlur"/>).</summary>
+    public double Cap
+    {
+        get => _cap;
+        set { _cap = value; if (_sprite != null) Bind(); }
+    }
+    private double _cap = BlurTuning.Cap;
     public bool IsShown => _sprite?.IsVisible == true;
     /// <summary>Raised when the layer hides (its motion settled, or blur turned off).</summary>
     public event Action? Hidden;
@@ -744,7 +752,7 @@ public sealed class BlurLayer : IBlurSurface
     {
         var e = _c.CreateExpressionAnimation(text);
         e.SetReferenceParameter("MB", MotionBlur.Props(_c));
-        e.SetScalarParameter("Cap", (float)BlurTuning.Cap);
+        e.SetScalarParameter("Cap", (float)_cap);
         e.SetScalarParameter("R", (float)_radius);
         foreach (var (name, obj) in _refs) e.SetReferenceParameter(name, obj);
         return e;

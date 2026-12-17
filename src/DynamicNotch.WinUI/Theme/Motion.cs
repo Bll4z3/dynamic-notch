@@ -18,7 +18,7 @@ public readonly record struct SpringPreset(double Stiffness, double Damping, dou
 public static class Motion
 {
     // ---- Live motion tokens (Settings ▸ Customisation ▸ Motion) -------------------------------
-    /// <summary>smooth (as designed), snappy, bouncy, calm, reduced.</summary>
+    /// <summary>smooth (as designed), snappy, bouncy, calm, reduced. Each style maps per spring role, see Tune.</summary>
     public static string Feel { get; private set; } = "smooth";
     /// <summary>0.5x .. 1.5x: higher is faster.</summary>
     public static double Speed { get; private set; } = 1;
@@ -38,27 +38,38 @@ public static class Motion
     }
 
     /// <summary>
-    /// Every spring passes through here when it is created or retargeted (SpringModel), so the feel and
-    /// speed apply to the whole app at once. Smooth at 1x returns the preset unchanged.
+    /// Every spring passes through here when it is created or retargeted (SpringModel), so the feel and speed apply to
+    /// the whole app at once. The style is applied per spring ROLE, found from the damping ratio the preset already has:
+    /// Settle (fades, closes, glides: never overshoot), Morph (surfaces, pages, hovers), Playful (press, pop, tile hover)
+    /// and Elastic (decorative wobble). Each role gets its own response multiplier and damping per style.
     /// </summary>
     public static SpringPreset Tune(SpringPreset p)
     {
-        if (Feel == "smooth" && Speed == 1 && DevSlowdown == 1) return p;
         double w = Math.Sqrt(p.Stiffness / p.Mass);
         double response = 2 * Math.PI / w, zeta = p.Damping / (2 * Math.Sqrt(p.Stiffness * p.Mass));
-        switch (Feel)
-        {
-            case "snappy": response *= 0.72; zeta = Math.Min(1, zeta + 0.06); break;
-            case "bouncy": response *= 0.95; zeta = Math.Max(0.42, zeta * 0.72); break;
-            case "calm": response *= 1.35; zeta = Math.Max(zeta, 0.92); break;
-            case "reduced": response *= 0.6; zeta = Math.Max(zeta, 1); break;
-        }
-        response /= Speed * DevSlowdown;
-        return SpringPreset.FromResponse(response, zeta);
+        (double r, double z) = Profile(Feel, zeta);
+        return SpringPreset.FromResponse(response * r / (Speed * DevSlowdown), z);
     }
 
+    private static (double response, double zeta) Profile(string feel, double zeta)
+    {
+        if (zeta >= 0.999) // Settle: fades, closes, glides. Never overshoots.
+            return feel switch { "snappy" => (0.75, zeta), "bouncy" => (0.95, zeta), "calm" => (1.3, zeta), "reduced" => (0.6, zeta), _ => (1.0, zeta) };
+        if (zeta >= 0.75) // Morph: surfaces, pages, hovers.
+            return feel switch { "snappy" => (0.78, 0.92), "bouncy" => (0.95, 0.72), "calm" => (1.3, 0.96), "reduced" => (0.6, 1.0), _ => (0.92, Math.Max(zeta, 0.88)) };
+        if (zeta >= 0.65) // Playful: press, pop, tile hover.
+            return feel switch { "snappy" => (0.8, 0.85), "bouncy" => (0.95, 0.62), "calm" => (1.3, 0.92), "reduced" => (0.6, 1.0), _ => (1.0, 0.78) };
+        // Elastic: decorative wobble.
+        return feel switch { "snappy" => (0.8, Math.Min(0.9, zeta + 0.12)), "bouncy" => (0.95, zeta), "calm" => (1.3, Math.Max(zeta, 0.7)), "reduced" => (0.6, 1.0), _ => (1.0, zeta) };
+    }
+
+    /// <summary>How much longer (>1) or shorter (<1) a fixed-length animation runs under the current style (before Speed).</summary>
+    public static double FeelTime => Feel switch { "snappy" => 0.75, "bouncy" => 0.95, "calm" => 1.3, "reduced" => 0.6, _ => 1 };
+    /// <summary>Milliseconds under the style and Animation speed settings.</summary>
+    public static double Ms(double ms) => Math.Max(1, ms * FeelTime / Math.Max(0.5, Speed) / DevSlowdown);
+
     /// <summary>A stagger delay under the current speed / power mode.</summary>
-    public static double StaggerScale => (LowPower ? 0 : 1) / (Speed * DevSlowdown) * (Feel == "reduced" ? 0.3 : 1);
+    public static double StaggerScale => (LowPower ? 0 : 1) / (Speed * DevSlowdown) * (Feel == "reduced" ? 0.3 : FeelTime);
 
     // ---- Core presets (softer than v1: higher damping, small overshoot, longer settle) ---------
     /// <summary>The notch container morph (collapsed ⇄ pill ⇄ expanded).</summary>
@@ -66,11 +77,13 @@ public static class Motion
     /// <summary>The leading axis of a notch morph (width when opening, height when closing): a little quicker, same damping.</summary>
     public static readonly SpringPreset NotchLead = SpringPreset.FromResponse(0.44, 0.80);
     /// <summary>
-    /// Closed ⇄ open: ONE spring for both axes, so the shell grows as a single continuous expansion. Critically damped: it
-    /// starts fast and glides into place with no overshoot, settling in ~630 ms at 1x (close ~440 ms, about 70%).
+    /// Closed ⇄ open: ONE spring for both axes, so the shell grows as a single continuous expansion. A hint of overshoot: it
+    /// starts quickly and glides into place, settling in ~330 ms at 1x (close ~280 ms).
     /// Performance mode uses a shorter plain pair.
     /// </summary>
-    public static readonly SpringPreset NotchOpen = SpringPreset.FromResponse(0.6, 1.0), NotchClose = SpringPreset.FromResponse(0.42, 1.0);
+    public static readonly SpringPreset NotchOpen = SpringPreset.FromResponse(0.5, 0.90), NotchClose = SpringPreset.FromResponse(0.36, 0.95);
+    /// <summary>The notch's own height spring in the open state (a page of another height, the Shelf opening or closing).</summary>
+    public static SpringPreset NotchResize(bool grow) => grow ? (LowPower ? NotchOpenPlain : NotchOpen) : (LowPower ? NotchClosePlain : NotchClose);
     public static readonly SpringPreset NotchOpenPlain = SpringPreset.FromResponse(0.4, 1.0), NotchClosePlain = SpringPreset.FromResponse(0.28, 1.0);
 
     /// <summary>Horizontal page slides and the page-dot indicator.</summary>
@@ -93,8 +106,8 @@ public static class Motion
     public static readonly SpringPreset FadeOut = SpringPreset.FromResponse(0.18, 1.0);
     /// <summary>A staggered block arriving (quick, no overshoot): the open settles in about half a second.</summary>
     public static readonly SpringPreset StaggerIn = SpringPreset.FromResponse(0.3, 1.0);
-    /// <summary>The album art's entrance: the same soft ease-out as the shell, starting ~90 ms in and landing with it.</summary>
-    public static readonly SpringPreset ArtEnter = SpringPreset.FromResponse(0.52, 1.0);
+    /// <summary>The album art's entrance: the same soft ease-out as the shell (~330 ms), starting ~90 ms in and landing with it.</summary>
+    public static readonly SpringPreset ArtEnter = SpringPreset.FromResponse(0.44, 1.0);
 
     /// <summary>Visualiser bars: fast and lively.</summary>
     public static readonly SpringPreset Wobble = SpringPreset.FromResponse(0.24, 0.45);

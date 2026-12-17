@@ -32,6 +32,10 @@ public sealed class CustomSettings
     public bool MotionBlur { get; set; } = true;
     /// <summary>subtle, standard (default), strong.</summary>
     public string MotionBlurStrength { get; set; } = "standard";
+    /// <summary>How the open notch changes page: depth (default: the old page recedes, the new one glides into focus),
+    /// slide (the original full-width pager) or smooth (the old page softly fades back, the new one comes into focus).</summary>
+    [System.Text.Json.Serialization.JsonConverter(typeof(PageTransitionConverter))]
+    public string PageTransition { get; set; } = "depth";
 
     // ---- Notch look ----
     public double Highlight { get; set; } = Theme.DefaultHighlight;
@@ -137,6 +141,7 @@ public sealed class CustomSettings
         MotionFeel = Pick(MotionFeel, "smooth", "smooth", "snappy", "bouncy", "calm", "reduced");
         MotionSpeed = C(MotionSpeed, 0.5, 1.5, 1);
         MotionBlurStrength = Pick(MotionBlurStrength, "standard", "subtle", "standard", "strong");
+        PageTransition = Pick(PageTransition, "depth", "depth", "slide", "smooth");
         Highlight = C(Highlight, 0, 0.2, Theme.DefaultHighlight);
         ShadowIntensity = C(ShadowIntensity, 0, 1.5, 1);
         GlowIntensity = C(GlowIntensity, 0, 1.5, 1);
@@ -160,6 +165,18 @@ public sealed class CustomSettings
         PerformanceMode = Pick(PerformanceMode, "auto", "auto", "standard", "low");
         return this;
     }
+}
+
+/// <summary>Reads the page change also from a plain switch (true = depth, false = slide), so such a file still loads.</summary>
+internal sealed class PageTransitionConverter : System.Text.Json.Serialization.JsonConverter<string>
+{
+    public override string? Read(ref System.Text.Json.Utf8JsonReader reader, Type type, System.Text.Json.JsonSerializerOptions options) => reader.TokenType switch
+    {
+        System.Text.Json.JsonTokenType.True => "depth",
+        System.Text.Json.JsonTokenType.False => "slide",
+        _ => reader.GetString(),
+    };
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, string value, System.Text.Json.JsonSerializerOptions options) => writer.WriteStringValue(value);
 }
 
 public sealed record AccentPreset(string Id, string Name, Windows.UI.Color Color);

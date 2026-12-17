@@ -201,7 +201,7 @@ public sealed class HistoryPanel : Grid
                 foreach (HistoryItem item in e.NewItems!)
                 {
                     int at = i < 0 ? 0 : i++;
-                    AddRow(item, at, _restoring ? RowArrival.Restore : RowArrival.New, _restoring ? Math.Min(at * Motion.RowStaggerMs, Motion.RowStaggerCapMs) : 0);
+                    AddRow(item, at, _restoring ? RowArrival.Restore : RowArrival.New, _restoring ? (int)(Math.Min(at * Motion.RowStaggerMs, Motion.RowStaggerCapMs) * Motion.StaggerScale) : 0);
                 }
                 break;
             case NotifyCollectionChangedAction.Remove:
@@ -290,7 +290,7 @@ public sealed class HistoryPanel : Grid
         int last = 0;
         for (int k = 0; k < visible.Count; k++)
         {
-            int delay = Math.Min(k * Motion.RowStaggerMs, Motion.RowStaggerCapMs);
+            int delay = (int)(Math.Min(k * Motion.RowStaggerMs, Motion.RowStaggerCapMs) * Motion.StaggerScale);
             last = delay;
             visible[k].IsHitTestVisible = false;
             visible[k].LeaveRight(0, delay / 1000.0);
@@ -445,7 +445,7 @@ public sealed class HistoryPanel : Grid
             var cv = Anim.VisualOf(_check);
             cv.CenterPoint = new Vector3((float)(Theme.IconSmall - 2) / 2, (float)(Theme.IconSmall - 2) / 2, 0);
             cv.StartAnimation("Scale", Anim.Expr(c, "Vector3(Clamp(p.v, 0, 1.3), Clamp(p.v, 0, 1.3), 1)", ("p", set)));
-            cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+            cv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
             Motions.HoverFade(this, _fill);
             Motions.PressScale(this);
             Tapped += (_, e) => { e.Handled = true; Click?.Invoke(); };

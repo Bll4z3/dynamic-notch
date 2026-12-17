@@ -123,7 +123,7 @@ public sealed class AskPage : UserControl
         {
             var v = Anim.VisualOf(panel, translation: true);
             var (spring, set) = Motions.Value(v.Compositor, Motion.FadeIn, panel == _idle ? 1 : 0);
-            v.StartAnimation("Opacity", Anim.Expr(v.Compositor, "Clamp(p.v, 0, 1)", ("p", set)));
+            v.StartAnimation("Opacity", Anim.Expr(v.Compositor, Anim.Fade("p.v"), ("p", set)));
             var rise = Anim.Expr(v.Compositor, "Vector3(0, (1 - Clamp(p.v, 0, 1)) * R, 0)", ("p", set));
             rise.SetScalarParameter("R", (float)Motion.StaggerRise);
             v.StartAnimation("Translation", rise);

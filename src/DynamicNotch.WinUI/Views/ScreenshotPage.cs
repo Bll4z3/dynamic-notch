@@ -159,7 +159,7 @@ public sealed class ScreenshotPage : Grid
             var bv = Anim.VisualOf(b, translation: true);
             var (spring, set) = Motions.Value(c, Motion.ShotAction, 1);
             _actionSprings.Add(spring);
-            bv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+            bv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
             bv.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - Clamp(p.v, 0, 1)) * -10, 0, 0)", ("p", set)));
         }
 
@@ -203,7 +203,7 @@ public sealed class ScreenshotPage : Grid
         for (int i = 0; i < _actionSprings.Count; i++)
         {
             _actionSprings[i].Snap(0);
-            _actionSprings[i].SetTarget(1, Motion.ShotAction, Motion.ShotActionDelay + i * Motion.ShotActionStagger);
+            _actionSprings[i].SetTarget(1, Motion.ShotAction, (Motion.ShotActionDelay + i * Motion.ShotActionStagger) * Motion.StaggerScale);
         }
     }
 
@@ -362,8 +362,8 @@ public sealed class ScreenshotPage : Grid
             // Neighbours slide over (rather than jump) when a tile is added or removed.
             var offset = c.CreateVector3KeyFrameAnimation();
             offset.Target = "Offset";
-            offset.InsertExpressionKeyFrame(1, "this.FinalValue", c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.3f, 1f)));
-            offset.Duration = TimeSpan.FromMilliseconds(260);
+            offset.InsertExpressionKeyFrame(1, "this.FinalValue", Ease.Out(c));
+            offset.Duration = TimeSpan.FromMilliseconds(Motion.Ms(260));
             var implicitSet = c.CreateImplicitAnimationCollection();
             implicitSet["Offset"] = offset;
             v.ImplicitAnimations = implicitSet;

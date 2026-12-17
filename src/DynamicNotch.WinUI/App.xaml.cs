@@ -15,7 +15,7 @@ public partial class App : Application
     private TrayService? _tray;
     private NotchWindow? _window;
     private DispatcherQueueTimer? _devCycle; // held: an unreferenced timer is collected and stops
-    private DispatcherQueueTimer? _devOpen, _devSpotify, _devMedia, _devTrack;
+    private DispatcherQueueTimer? _devOpen, _devSpotify, _devMedia, _devTrack, _devPages, _devClip, _devShelf;
     private SpotifyUpNext? _upNext;
     private DispatcherQueueTimer? _devPreview, _devPerf;
     private DispatcherQueueTimer? _devAsk;
@@ -78,6 +78,9 @@ public partial class App : Application
         string? blurMode = blurAt >= 0 && blurAt + 1 < _args.Length ? _args[blurAt + 1].ToLowerInvariant() : null;
         if (blurMode is "off" or "subtle" or "standard" or "strong") MotionBlur.DevOverride = blurMode;
         MotionBlur.Debug = _args.Contains("--blur-debug", StringComparer.OrdinalIgnoreCase);
+        // Dev: `--pages depth|slide|smooth` overrides Settings ▸ Customisation ▸ Motion ▸ Page change for this run (never saved).
+        int pagesAt = Array.FindIndex(_args, a => a.Equals("--pages", StringComparison.OrdinalIgnoreCase));
+        if (pagesAt >= 0 && pagesAt + 1 < _args.Length) Views.PageMotion.DevOverride = Views.PageMotion.Parse(_args[pagesAt + 1].ToLowerInvariant());
         var settings = new SettingsService();
         settings.Load();
         // The chosen UI font goes into Theme before any style or view is built.
@@ -157,7 +160,7 @@ public partial class App : Application
         var vm = new MainViewModel(settings,
             musicVm,
             clipVm,
-            new ShelfViewModel(shelf),
+            new ShelfViewModel(shelf, settings),
             new AskViewModel(claude, secrets),
             new StatusViewModel(clock, battery),
             devices,
@@ -531,6 +534,77 @@ public partial class App : Application
             t.Interval = TimeSpan.FromMilliseconds(2500);
             t.Tick += (_, _) => { _window?.DevReplayTrackChange(dir); dir = -dir; };
             t.Start();
+        }
+        // Dev: `--page-demo` (with `--open 0`): changes page on a loop, a plain change then quick ones that interrupt each
+        // other (forward, forward again mid-way, back mid-way), to compare Page change: depth / slide and check that a
+        // change mid-animation carries on smoothly. Every step: [delay before it in ms, page index].
+        // Dev: `--shelf open|closed|demo` (with `--open clipboard`): the Shelf strip open or closed for this run (never saved);
+        // demo closes and reopens it on a loop, the last two presses interrupting each other mid-way.
+        int shelfAt = Array.FindIndex(_args, a => a.Equals("--shelf", StringComparison.OrdinalIgnoreCase));
+        if (shelfAt >= 0 && shelfAt + 1 < _args.Length)
+        {
+            string how = _args[shelfAt + 1].ToLowerInvariant();
+            if (how is "open" or "closed") vm.Shelf.PreviewOpen(how == "open");
+            else if (how == "demo")
+            {
+                var waits = new[] { 2500, 2500, 2500, 90, 2500, 90 };
+                int k = 0;
+                var t = _devShelf = DispatcherQueue.GetForCurrentThread().CreateTimer();
+                t.IsRepeating = false;
+                t.Interval = TimeSpan.FromMilliseconds(waits[0]);
+                t.Tick += (_, _) =>
+                {
+                    vm.Shelf.PreviewOpen(!vm.Shelf.IsOpen);
+                    t.Interval = TimeSpan.FromMilliseconds(waits[++k % waits.Length]);
+                    t.Start();
+                };
+                t.Start();
+            }
+        }
+        // Dev: `--clip-demo` (with `--open clipboard --demo`): puts a few of the app's own files on the Shelf for this run
+        // (never saved), then loops the carousel: next, next, back, "Copied" on the centre card (the real clipboard is
+        // never touched), the Text / Images / All filters.
+        if (_args.Contains("--clip-demo", StringComparer.OrdinalIgnoreCase))
+        {
+            var dir = AppContext.BaseDirectory;
+            var samples = new[] { "DynamicNotch.dll", "Assets\\AppIcon.ico", "Assets" }.Select(p => System.IO.Path.Combine(dir, p))
+                .Where(p => System.IO.File.Exists(p) || System.IO.Directory.Exists(p)).ToList();
+            vm.Shelf.AddPreview(samples);
+            var steps = new Action<Views.ClipboardShelfPage>[]
+            {
+                p => p.DevStep(+1), p => p.DevStep(+1), p => p.DevStep(-1), p => p.DevFlashCopied(),
+                p => p.DevFilter(1), p => p.DevFilter(3), p => p.DevFilter(0), p => p.DevStep(-1),
+            };
+            int k = 0;
+            var t = _devClip = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            t.Interval = TimeSpan.FromMilliseconds(1600);
+            t.Tick += (_, _) => { if (_window?.DevShelfPage is { } page) steps[k++ % steps.Length](page); };
+            t.Start();
+        }
+        int pageDemoAt = Array.FindIndex(_args, a => a.Equals("--page-demo", StringComparison.OrdinalIgnoreCase));
+        if (pageDemoAt >= 0)
+        {
+            bool fromEnd = pageDemoAt + 1 < _args.Length && _args[pageDemoAt + 1].Equals("last", StringComparison.OrdinalIgnoreCase);
+            var script = new (int ms, int page)[] { (1800, 1), (1800, 0), (1800, 1), (150, 2), (1800, 1), (200, 0), (1800, 2), (120, 1), (120, 2), (1800, 0) };
+            int k = 0;
+            var t = _devPages = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            t.IsRepeating = false;
+            void Next()
+            {
+                var (ms, page) = script[k];
+                t.Interval = TimeSpan.FromMilliseconds(ms);
+                t.Start();
+            }
+            t.Tick += (_, _) =>
+            {
+                int n = vm.Pages.Enabled.Count;
+                // `--page-demo last`: the same steps counted from the last page backwards (e.g. the Claude page and back).
+                int page = fromEnd ? n - 1 - script[k].page : script[k].page;
+                if (n > 1) vm.PageIndex = Math.Clamp(page, 0, n - 1);
+                k = (k + 1) % script.Length;
+                Next();
+            };
+            Next();
         }
         // Dev: `--spotify-panel [search:<text> | playlist[:<n>]]` (with `--open music`): opens the media player's Spotify
         // panel, then optionally types a search or opens the n-th playlist. Read-only: nothing is played or queued.

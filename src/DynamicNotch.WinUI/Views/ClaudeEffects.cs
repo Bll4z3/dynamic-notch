@@ -31,9 +31,9 @@ internal static class ClaudeEffects
         shapes.Offset = new Vector3(centre.X - 200, centre.Y - 200, 0);
         var mid = new Vector2(200, 200);
         var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.15f, 0.7f), new Vector2(0.3f, 1f));
+        var ease = Ease.Out(c);
         var linear = c.CreateLinearEasingFunction();
-        var duration = TimeSpan.FromMilliseconds(ClaudeMotion.Seconds(ClaudeMotion.ParticleMs / 1000.0) * 1000);
+        var duration = TimeSpan.FromMilliseconds(ClaudeMotion.Seconds(ClaudeMotion.ParticleMs / 1000.0) * 1000 * DynamicNotch.Design.Motion.FeelTime);
         var delay = TimeSpan.FromMilliseconds(delayMs);
         for (int i = 0; i < count; i++)
         {
@@ -94,8 +94,8 @@ internal static class ClaudeEffects
         brush.ColorStops.Add(c.CreateColorGradientStop(1, Color.FromArgb(0, color.R, color.G, color.B)));
         sprite.Brush = brush;
         var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.8f), new Vector2(0.3f, 1f));
-        var ms = TimeSpan.FromMilliseconds(ClaudeMotion.Seconds(0.38) * 1000);
+        var ease = Ease.Out(c);
+        var ms = TimeSpan.FromMilliseconds(ClaudeMotion.Seconds(0.38) * 1000 * DynamicNotch.Design.Motion.FeelTime);
         var grow = c.CreateVector3KeyFrameAnimation();
         grow.InsertKeyFrame(0, new Vector3(0.15f, 0.15f, 1));
         grow.InsertKeyFrame(1, Vector3.One, ease);
@@ -140,8 +140,8 @@ internal static class ClaudeEffects
             var batch = c.CreateScopedBatch(CompositionBatchTypes.Animation);
             var clear = c.CreateScalarKeyFrameAnimation();
             clear.InsertKeyFrame(0, (float)amount);
-            clear.InsertKeyFrame(1, 0, c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.6f), new Vector2(0.3f, 1f)));
-            clear.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.Seconds(ms / 1000) * 1000);
+            clear.InsertKeyFrame(1, 0, Ease.Out(c));
+            clear.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.Seconds(ms / 1000) * 1000 * DynamicNotch.Design.Motion.FeelTime);
             brush.Properties.StartAnimation("Blur.BlurAmount", clear);
             var fade = c.CreateScalarKeyFrameAnimation();
             fade.InsertKeyFrame(0, 1);

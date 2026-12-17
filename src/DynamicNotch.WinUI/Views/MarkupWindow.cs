@@ -114,9 +114,9 @@ internal sealed class MarkupWindow : Window
             var v = Anim.VisualOf(_root);
             var c = v.Compositor;
             v.CenterPoint = new Vector3((float)_root.ActualWidth / 2, (float)_root.ActualHeight / 2, 0);
-            var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.3f, 1f));
-            var o = c.CreateScalarKeyFrameAnimation(); o.InsertKeyFrame(0, 0); o.InsertKeyFrame(1, 1, ease); o.Duration = TimeSpan.FromMilliseconds(240);
-            var sc = c.CreateVector3KeyFrameAnimation(); sc.InsertKeyFrame(0, new Vector3(0.96f, 0.96f, 1)); sc.InsertKeyFrame(1, Vector3.One, ease); sc.Duration = TimeSpan.FromMilliseconds(260);
+            var ease = Ease.Out(c);
+            var o = c.CreateScalarKeyFrameAnimation(); o.InsertKeyFrame(0, 0); o.InsertKeyFrame(1, 1, ease); o.Duration = TimeSpan.FromMilliseconds(Motion.Ms(240));
+            var sc = c.CreateVector3KeyFrameAnimation(); sc.InsertKeyFrame(0, new Vector3(0.96f, 0.96f, 1)); sc.InsertKeyFrame(1, Vector3.One, ease); sc.Duration = TimeSpan.FromMilliseconds(Motion.Ms(260));
             v.StartAnimation("Opacity", o);
             v.StartAnimation("Scale", sc);
         };
@@ -514,8 +514,8 @@ internal sealed class MarkupWindow : Window
         if (!Anim.Enabled) { Close(); return; }
         var v = Anim.VisualOf(_root);
         var c = v.Compositor;
-        var o = c.CreateScalarKeyFrameAnimation(); o.InsertKeyFrame(1, 0); o.Duration = TimeSpan.FromMilliseconds(160);
-        var sc = c.CreateVector3KeyFrameAnimation(); sc.InsertKeyFrame(1, new Vector3(0.97f, 0.97f, 1)); sc.Duration = TimeSpan.FromMilliseconds(160);
+        var o = c.CreateScalarKeyFrameAnimation(); o.InsertKeyFrame(1, 0); o.Duration = TimeSpan.FromMilliseconds(Motion.Ms(160));
+        var sc = c.CreateVector3KeyFrameAnimation(); sc.InsertKeyFrame(1, new Vector3(0.97f, 0.97f, 1)); sc.Duration = TimeSpan.FromMilliseconds(Motion.Ms(160));
         v.CenterPoint = new Vector3((float)_root.ActualWidth / 2, (float)_root.ActualHeight / 2, 0);
         v.StartAnimation("Opacity", o);
         v.StartAnimation("Scale", sc);

@@ -784,7 +784,7 @@ public sealed class ClaudePermissionCard : UserControl
         if (!ClaudeMotion.Rich) { v.StopAnimation("Opacity"); v.Opacity = rest; return; }
         var c = v.Compositor;
         var a = c.CreateScalarKeyFrameAnimation();
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1));
+        var ease = Ease.InOut(c);
         float peak = (float)Math.Min(1, 0.85 * ClaudeMotion.GlowScale);
         int keys = times * 2 + 1;
         for (int i = 1; i <= times; i++)
@@ -819,7 +819,7 @@ public sealed class ClaudePermissionCard : UserControl
         if (ClaudeMotion.Plain) return;
         _confirmUntil = DateTime.UtcNow.AddMilliseconds(ClaudeMotion.ConfirmHoldMs);
         var c = Anim.VisualOf(_shell).Compositor;
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.8f), new Vector2(0.3f, 1f));
+        var ease = Ease.Out(c);
         if (positive)
         {
             SetEdgeColour(ClaudeMotion.Done, animate: false);
@@ -827,7 +827,7 @@ public sealed class ClaudePermissionCard : UserControl
             var flash = c.CreateScalarKeyFrameAnimation();
             flash.InsertKeyFrame(0, 1);
             flash.InsertKeyFrame(1, 0.2f, ease);
-            flash.Duration = TimeSpan.FromMilliseconds(420);
+            flash.Duration = TimeSpan.FromMilliseconds(Motion.Ms(420));
             ev.StartAnimation("Opacity", flash);
             if (ClaudeMotion.Rich && from != null && _fx != null && from.ActualWidth > 0)
             {
@@ -846,7 +846,7 @@ public sealed class ClaudePermissionCard : UserControl
             tint.InsertKeyFrame(0, 0);
             tint.InsertKeyFrame(0.3f, 0.14f, ease);
             tint.InsertKeyFrame(1, 0, ease);
-            tint.Duration = TimeSpan.FromMilliseconds(460);
+            tint.Duration = TimeSpan.FromMilliseconds(Motion.Ms(460));
             tv.StartAnimation("Opacity", tint);
         }
     }

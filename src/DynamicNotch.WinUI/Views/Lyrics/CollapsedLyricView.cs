@@ -93,7 +93,7 @@ public sealed class CollapsedLyricView : Grid
         }
         var (fade, fadeSet) = Motions.Value(c, Motion.FadeIn, 0);
         _fade = fade;
-        foreach (var r in new[] { _fadeL, _fadeR }) Anim.VisualOf(r).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", fadeSet)));
+        foreach (var r in new[] { _fadeL, _fadeR }) Anim.VisualOf(r).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", fadeSet)));
 
         _cleanup = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _cleanup.IsRepeating = false;

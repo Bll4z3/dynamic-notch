@@ -24,6 +24,8 @@ public static class Program
         if (args.Contains("--lyrics-selftest", StringComparer.OrdinalIgnoreCase)) { Services.Lyrics.LyricsSelfTest.Run(args); return; }
         // Dev: headless sign-in code parser check (see OtpSelfTest).
         if (args.Contains("--otp-selftest", StringComparer.OrdinalIgnoreCase)) { Services.OtpSelfTest.Run(args); return; }
+        // Dev: headless check of the timed page change, the Clipboard page's heights and their settings (see PageMotionSelfTest).
+        if (args.Contains("--pages-selftest", StringComparer.OrdinalIgnoreCase)) { Views.PageMotionSelfTest.Run(args); return; }
         // Dev: headless motion-blur rules check (see MotionBlurSelfTest).
         if (args.Contains("--blur-selftest", StringComparer.OrdinalIgnoreCase)) { Animation.MotionBlurSelfTest.Run(args); return; }
         // Dev: headless Notch Link server + mDNS (see NotchLinkDevHost, scripts/notchlink-test.ps1).

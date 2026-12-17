@@ -291,9 +291,9 @@ public sealed class QuickActionsPanel : Grid
             var (active, set) = Motions.Value(v.Compositor, Motion.Hover, 0);
             _active = active;
             var c = v.Compositor;
-            Anim.VisualOf(wide ? _discOn : _on).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
-            Anim.VisualOf(_iconOn).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
-            Anim.VisualOf(_iconOff).StartAnimation("Opacity", Anim.Expr(c, "1 - Clamp(p.v, 0, 1)", ("p", set)));
+            Anim.VisualOf(wide ? _discOn : _on).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
+            Anim.VisualOf(_iconOn).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
+            Anim.VisualOf(_iconOff).StartAnimation("Opacity", Anim.Expr(c, "1 - " + Anim.Fade("p.v"), ("p", set)));
             Motions.HoverFade(this, _lighten);
             Motions.PressScale(this);
             Tapped += (_, e) => { e.Handled = true; Click?.Invoke(); };

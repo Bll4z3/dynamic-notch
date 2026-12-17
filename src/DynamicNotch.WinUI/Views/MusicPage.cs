@@ -227,7 +227,7 @@ public sealed partial class MusicPage : Grid
 
     /// <summary>
     /// Registers the media player's blocks with the open notch's entrance (<see cref="StaggerGroup"/>, ~26 ms a step),
-    /// stretched to the shell's ~630 ms so everything lands with it. The entrance starts ~90 ms into the open:
+    /// stretched to the shell's ~330 ms so everything lands with it. The entrance starts ~90 ms into the open:
     /// art: at its final spot the whole time, it fades in, grows 0.92 → 1 about its centre and drifts up 7 px on the shell's
     /// soft ease-out (its shadow is inside it, so it fades in with it) · title, artist, source: slide in ~14 px from the
     /// art's side · seek bar and times as one · controls growing 0.85 → 1 from the centre outward, the heart last with a
@@ -446,7 +446,7 @@ public sealed partial class MusicPage : Grid
                 f.InsertScalar("sy", ReferenceEquals(el, _artFlip) && a.Height > 0 ? (float)(b.Height / a.Height) : 1);
             }
             _mx!.Snap(1); _my!.Snap(1); _ms!.Snap(1);
-            double lag = Motion.LyricsAxisDelay / Math.Max(0.5, Motion.Speed);
+            double lag = Motion.LyricsAxisDelay * Motion.FeelTime / Math.Max(0.5, Motion.Speed);
             if (on)
             {
                 _my.SetTarget(0, Motion.LyricsLead);
@@ -465,7 +465,7 @@ public sealed partial class MusicPage : Grid
         _lyricsHost.IsHitTestVisible = on;
         if (on)
         {
-            if (animate) _panelShow!.SetTarget(1, Motion.LyricsFollow, delay: _panelShow.Value < 0.05 ? Motion.LyricsAxisDelay * 0.6 / Math.Max(0.5, Motion.Speed) : 0);
+            if (animate) _panelShow!.SetTarget(1, Motion.LyricsFollow, delay: _panelShow.Value < 0.05 ? Motion.LyricsAxisDelay * 0.6 * Motion.FeelTime / Math.Max(0.5, Motion.Speed) : 0);
             else _panelShow!.Snap(1);
         }
         else

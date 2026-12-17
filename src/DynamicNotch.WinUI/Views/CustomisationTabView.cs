@@ -419,6 +419,8 @@ internal sealed class CustomisationTabView : Grid
             : "Off: Windows' Animation effects setting is off");
         yield return style;
         yield return Slider("Animation speed", null, 0.5, 1.5, 0.05, v => $"{v:0.00}x", s => s.MotionSpeed, (s, v) => s.MotionSpeed = v, demo);
+        yield return Choice("Page change", "Depth: the old page recedes and the new one glides into focus. Slide: pages move side by side. Smooth: the old page softly fades back and the new one comes into focus.",
+            s => s.PageTransition, (s, v) => s.PageTransition = v, null, ("depth", "Depth"), ("slide", "Slide"), ("smooth", "Smooth"));
         // Motion blur (docs/BLUR-PLAN.md): it only follows the animations above and is gone the moment they settle.
         var blur = Toggle("Blur effects", "", s => s.MotionBlur, (s, v) => s.MotionBlur = v);
         var blurText = (StackPanel)blur.Children[0];

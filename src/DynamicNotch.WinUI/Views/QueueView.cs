@@ -258,7 +258,7 @@ public sealed class QueueView : Grid
         {
             var (o, os) = Motions.Value(c, Motion.FadeOut, 1);
             var ov = Anim.VisualOf(old, translation: true);
-            ov.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", os)));
+            ov.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", os)));
             ov.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * -14, 0)", ("p", os)));
             o.SetTarget(0, Motion.FadeOut);
             var t2 = DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -271,7 +271,7 @@ public sealed class QueueView : Grid
         {
             var (n, ns) = Motions.Value(c, Motion.SpotifyViewSwap, 0);
             var nv = Anim.VisualOf(fresh, translation: true);
-            nv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", ns)));
+            nv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", ns)));
             nv.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * 16, 0)", ("p", ns)));
             n.SetTarget(1, Motion.SpotifyViewSwap, 0.06);
         }
@@ -478,7 +478,7 @@ public sealed class QueueView : Grid
                     var v = Anim.VisualOf(_bars[i]);
                     if (!_playing || !Anim.Enabled) { v.StopAnimation("Scale"); v.Scale = new Vector3(1, _playing ? 0.7f : 0.35f, 1); continue; }
                     var a = v.Compositor.CreateVector3KeyFrameAnimation();
-                    var ease = v.Compositor.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1));
+                    var ease = Ease.InOut(v.Compositor);
                     for (int k = 0; k < frames[i].Length; k++)
                         a.InsertKeyFrame(k / (float)(frames[i].Length - 1), new Vector3(1, (float)frames[i][k], 1), ease);
                     a.Duration = TimeSpan.FromMilliseconds(ms[i]);

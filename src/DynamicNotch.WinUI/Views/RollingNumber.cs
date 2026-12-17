@@ -107,11 +107,11 @@ internal sealed class RollingNumber : Grid
     private static void Run(Compositor c, TextBlock t, float? from, float to, float opacity, int ms)
     {
         var v = Anim.VisualOf(t);
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1f));
+        var ease = Ease.Out(c);
         var move = c.CreateVector3KeyFrameAnimation();
         if (from is { } f) move.InsertKeyFrame(0, new Vector3(0, f, 0));
         move.InsertKeyFrame(1, new Vector3(0, to, 0), ease);
-        move.Duration = TimeSpan.FromMilliseconds(ms);
+        move.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ms));
         var fade = c.CreateScalarKeyFrameAnimation();
         if (from != null) fade.InsertKeyFrame(0, 0);
         fade.InsertKeyFrame(1, opacity, ease);

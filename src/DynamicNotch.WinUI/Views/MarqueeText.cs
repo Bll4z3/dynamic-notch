@@ -191,7 +191,7 @@ public sealed class MarqueeText : Grid
 
         var v = Anim.VisualOf(front, translation: true);
         var c = v.Compositor;
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.42f, 0), new Vector2(0.58f, 1));
+        var ease = Ease.InOut(c);
         var linear = c.CreateLinearEasingFunction();
         var step = c.CreateStepEasingFunction();
         var duration = TimeSpan.FromSeconds(total);
