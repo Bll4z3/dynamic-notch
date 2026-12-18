@@ -49,7 +49,7 @@ internal static class SoftShadow
     {
         int r = (int)Math.Round(radius), b = (int)Math.Round(blur);
         if (Cache.TryGetValue((c, r, b), out var hit)) return hit;
-        _device ??= CanvasComposition.CreateCompositionGraphicsDevice(c, CanvasDevice.GetSharedDevice());
+        _device ??= CanvasComposition.CreateCompositionGraphicsDevice(c, SharedCanvas.Device);
         float margin = 2 * b;                         // room for the blur outside the card
         float inset = margin + r + 2;                 // corners stay intact inside the nine-grid
         int side = (int)Math.Ceiling(2 * inset + 4);  // a tiny stretchable middle

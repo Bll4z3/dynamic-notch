@@ -24,6 +24,8 @@ public static class Program
         if (args.Contains("--lyrics-selftest", StringComparer.OrdinalIgnoreCase)) { Services.Lyrics.LyricsSelfTest.Run(args); return; }
         // Dev: headless sign-in code parser check (see OtpSelfTest).
         if (args.Contains("--otp-selftest", StringComparer.OrdinalIgnoreCase)) { Services.OtpSelfTest.Run(args); return; }
+        // Dev: headless check that copied images come back from the history unchanged (see ClipImageSelfTest).
+        if (args.Contains("--clip-selftest", StringComparer.OrdinalIgnoreCase)) { Services.ClipImageSelfTest.Run(args); return; }
         // Dev: headless check of the timed page change, the Clipboard page's heights and their settings (see PageMotionSelfTest).
         if (args.Contains("--pages-selftest", StringComparer.OrdinalIgnoreCase)) { Views.PageMotionSelfTest.Run(args); return; }
         // Dev: headless motion-blur rules check (see MotionBlurSelfTest).

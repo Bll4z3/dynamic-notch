@@ -130,6 +130,14 @@
   `ClipLayout.PageExtraHeight(open)`. Nothing is laid out again while it moves: see `ClipboardShelfPage.ArrangeShelf`.
 - Dev: `--pages depth|slide|smooth`, `--page-demo`, `--shelf open|closed|demo` (none of them saved), `--pages-selftest`.
 
+## Memory and smoothness (`docs/OPTIMISATION.md`)
+
+- Never call `CanvasDevice.GetSharedDevice()`: use `SharedCanvas.Device`, which keeps it alive (a collected device is rebuilt on the
+  UI thread mid-animation). Dispose bitmaps that leave (`ImageLoader.Release`): the collector can't see native memory.
+- Copied images are `ClipImage`: draw `Preview`, hand out `OriginalAsync()`.
+- Measure: `--perf-all quick twice` (perf.log, includes compile time per action), `scripts/memory-check.ps1`, `--clip-selftest`.
+  Release build, screen unlocked, build servers shut down, old and new alternated.
+
 ## Notch Link (PC ↔ phone link)
 
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.

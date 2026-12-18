@@ -135,14 +135,14 @@ public sealed class PreviewCard : Grid
         Collapse();
         switch (item.Content.Kind)
         {
-            case ClipKind.Image when item.Image is { PixelWidth: > 0, PixelHeight: > 0 } img:
+            case ClipKind.Image when item.Content.Image is { PixelWidth: > 0, PixelHeight: > 0 } img:
                 // Fit inside the max preview box, keeping the aspect, so the whole picture shows.
                 double s = Math.Min(Theme.PreviewImageMaxWidth / img.PixelWidth, Theme.PreviewImageMaxHeight / img.PixelHeight);
                 s = Math.Min(s, 2.0); // don't blow tiny images up past 2x
                 _imageBox.Width = Math.Max(1, img.PixelWidth * s);
                 _imageBox.Height = Math.Max(1, img.PixelHeight * s);
                 _imageFrame.Visibility = Visibility.Visible;
-                _imageFill.ImageSource = await ImageLoader.ToSourceAsync(img);
+                _imageFill.ImageSource = await ImageLoader.ToSourceAsync(img.Preview);
                 break;
             case ClipKind.Link:
                 _linkText.Text = Cap(item.Content.Text ?? "");

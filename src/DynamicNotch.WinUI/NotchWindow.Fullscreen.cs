@@ -63,6 +63,7 @@ public sealed partial class NotchWindow
         {
             Native.ShowWindow(_hwnd, Native.SW_SHOWNOACTIVATE);
             Native.MakeSeeThroughPopup(_hwnd);
+            _region = new(); // and the region with it
             ReassertTopmost();
             _shadowWindow?.Show(_hwnd);
             UpdateRegion();

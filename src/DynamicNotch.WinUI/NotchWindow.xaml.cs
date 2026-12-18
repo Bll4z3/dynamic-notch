@@ -175,6 +175,8 @@ public sealed partial class NotchWindow : Window
         ApplyTargets(immediate: true);
         AppWindow.Show(activateWindow: false);
         Native.MakeSeeThroughPopup(_hwnd); // again: showing re-applies the presenter frame
+        _region = new();
+        UpdateRegion();
         ReassertTopmost();
         _shadowWindow?.Show(_hwnd);
         UpdateHotkey();
@@ -219,6 +221,7 @@ public sealed partial class NotchWindow : Window
         _winTop = bounds.Top; // always flush with the top edge of the screen
         Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, _winLeft, _winTop, w, h, Native.SWP_NOACTIVATE);
         _shadowWindow?.Place(_hwnd, _winLeft, _winTop, w, h, NotchScale);
+        _region = new(); // the window itself changed: set it again even if the rectangles are the same
         UpdateRegion();
     }
 
@@ -615,7 +618,17 @@ public sealed partial class NotchWindow : Window
     /// else is click-through. It covers the hover targets plus the largest the animated shape will get
     /// before it settles (springs overshoot), and shrinks again when the morph is done.
     /// </summary>
+    /// <remarks>One change of state asks for it several times (each spring, then the layout): it runs once, right after them.</remarks>
     private void UpdateRegion()
+    {
+        if (_regionQueued || _hwnd == IntPtr.Zero) return;
+        _regionQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => { _regionQueued = false; ApplyRegion(); });
+    }
+
+    private bool _regionQueued;
+    private List<Native.RECT> _region = new();
+
+    private void ApplyRegion()
     {
         if (_hwnd == IntPtr.Zero) return;
         _regionTimer.Stop();
@@ -631,7 +644,8 @@ public sealed partial class NotchWindow : Window
         rects.Add(Centered(maxW + 2 * s, maxH));
         // Hover strip along the top edge.
         rects.Add(Centered(HitStrip.Width, Theme.HoverStripHeight));
-        Native.SetRegion(_hwnd, rects);
+        if (!rects.SequenceEqual(_region)) Native.SetRegion(_hwnd, rects); // each set makes Windows redraw what's around it
+        _region = rects;
 
         double settle = Math.Max(_width.Model.SettleDuration() - _width.Model.Elapsed,
                                  _height.Model.SettleDuration() - _height.Model.Elapsed);

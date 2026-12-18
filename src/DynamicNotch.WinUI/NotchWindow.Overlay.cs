@@ -63,13 +63,12 @@ public sealed partial class NotchWindow
         {
             case NotchOverlay.Ask:
                 Pin();
-                TakeFocus();
-                _frame.Ask.FocusInput();
+                TakeFocusAfterFrame(() => Vm.Overlay == NotchOverlay.Ask, _frame.Ask.FocusInput);
                 break;
             case NotchOverlay.Palette:
                 Pin();
-                TakeFocus();
-                _frame.Palette.Reset();
+                _frame.Palette.Reset(focus: false);
+                TakeFocusAfterFrame(() => Vm.Overlay == NotchOverlay.Palette, _frame.Palette.FocusInput);
                 break;
             default:
                 _frame.Preview.SetShown(false);

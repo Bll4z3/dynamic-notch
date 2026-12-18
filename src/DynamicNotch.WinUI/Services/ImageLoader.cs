@@ -36,6 +36,13 @@ public static class ImageLoader
 
     private static readonly ConditionalWeakTable<SoftwareBitmap, SoftwareBitmapSource> Sources = new();
 
+    /// <summary>Frees a bitmap and its ImageSource now (UI thread), once nothing shows them any more.</summary>
+    public static void Release(SoftwareBitmap bitmap)
+    {
+        if (Sources.TryGetValue(bitmap, out var source)) { Sources.Remove(bitmap); source.Dispose(); }
+        bitmap.Dispose();
+    }
+
     /// <summary>An ImageSource for a bitmap (UI thread). Cached per bitmap.</summary>
     public static async Task<ImageSource?> ToSourceAsync(SoftwareBitmap? bitmap)
     {

@@ -632,7 +632,9 @@ public sealed class ClipboardShelfPage : Grid
         card.Face.DropCompleted += (_, _) => OutgoingDrag?.Invoke(false);
         item.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(ClipItemViewModel.IsLeaving) && item.IsLeaving) Relayout(animate: true); // the next card comes in
+            if (e.PropertyName != nameof(ClipItemViewModel.IsLeaving) || !item.IsLeaving) return;
+            if (_pendingPreview?.item == item) ClosePreview(); // its picture is about to be freed
+            Relayout(animate: true); // the next card comes in
         };
     }
 

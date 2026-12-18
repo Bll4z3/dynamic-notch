@@ -17,6 +17,9 @@ public sealed class ClipboardViewModel : ObservableObject
     /// <summary>Time given to the leave animation before the item is removed from the list.</summary>
     private static readonly TimeSpan LeaveDelay = TimeSpan.FromMilliseconds(260);
 
+    /// <summary>A removed image is freed this much later, when its card and preview have certainly gone.</summary>
+    private static readonly TimeSpan FreeDelay = TimeSpan.FromSeconds(2);
+
     private readonly ClipboardService _service;
 
     public ClipboardViewModel(ClipboardService service)
@@ -37,9 +40,11 @@ public sealed class ClipboardViewModel : ObservableObject
             // Same content copied again: bring it back to the top (instant, no duplicate).
             Items.Remove(existing);
             Items.Insert(InsertIndexFor(existing.IsPinned), existing);
+            content.Image?.Dispose();
             return;
         }
 
+        content.Image?.Keep();
         var item = new ClipItemViewModel(content, this);
         Items.Insert(InsertIndexFor(false), item);
         TrimHistory();
@@ -78,8 +83,15 @@ public sealed class ClipboardViewModel : ObservableObject
             t.Stop();
             Items.Remove(item);
             OnPropertyChanged(nameof(IsEmpty));
+            if (item.Content.Image is { } image) _ = FreeAsync(image);
         };
         t.Start();
+    }
+
+    private static async Task FreeAsync(ClipImage image)
+    {
+        await Task.Delay(FreeDelay);
+        image.Dispose();
     }
 
     internal void TogglePin(ClipItemViewModel item)
@@ -113,7 +125,8 @@ public sealed class ClipItemViewModel : ObservableObject
     public bool IsImage => Content.Kind == ClipKind.Image;
     public bool IsLink => Content.Kind == ClipKind.Link;
     public bool IsText => Content.Kind == ClipKind.Text;
-    public Windows.Graphics.Imaging.SoftwareBitmap? Image => Content.Image;
+    /// <summary>The picture to draw (smaller than the original; see <see cref="ClipImage"/>).</summary>
+    public Windows.Graphics.Imaging.SoftwareBitmap? Image => Content.Image?.Preview;
 
     /// <summary>
     /// UniformToFill only when the image's aspect matches the (square) tile so nothing is cropped;

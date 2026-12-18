@@ -1,9 +1,6 @@
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.WindowsRuntime;
-using System.Security.Cryptography;
 using DynamicNotch.Interop;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
 namespace DynamicNotch.Services;
@@ -15,7 +12,7 @@ public sealed class ClipContent
 {
     public required ClipKind Kind { get; init; }
     public string? Text { get; init; }
-    public SoftwareBitmap? Image { get; init; }
+    public ClipImage? Image { get; init; }
     public required string Fingerprint { get; init; }
 }
 
@@ -82,6 +79,7 @@ public sealed class ClipboardService : IDisposable
             if (content.Fingerprint == _selfFingerprint || DateTime.UtcNow - _selfCopyAt < TimeSpan.FromMilliseconds(700))
             {
                 _selfFingerprint = null;
+                content.Image?.Dispose();
                 return;
             }
             Captured?.Invoke(content);
@@ -109,11 +107,8 @@ public sealed class ClipboardService : IDisposable
     {
         if (view.Contains(StandardDataFormats.Bitmap))
         {
-            var img = await ImageLoader.LoadAsync(await view.GetBitmapAsync(), uint.MaxValue);
-            if (img == null) return null;
-            var pixels = new byte[img.PixelWidth * img.PixelHeight * 4];
-            img.CopyToBuffer(pixels.AsBuffer());
-            return new ClipContent { Kind = ClipKind.Image, Image = img, Fingerprint = "img:" + Convert.ToHexString(MD5.HashData(pixels)) };
+            return await ClipImage.LoadAsync(await view.GetBitmapAsync()) is { } img
+                ? new ClipContent { Kind = ClipKind.Image, Image = img, Fingerprint = "img:" + img.Hash } : null;
         }
         if (view.Contains(StandardDataFormats.Text))
         {
@@ -148,13 +143,7 @@ public sealed class ClipboardService : IDisposable
         var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
         if (c.Kind == ClipKind.Image && c.Image != null)
         {
-            var stream = new InMemoryRandomAccessStream();
-            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
-            encoder.SetSoftwareBitmap(c.Image.BitmapAlphaMode == BitmapAlphaMode.Premultiplied
-                ? SoftwareBitmap.Convert(c.Image, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight) : c.Image);
-            await encoder.FlushAsync();
-            stream.Seek(0);
-            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
+            package.SetBitmap(await c.Image.OriginalAsync());
         }
         else if (c.Text != null)
         {

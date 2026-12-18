@@ -54,9 +54,9 @@ public sealed class LyricsPanel : Grid
     private readonly Border _toast = new();
     private readonly TextBlock _toastText = new();
     private readonly CompSpring _listFade, _shimmerFade, _emptyFade, _backShow, _toastShow;
-    private readonly DispatcherQueueTimer _resume, _clearTimer, _toastTimer, _plainTimer, _layoutTimer;
+    private readonly DispatcherQueueTimer _resume, _clearTimer, _toastTimer, _plainTimer, _layoutTimer, _unprepare;
     private LyricColours _colours = LyricColours.Default;
-    private bool _shown, _dirty = true, _follow = true, _laidOut;
+    private bool _shown, _prepared, _dirty = true, _follow = true, _laidOut;
     private double _manual;
     private LyricsDocument? _builtFor;
 
@@ -81,6 +81,7 @@ public sealed class LyricsPanel : Grid
         _clearTimer = Timer(q, 230, () => { if (_vm.Status != LyricsStatus.Ready) ClearRows(); });
         _toastTimer = Timer(q, 1900, () => _toastShow!.SetTarget(0, Motion.FadeOut));
         _layoutTimer = Timer(q, 0, OnLayout);
+        _unprepare = Timer(q, 5000, Unprepare);
         _plainTimer = q.CreateTimer();
         _plainTimer.Interval = TimeSpan.FromMilliseconds(500);
         _plainTimer.Tick += (_, _) => { if (_follow) Retarget(animate: true, stagger: false, Motion.LyricScroll); };
@@ -171,6 +172,8 @@ public sealed class LyricsPanel : Grid
     {
         if (_shown == shown) return;
         _shown = shown;
+        _prepared = false; // the lines are shown now, or released below
+        _unprepare.Stop();
         if (shown)
         {
             // Lines are normally built ahead of time (Prebuild). If not, build them just after this frame, so the
@@ -187,6 +190,38 @@ public sealed class LyricsPanel : Grid
             foreach (var r in _rows) r.Deactivate();
             _plainTimer.Stop();
         }
+    }
+
+    /// <summary>
+    /// The pointer is on the lyrics button, so they'll likely open in a moment: the glows and blurred copies of the lines
+    /// around the current one (some 200 ms of work) are built now, a line at a time while nothing else is waiting, instead of
+    /// all at once as the opening animation starts. Released again if lyrics don't open.
+    /// </summary>
+    public void Prepare()
+    {
+        if (_shown) return;
+        _unprepare.Stop();
+        _unprepare.Start();
+        if (_prepared || !_vm.HasSynced || _vm.Status != LyricsStatus.Ready || _dirty || !ReferenceEquals(_builtFor, _vm.Document)) return;
+        _prepared = true;
+        int Distance(LyricRow r) => r.Index - Math.Max(0, _vm.ActiveIndex);
+        var queue = new Queue<LyricRow>(_rows.Where(r => r is not CreditRow && Math.Abs(Distance(r)) <= StyleWindow).OrderBy(r => Math.Abs(Distance(r))));
+        void Next()
+        {
+            if (!_prepared || _shown || !queue.TryDequeue(out var row) || !_rows.Contains(row)) return;
+            int d = Distance(row);
+            if (Math.Abs(d) <= LitWindow) row.Activate(_colours);
+            if (StyleFor(d, row is InterludeRow).blur > 0) row.NeedBlur();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Next);
+        }
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Next);
+    }
+
+    private void Unprepare()
+    {
+        if (!_prepared || _shown) return;
+        _prepared = false;
+        foreach (var r in _rows) r.Deactivate();
     }
 
     /// <summary>The album colours the words light up in.</summary>

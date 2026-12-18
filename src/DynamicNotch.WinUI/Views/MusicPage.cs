@@ -141,6 +141,7 @@ public sealed partial class MusicPage : Grid
         _lyricsButton.Icon = Icons.Lyrics;
         _lyricsButton.Margin = new Thickness(Theme.S1, 0, 0, 0);
         _lyricsButton.Click += () => _lyricsVm.TogglePanel();
+        _lyricsButton.PointerEntered += (_, _) => LyricsView.Prepare();
         _transport.Children.Add(EnterWrap(_lyricsButton));
         _prev.Click += () => { _trackDir = -1; Nudge(_prevNudge, -1); };
         _next.Click += () => { _trackDir = +1; Nudge(_nextNudge, +1); };

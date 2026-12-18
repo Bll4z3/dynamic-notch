@@ -104,6 +104,14 @@ public static class MotionBlur
         if (_lastEnabled) WarmFactories(c);
     }
 
+    /// <summary>The first brush of each effect takes some 35 ms: made once at idle after start-up, not as the notch first opens.</summary>
+    public static void Prime(Compositor c)
+    {
+        if (!Enabled) return;
+        try { foreach (bool hard in new[] { true, false }) Factory(c, hard).CreateBrush().Dispose(); }
+        catch (Exception ex) { Log("prime failed: " + ex.Message); }
+    }
+
     private static void WarmFactories(Compositor c)
     {
         try { Factory(c, hard: true); Factory(c, hard: false); Factory(c, hard: false, speed: true); }

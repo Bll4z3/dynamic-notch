@@ -156,6 +156,7 @@ public sealed class ScreenshotService : IDisposable
             catch { return; }
         }
         if (bmp == null) return;
+        using var full = bmp; // full size: freed as soon as it's saved or not needed
         await Task.Delay(FileWaitMs);
         if (_pendingClip != tick || !_running) return; // Snipping Tool saved it: the folder watcher took it
         _pendingClip = 0;

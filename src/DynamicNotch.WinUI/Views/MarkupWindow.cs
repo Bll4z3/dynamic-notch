@@ -441,7 +441,7 @@ internal sealed class MarkupWindow : Window
         var crop = Crop;
         try
         {
-            var device = CanvasDevice.GetSharedDevice();
+            var device = SharedCanvas.Device;
             using var target = new CanvasRenderTarget(device, crop.W, crop.H, 96);
             using (var ds = target.CreateDrawingSession())
             {

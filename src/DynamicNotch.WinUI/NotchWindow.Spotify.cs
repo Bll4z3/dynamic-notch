@@ -39,6 +39,7 @@ public sealed partial class NotchWindow
     internal void DevFocusSpotifySearch() => _frame.Music.SpotifyPanel.FocusBox();
 
     /// <summary>Dev (`--track-demo`, `--perf-all`): replays the media player's track-change slide (no media command).</summary>
+    internal void DevHoverLyricsButton() => _frame.Music.LyricsView.Prepare();
     internal void DevReplayTrackChange(int dir) => _frame.Music.DevReplayTrackChange(dir);
 
     /// <summary>Esc through the hook: steps back through the Spotify panel first. True when it handled the key.</summary>

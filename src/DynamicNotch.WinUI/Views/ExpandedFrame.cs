@@ -177,6 +177,7 @@ public sealed class ExpandedFrame : Grid
 
         Music = new MusicPage(vm.Music, vm.SpotifyLike, vm.Lyrics, vm.SpotifyLibrary, notch.Compositor);
         _pageViews[PageId.Music] = Music;
+        PerfLog.Memory("built Music");
         Music.UseTextures(Glow.Textures); // the track change's soft cover is baked with the glow's textures (motion blur)
         // The glow places its main blob and shockwaves behind the art and its scrim behind the text column (and, in the
         // lyrics layout, its vocal ribbon behind the current line); while the layout morphs, it glides along.
@@ -194,26 +195,35 @@ public sealed class ExpandedFrame : Grid
         Glow.SetLyricsLayout(Music.IsLyricsLayout, Theme.LyricsExtraHeight, animate: false);
         Shelf = new ClipboardShelfPage(vm.Clipboard, vm.Shelf);
         _pageViews[PageId.Clipboard] = Shelf;
+        PerfLog.Memory("built Clipboard");
         Usage = new UsagePage(vm.Usage);
         _pageViews[PageId.Usage] = Usage;
+        PerfLog.Memory("built Usage");
         FocusTimer = new FocusPage(vm.Focus);
         _pageViews[PageId.Focus] = FocusTimer;
+        PerfLog.Memory("built Focus");
         Screenshots = new ScreenshotPage(vm.Screenshots);
         _pageViews[PageId.Screenshots] = Screenshots;
+        PerfLog.Memory("built Screenshots");
         Phone = new PhonePage(vm.Phone);
         _pageViews[PageId.Phone] = Phone;
+        PerfLog.Memory("built Phone");
         Claude = new ClaudePage(vm.Claude);
         _pageViews[PageId.Claude] = Claude;
+        PerfLog.Memory("built Claude");
         Notifications = new HistoryPanel(vm.Hub);
         _pageViews[PageId.Notifications] = Notifications;
+        PerfLog.Memory("built Notifications");
         QuickActions = new QuickActionsPanel(vm.Hub);
         _pageViews[PageId.QuickActions] = QuickActions;
+        PerfLog.Memory("built QuickActions");
         // ---- Ask Claude and the command palette: each on its own full-width layer (they resize the notch).
         // As a page, the layer slides with the pager (an empty slot holds its place in the strip) while the
         // shared header / footer fade out; as a header icon it slides in from the right over the pages.
         Ask = new AskPage(vm.Ask, vm.Status, notch);
         Ask.CloseRequested += () => OverlayRequested?.Invoke(NotchOverlay.None);
         _pageViews[PageId.Ask] = new Grid();
+        PerfLog.Memory("built Ask");
         _n.InsertScalar("AskOv", 0);
         _n.InsertScalar("PalOv", 0);
         _n.InsertScalar("PermOv", 0);
@@ -222,6 +232,7 @@ public sealed class ExpandedFrame : Grid
         Palette = new CommandPaletteView(vm.Palette, notch);
         Palette.CloseRequested += () => OverlayRequested?.Invoke(NotchOverlay.None);
         _pageViews[PageId.Palette] = new Grid();
+        PerfLog.Memory("built Palette");
         AddOverlayLayer(_paletteLayer, Palette, "PalOv", "PalIdx", other: "Max(N.AskOv, N.PermOv)", page: PageId.Palette);
         AddOverlayBlurHost(); // blur: above Ask and the palette, below the permission card
         // ---- Claude Code permission prompts: their own layer above Ask and the palette (never a page), covering

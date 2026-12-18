@@ -32,15 +32,18 @@ internal sealed class GlowTextures
 
     private readonly Compositor _c;
     private readonly CompositionGraphicsDevice _device;
-    private readonly List<Action> _redraw = new();
+    private readonly List<Action> _redraw = new(); // the masks
+    private readonly List<(Action Draw, IDisposable[] Owned)> _arts = new();
+    private const int ArtsKept = 3; // the two the glow fades between, and the one being replaced
 
     public GlowTextures(Compositor c)
     {
         _c = c;
-        _device = CanvasComposition.CreateCompositionGraphicsDevice(c, CanvasDevice.GetSharedDevice());
+        _device = CanvasComposition.CreateCompositionGraphicsDevice(c, SharedCanvas.Device);
         _device.RenderingDeviceReplaced += (_, _) =>
         {
             foreach (var r in _redraw) try { r(); } catch { }
+            foreach (var a in _arts) try { a.Draw(); } catch { }
             foreach (var s in _soft) try { s.Draw(); } catch { }
         };
         Disc = Mask(256, r => MathF.Pow(1 - r * r, 2.6f));
@@ -125,10 +128,16 @@ internal sealed class GlowTextures
                 Upload(vivid, Grade(blurred, VividSaturation, ArtLiftTo + 0.1f, seed: 13), ArtSize, ArtSize);
             }
             Draw();
-            _redraw.Add(Draw);
-            if (_redraw.Count > 12) _redraw.RemoveAt(5); // keep the masks (first five) and the latest arts
+            SharedCanvas.TrimSoon();
             CompositionSurfaceBrush Brush(CompositionDrawingSurface s) { var b = _c.CreateSurfaceBrush(s); b.Stretch = CompositionStretch.Fill; b.BitmapInterpolationMode = CompositionBitmapInterpolationMode.MagLinearMinLinearMipLinear; return b; }
-            return (Brush(normal), Brush(vivid));
+            var brushes = (Normal: Brush(normal), Vivid: Brush(vivid));
+            _arts.Add((Draw, new IDisposable[] { brushes.Normal, brushes.Vivid, normal, vivid }));
+            while (_arts.Count > ArtsKept)
+            {
+                foreach (var d in _arts[0].Owned) try { d.Dispose(); } catch { }
+                _arts.RemoveAt(0);
+            }
+            return brushes;
         }
         catch (Exception ex) { App.LogError(new InvalidOperationException("Blurred album art unavailable", ex)); return null; }
     }
@@ -168,6 +177,7 @@ internal sealed class GlowTextures
                 target.DrawImage(blur);
             }
             Draw();
+            SharedCanvas.TrimSoon();
             var brush = _c.CreateSurfaceBrush(surface);
             brush.Stretch = CompositionStretch.Fill;
             brush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.MagLinearMinLinearMipLinear;

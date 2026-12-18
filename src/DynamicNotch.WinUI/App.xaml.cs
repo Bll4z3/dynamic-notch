@@ -66,6 +66,10 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs launchArgs)
     {
         Ui.Initialize();
+        bool memoryRun = _args.Contains("--perf-memory", StringComparer.OrdinalIgnoreCase);
+        if (memoryRun) { PerfLog.Enabled = true; PerfLog.MemoryTimeline(50); } // before anything is built, so the start-up steps are in the log too
+        // Dev: `--perf-memory empty`: one blank window and nothing else, the least this kind of app can use.
+        if (memoryRun && _args.Contains("empty")) { _lab = new Window { Content = new Microsoft.UI.Xaml.Controls.Grid() }; _lab.Activate(); _ = MemoryRunAsync(null); return; }
         Theme.Initialize();
         // Dev: `--anim-slow 0.25` (or 0.1) slows every animation down to check it frame by frame.
         int slowAt = Array.FindIndex(_args, a => a.Equals("--anim-slow", StringComparison.OrdinalIgnoreCase));
@@ -247,7 +251,9 @@ public partial class App : Application
         };
         updates.QuitRequested += Quit;
 
+        PerfLog.Memory("services and view models");
         _window = new NotchWindow(vm);
+        PerfLog.Memory("notch window built");
         _window.AttachTheme(theme);
         _window.AttachClaudeCode(claudeCode);
         // Performance mode: Low power when chosen, or (auto) on battery saver and in remote desktop sessions.
@@ -411,6 +417,9 @@ public partial class App : Application
             if (updates.Status is not (UpdateStatus.Ready or UpdateStatus.Downloading)) _ = updates.CheckAsync(manual: true);
         };
         notifications.AccessChanged += a => Ui.Post(() => _tray?.SetNotificationAccess(a));
+
+        // First-use work that would otherwise land on the first open, once start-up has quietened down.
+        _ = Task.Delay(3000).ContinueWith(_ => Ui.Post(() => { if (_window is { } w) MotionBlur.Prime(w.Compositor); }, DispatcherQueuePriority.Low), TaskScheduler.Default);
 
         // Start everything (all event-driven).
         clock.Start();
@@ -647,6 +656,9 @@ public partial class App : Application
         // Dev: `--perf-all` measures startup, then (after a 25 s idle window for external CPU sampling) the
         // expand, every page switch, both popups, the clipboard preview and the collapse, into perf.log.
         if (_args.Contains("--perf-all", StringComparer.OrdinalIgnoreCase)) StartPerfRun(vm);
+        // Dev: `--perf-memory` visits fixed points (start, every page, ten copied screenshots, closed again) and notes the
+        // memory at each in perf.log; scripts/memory-check.ps1 runs it.
+        if (memoryRun) _ = MemoryRunAsync(vm);
         if (_args.Contains("--perf-overlay", StringComparer.OrdinalIgnoreCase)) Views.PerfOverlay.Show();
         // Dev: `--perf-popovers` opens page 4 and opens/closes the Bluetooth and Wi-Fi popups a few times,
         // writing click → frame → list timings to %LocalAppData%\DynamicNotch\perf.log.
@@ -758,7 +770,7 @@ public partial class App : Application
             // Sample clipboard items (memory only: the real clipboard and the shelf file are untouched).
             vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Text, Text = "Meeting moved to 4pm. Bring the quarterly numbers and the draft for the new onboarding flow.", Fingerprint = "demo:t1" });
             vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Link, Text = "https://learn.microsoft.com/windows/apps/windows-app-sdk/", Fingerprint = "demo:l1" });
-            vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Image, Image = DemoImage(), Fingerprint = "demo:i1" });
+            vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Image, Image = await DemoClipAsync(DemoImage()), Fingerprint = "demo:i1" });
             vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Text, Text = "dotnet build -c Release", Fingerprint = "demo:t2" });
             await Task.Delay(1500);
             vm.EnqueuePill(new PillRequest(PillSource.Device, "WH-1000XM5", "Connected", Icons.Headphone, Badge: "80%"));
@@ -821,6 +833,41 @@ public partial class App : Application
     private DispatcherQueueTimer? _devPerfAll;
     private Window? _progressDebug; // dev: `--progress-debug`
 
+    /// <summary>Dev (`--perf-memory`): the notch at rest, after every page, after ten copied screenshots, and closed again.
+    /// Each "MEM-POINT" is held for a few seconds so the script can read the system's own counters too.</summary>
+    private async Task MemoryRunAsync(MainViewModel? vm)
+    {
+        async Task Point(string name, int settleSeconds)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(settleSeconds));
+            PerfLog.Memory("at " + name);
+            PerfLog.Note("MEM-POINT " + name);
+            await Task.Delay(TimeSpan.FromSeconds(8));
+        }
+        await Point("start", 45);
+        if (vm == null || _args.Contains("start")) { PerfLog.Note("MEM-DONE"); return; } // `--perf-memory start`: at rest only
+        _window!.PinOpen(0);
+        for (int p = 0; p < vm.Pages.Enabled.Count; p++)
+        {
+            vm.PageIndex = p;
+            await Task.Delay(1800);
+            PerfLog.Memory("page " + vm.Pages.Enabled[p]);
+        }
+        await Point("pages", 2);
+        int clip = vm.Pages.Enabled.ToList().IndexOf(PageId.Clipboard);
+        if (clip >= 0) vm.PageIndex = clip;
+        var pixels = new byte[2256 * 1504 * 4]; // one buffer for them all, so the test's own garbage isn't measured
+        for (int i = 0; i < 10; i++)
+        {
+            vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Image, Image = await DemoClipAsync(DemoImage(2256, 1504, seed: i, pixels)), Fingerprint = $"mem:{i}" });
+            await Task.Delay(400);
+        }
+        await Point("images", 5);
+        _window.DevToggle();
+        await Point("closed", 60);
+        PerfLog.Note("MEM-DONE");
+    }
+
     /// <summary>Dev (`--perf-all`): startup time, a quiet idle window, then each animation traced in perf.log.</summary>
     private void StartPerfRun(MainViewModel vm)
     {
@@ -846,6 +893,7 @@ public partial class App : Application
         // The media page's own motions (Phase C blur): the track slide replayed (no media command), and the lyrics layout
         // opened and closed again (two toggles: the saved LyricsPanelOpen ends as it was).
         steps.Add(("Track change (replay)", () => _window?.DevReplayTrackChange(+1)));
+        steps.Add(("-hover", () => _window?.DevHoverLyricsButton())); // as the pointer does on its way to a click
         steps.Add(("Lyrics open", () => vm.Lyrics.TogglePanel()));
         steps.Add(("Lyrics close", () => vm.Lyrics.TogglePanel()));
         int n = vm.Pages.Enabled.Count;
@@ -873,6 +921,12 @@ public partial class App : Application
             steps.Add(("Clipboard hover preview", () => _window?.ShowFirstPreview()));
         }
         steps.Add(("Collapse (open → collapsed)", () => _window?.DevToggle()));
+        // `--perf-all quick`: without the idle and music waits (those are for sampling CPU from outside).
+        if (_args.Contains("quick", StringComparer.OrdinalIgnoreCase)) steps.RemoveAll(s => s.name.Length == 0);
+        // `--perf-all twice`: everything again in the same run, since the first time of each thing includes one-off work.
+        if (_args.Contains("twice", StringComparer.OrdinalIgnoreCase))
+            foreach (var (name, act) in steps.Skip(steps.FindIndex(s => s.name.StartsWith("Expand"))).ToList())
+                steps.Add((name.Length == 0 || "#-!".Contains(name[0]) ? name : name + " (2nd)", act));
         steps.Add(("#DONE", () => { }));
 
         int i = 0;
@@ -967,19 +1021,30 @@ public partial class App : Application
         """;
     }
 
-    /// <summary>A colourful 320×200 gradient for the `--demo` image tile.</summary>
-    private static Windows.Graphics.Imaging.SoftwareBitmap DemoImage()
+    /// <summary>A colourful gradient (320×200 for the `--demo` image tile; <paramref name="seed"/> shifts its colours).</summary>
+    private static Windows.Graphics.Imaging.SoftwareBitmap DemoImage(int w = 320, int h = 200, int seed = 0, byte[]? into = null)
     {
-        const int w = 320, h = 200;
-        var px = new byte[w * h * 4];
+        var px = into ?? new byte[w * h * 4];
         for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
         {
             int i = (y * w + x) * 4;
-            px[i] = (byte)(255 * y / h); px[i + 1] = (byte)(120 + 100 * x / w); px[i + 2] = (byte)(255 - 255 * x / w); px[i + 3] = 255;
+            px[i] = (byte)(255 * y / h + seed * 20); px[i + 1] = (byte)(120 + 100 * x / w); px[i + 2] = (byte)(255 - 255 * x / w); px[i + 3] = 255;
         }
         return Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromBuffer(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(px),
             Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, w, h, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+    }
+
+    /// <summary>Dev: an image as the clipboard would hand it over (a stream, decoded by <see cref="ClipImage"/>).</summary>
+    private static async Task<ClipImage?> DemoClipAsync(Windows.Graphics.Imaging.SoftwareBitmap bitmap)
+    {
+        using var full = bitmap;
+        using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.BmpEncoderId, stream);
+        encoder.SetSoftwareBitmap(full);
+        await encoder.FlushAsync();
+        stream.Seek(0);
+        return await ClipImage.LoadAsync(stream);
     }
 
     private readonly List<object> _devTimers = new();
