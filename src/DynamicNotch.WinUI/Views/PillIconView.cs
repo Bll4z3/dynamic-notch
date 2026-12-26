@@ -259,7 +259,7 @@ public sealed class PillIconView : Grid
 
     // ---- Keyframe helpers (start values apply during the delay; animations off → the final value) ----
     private CompositionEasingFunction Ease(Compositor c) =>
-        c.CreateCubicBezierEasingFunction(new Vector2(0.22f, 0.9f), new Vector2(0.32f, 1f));
+        DynamicNotch.Animation.Ease.Out(c);
 
     private void Scalar(CompositionObject target, string property, int delayMs, int durationMs, params (float at, float value)[] keys)
     {
@@ -267,7 +267,7 @@ public sealed class PillIconView : Grid
         var c = target.Compositor;
         var a = c.CreateScalarKeyFrameAnimation();
         foreach (var (at, value) in keys) a.InsertKeyFrame(at, value, Ease(c));
-        a.Duration = TimeSpan.FromMilliseconds(Math.Max(1, durationMs / Math.Max(0.5, Motion.Speed)));
+        a.Duration = TimeSpan.FromMilliseconds(Math.Max(1, durationMs * Motion.FeelTime / Math.Max(0.5, Motion.Speed)));
         a.DelayTime = TimeSpan.FromMilliseconds(Math.Max(0, delayMs));
         a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
         target.StartAnimation(property, a);
@@ -285,7 +285,7 @@ public sealed class PillIconView : Grid
         var c = target.Compositor;
         var a = c.CreateVector3KeyFrameAnimation();
         foreach (var (at, value) in keys) a.InsertKeyFrame(at, value, Ease(c));
-        a.Duration = TimeSpan.FromMilliseconds(Math.Max(1, durationMs / Math.Max(0.5, Motion.Speed)));
+        a.Duration = TimeSpan.FromMilliseconds(Math.Max(1, durationMs * Motion.FeelTime / Math.Max(0.5, Motion.Speed)));
         a.DelayTime = TimeSpan.FromMilliseconds(Math.Max(0, delayMs));
         a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
         target.StartAnimation(property, a);

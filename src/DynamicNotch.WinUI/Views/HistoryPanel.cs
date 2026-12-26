@@ -201,7 +201,7 @@ public sealed class HistoryPanel : Grid
                 foreach (HistoryItem item in e.NewItems!)
                 {
                     int at = i < 0 ? 0 : i++;
-                    AddRow(item, at, _restoring ? RowArrival.Restore : RowArrival.New, _restoring ? Math.Min(at * Motion.RowStaggerMs, Motion.RowStaggerCapMs) : 0);
+                    AddRow(item, at, _restoring ? RowArrival.Restore : RowArrival.New, _restoring ? (int)(Math.Min(at * Motion.RowStaggerMs, Motion.RowStaggerCapMs) * Motion.StaggerScale) : 0);
                 }
                 break;
             case NotifyCollectionChangedAction.Remove:
@@ -290,7 +290,7 @@ public sealed class HistoryPanel : Grid
         int last = 0;
         for (int k = 0; k < visible.Count; k++)
         {
-            int delay = Math.Min(k * Motion.RowStaggerMs, Motion.RowStaggerCapMs);
+            int delay = (int)(Math.Min(k * Motion.RowStaggerMs, Motion.RowStaggerCapMs) * Motion.StaggerScale);
             last = delay;
             visible[k].IsHitTestVisible = false;
             visible[k].LeaveRight(0, delay / 1000.0);
@@ -445,7 +445,7 @@ public sealed class HistoryPanel : Grid
             var cv = Anim.VisualOf(_check);
             cv.CenterPoint = new Vector3((float)(Theme.IconSmall - 2) / 2, (float)(Theme.IconSmall - 2) / 2, 0);
             cv.StartAnimation("Scale", Anim.Expr(c, "Vector3(Clamp(p.v, 0, 1.3), Clamp(p.v, 0, 1.3), 1)", ("p", set)));
-            cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+            cv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
             Motions.HoverFade(this, _fill);
             Motions.PressScale(this);
             Tapped += (_, e) => { e.Handled = true; Click?.Invoke(); };
@@ -555,6 +555,7 @@ public sealed class HistoryPanel : Grid
             if (!Anim.Enabled) return;
             _y.Snap(-Theme.S2); _o.Snap(0); _s.Snap(Motion.RowLeaveScale);
             _y.SetTarget(0, Motion.RowEnter); _o.SetTarget(1, Motion.FadeIn); _s.SetTarget(1, Motion.RowEnter);
+            Blur();
         }
 
         /// <summary>Undo: the reverse of the clear cascade.</summary>
@@ -563,6 +564,7 @@ public sealed class HistoryPanel : Grid
             if (!Anim.Enabled) return;
             _x.Snap(Motion.RowLeaveDistance); _o.Snap(0); _s.Snap(Motion.RowLeaveScale);
             _x.SetTarget(0, Motion.RowEnter, delay); _o.SetTarget(1, Motion.FadeIn, delay); _s.SetTarget(1, Motion.RowEnter, delay);
+            Blur();
         }
 
         /// <summary>Slides right, fades and shrinks. Returns roughly how long it takes (s).</summary>
@@ -573,8 +575,13 @@ public sealed class HistoryPanel : Grid
             if (fling > 0) _x.Impulse(fling);
             _o.SetTarget(0, Motion.RowLeave, delay);
             _s.SetTarget(Motion.RowLeaveScale, Motion.RowLeave, delay);
+            Blur();
             return delay + _o.Model.RemainingDuration;
         }
+
+        /// <summary>Motion blur (docs/BLUR-PLAN.md Phase D): a pool layer on the row while it fades in or out (a Between on
+        /// its Opacity, after any cascade delay). Never while it is dragged: the drag only snaps. Reads the fade spring.</summary>
+        private void Blur() => ItemBlur.Follow(this, _o, BlurTerms.Row("e.Opacity"), BlurTuning.Item, Theme.CornerRadiusSmall);
 
         public void SpringUpFrom(double gap)
         {

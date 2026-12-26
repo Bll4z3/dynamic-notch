@@ -100,6 +100,9 @@ public sealed class PreviewCard : Grid
         _show = new CompSpring(p, "s", Motion.PreviewPop, 0);
         _x = new CompSpring(p, "x", Motion.PreviewFollow, 0, precision: 50);
         _y = new CompSpring(p, "y", Motion.PreviewFollow, 0, precision: 50);
+        // Motion blur (docs/BLUR-PLAN.md Phase D): a pool layer on the card while it pops in or out (never while it only
+        // follows the cursor). Reads the show spring.
+        _show.Changed += () => ItemBlur.Follow(_card, _show, BlurTerms.Item("p.s"), BlurTuning.Item, Theme.CornerRadiusSmall, ("p", p)); // blur
         v.StartAnimation("Translation", Anim.Expr(c, "Vector3(p.x, p.y, 0)", ("p", p)));
         v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.s, 0, 1)", ("p", p)));
         string s = $"({Anim.F(Motion.PreviewStartScale)} + (1 - {Anim.F(Motion.PreviewStartScale)}) * Clamp(p.s, 0, 1.2))";
@@ -132,14 +135,14 @@ public sealed class PreviewCard : Grid
         Collapse();
         switch (item.Content.Kind)
         {
-            case ClipKind.Image when item.Image is { PixelWidth: > 0, PixelHeight: > 0 } img:
+            case ClipKind.Image when item.Content.Image is { PixelWidth: > 0, PixelHeight: > 0 } img:
                 // Fit inside the max preview box, keeping the aspect, so the whole picture shows.
                 double s = Math.Min(Theme.PreviewImageMaxWidth / img.PixelWidth, Theme.PreviewImageMaxHeight / img.PixelHeight);
                 s = Math.Min(s, 2.0); // don't blow tiny images up past 2x
                 _imageBox.Width = Math.Max(1, img.PixelWidth * s);
                 _imageBox.Height = Math.Max(1, img.PixelHeight * s);
                 _imageFrame.Visibility = Visibility.Visible;
-                _imageFill.ImageSource = await ImageLoader.ToSourceAsync(img);
+                _imageFill.ImageSource = await ImageLoader.ToSourceAsync(img.Preview);
                 break;
             case ClipKind.Link:
                 _linkText.Text = Cap(item.Content.Text ?? "");

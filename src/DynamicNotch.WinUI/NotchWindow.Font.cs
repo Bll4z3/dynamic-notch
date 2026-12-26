@@ -16,7 +16,7 @@ public sealed partial class NotchWindow
             var v = Anim.VisualOf(ContentRoot);
             var (spring, set) = Motions.Value(v.Compositor, Motion.FadeIn, 1);
             _fontFade = spring;
-            v.StartAnimation("Opacity", Anim.Expr(v.Compositor, "Clamp(p.v, 0, 1)", ("p", set)));
+            v.StartAnimation("Opacity", Anim.Expr(v.Compositor, Anim.Fade("p.v"), ("p", set)));
         }
         FontService.Refresh(Root, previousSources);
         if (!Anim.Enabled) return;

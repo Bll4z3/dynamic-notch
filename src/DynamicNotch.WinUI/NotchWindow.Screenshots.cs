@@ -59,7 +59,7 @@ public sealed partial class NotchWindow
         if (placement == Placement.Page)
         {
             if (!Vm.GoTo(PageId.Screenshots)) return;
-            _page.SetTarget(Vm.PageIndex, Motion.Page);
+            _page.SetTarget(Vm.PageIndex, Views.PageMotion.PagerSpring);
         }
         else if (placement == Placement.Icon) _frame.Popup.Open(PageId.Screenshots);
         else return;

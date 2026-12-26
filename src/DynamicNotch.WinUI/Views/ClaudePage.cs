@@ -193,6 +193,9 @@ public sealed class ClaudePage : UserControl
         _cards.Children.Add(_mascots);
         Grid.SetRow(_cards, 2);
         _root.Children.Add(_cards);
+        // The pager's motion blur leaves the Agents panel sharp: tell it when the panel's spot changes.
+        _mascots.SizeChanged += (_, _) => CheckMascotBounds();
+        SizeChanged += (_, _) => CheckMascotBounds();
 
         // ---- Off / no sessions ----
         _off.Style = PhonePage.StyleOf("CaptionText");
@@ -229,7 +232,7 @@ public sealed class ClaudePage : UserControl
         // Rows past the cap arrive with the last staggered one.
         foreach (var child in _taskRows.Children)
             if (child is ClaudeRow { Tag: not "leaving" } row)
-                row.Enter(first + Math.Min(i++, ClaudeMotion.EntranceRowCap) * ClaudeMotion.EntranceRowStep, fromHidden: true);
+                row.Enter(first + Math.Min(i++, ClaudeMotion.EntranceRowCap) * ClaudeMotion.EntranceRowStep * Motion.StaggerScale, fromHidden: true);
         if (_laneShown) StretchLane(first);
     }
 
@@ -252,6 +255,7 @@ public sealed class ClaudePage : UserControl
             : "No Claude Code sessions open. Start one and it shows up here";
         _off.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
         foreach (var el in new UIElement[] { _top, _activity, _cards }) el.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        CheckMascotBounds();
 
         UpdateTabs(sessions, s, animate);
         if (s == null)
@@ -483,7 +487,7 @@ public sealed class ClaudePage : UserControl
                 _taskViews[item.Key] = row;
                 _taskRows.Children.Insert(Math.Min(LiveIndex(_taskRows, i), _taskRows.Children.Count), row);
                 row.Apply(item, animate: false);
-                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
+                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0 * Motion.StaggerScale);
                 else row.Show();
             }
             else
@@ -605,7 +609,7 @@ public sealed class ClaudePage : UserControl
     public bool InStrip
     {
         get => _inStrip;
-        set { if (_inStrip == value) return; _inStrip = value; _vm.InPopup = !value; }
+        set { if (_inStrip == value) return; _inStrip = value; _vm.InPopup = !value; CheckMascotBounds(); }
     }
     private bool _inStrip = true;
 
@@ -614,6 +618,32 @@ public sealed class ClaudePage : UserControl
 
     /// <summary>Raised when <see cref="TargetExtraHeight"/> changes (the window resizes the notch).</summary>
     public event Action? TargetExtraChanged;
+
+    /// <summary>
+    /// Where the Agents panel (mascots) sits in the page, at rest (layout offsets, no compositor transforms), or null when
+    /// it isn't showing or the page is in the header pop-up. Only its left, top and width are kept up to date: the motion
+    /// blur leaves everything from there down sharp, so the panel's own growing height doesn't matter.
+    /// </summary>
+    public Windows.Foundation.Rect? MascotBounds { get; private set; }
+
+    /// <summary>Raised when <see cref="MascotBounds"/> changes.</summary>
+    public event Action? MascotBoundsChanged;
+
+    private void CheckMascotBounds()
+    {
+        Windows.Foundation.Rect? r = null;
+        if (_inStrip && _mascotsShown && _mascots.Visibility == Visibility.Visible && _cards.Visibility == Visibility.Visible && _mascots.ActualWidth > 0)
+        {
+            var o = _root.ActualOffset + _cards.ActualOffset + _mascots.ActualOffset;
+            r = new Windows.Foundation.Rect(o.X, o.Y, _mascots.ActualWidth, Math.Max(1, _mascots.ActualHeight));
+        }
+        bool same = r is { } a && MascotBounds is { } b
+            ? Math.Abs(a.X - b.X) < 0.5 && Math.Abs(a.Y - b.Y) < 0.5 && Math.Abs(a.Width - b.Width) < 0.5
+            : r == null && MascotBounds == null;
+        if (same) return;
+        MascotBounds = r;
+        MascotBoundsChanged?.Invoke();
+    }
 
     private void UpdatePageHeight()
     {
@@ -634,6 +664,7 @@ public sealed class ClaudePage : UserControl
             else _mascots.SetLive(false);
             UpdatePageHeight();
             TargetExtraChanged?.Invoke();
+            CheckMascotBounds();
         }
         if (!on) { UpdateAgents(s, animate); return; }
         _mascots.SleepAfter = _vm.MascotSleepAfter;
@@ -662,7 +693,7 @@ public sealed class ClaudePage : UserControl
                 row = new AgentRow();
                 _agentViews[a.Id] = row;
                 _agentRows.Children.Add(row);
-                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0);
+                if (animate) row.Enter(Math.Min(arriving++ * ClaudeMotion.RowStaggerMs, ClaudeMotion.RowStaggerCapMs) / 1000.0 * Motion.StaggerScale);
                 else row.Show();
             }
             row.Apply(a, animate);
@@ -1133,8 +1164,8 @@ public sealed class ClaudeRing : Grid
         _value = fraction;
         if (!animate || ClaudeMotion.Plain) { _arc.StopAnimation("TrimEnd"); _arc.TrimEnd = (float)fraction; return; }
         var a = _arc.Compositor.CreateScalarKeyFrameAnimation();
-        a.InsertKeyFrame(1, (float)fraction, _arc.Compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.3f, 1f)));
-        a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.RingFillMs);
+        a.InsertKeyFrame(1, (float)fraction, Ease.Out(_arc.Compositor));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ClaudeMotion.RingFillMs));
         _arc.StartAnimation("TrimEnd", a);
     }
 
@@ -1167,8 +1198,8 @@ public sealed class ClaudeRing : Grid
         if (ClaudeMotion.Plain) { _brush.StopAnimation("Color"); _brush.Color = color; return; }
         var c = _brush.Compositor;
         var a = c.CreateColorKeyFrameAnimation();
-        a.InsertKeyFrame(1, color, c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1)));
-        a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs);
+        a.InsertKeyFrame(1, color, Ease.Out(c));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ClaudeMotion.ColorMs));
         _brush.StartAnimation("Color", a);
     }
 

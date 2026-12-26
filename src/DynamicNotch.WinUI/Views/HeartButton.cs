@@ -101,7 +101,7 @@ public sealed class HeartButton : Grid
     private void Burst()
     {
         _burst.Children.RemoveAll();
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.15f, 0.8f), new Vector2(0.3f, 1f));
+        var ease = Ease.Out(_c);
         for (int i = 0; i < 8; i++)
         {
             double a = i * Math.PI / 4 + Math.PI / 8;
@@ -120,16 +120,16 @@ public sealed class HeartButton : Grid
             var move = _c.CreateVector3KeyFrameAnimation();
             move.InsertKeyFrame(0, new Vector3(-dot / 2, -dot / 2, 0));
             move.InsertKeyFrame(1, new Vector3((float)(Math.Cos(a) * r) - dot / 2, (float)(Math.Sin(a) * r) - dot / 2, 0), ease);
-            move.Duration = TimeSpan.FromMilliseconds(460);
+            move.Duration = TimeSpan.FromMilliseconds(Motion.Ms(460));
             var fade = _c.CreateScalarKeyFrameAnimation();
             fade.InsertKeyFrame(0, 1);
             fade.InsertKeyFrame(0.6f, 1);
             fade.InsertKeyFrame(1, 0);
-            fade.Duration = TimeSpan.FromMilliseconds(460);
+            fade.Duration = TimeSpan.FromMilliseconds(Motion.Ms(460));
             var shrink = _c.CreateVector3KeyFrameAnimation();
             shrink.InsertKeyFrame(0, new Vector3(1.2f, 1.2f, 1));
             shrink.InsertKeyFrame(1, new Vector3(0.2f, 0.2f, 1), ease);
-            shrink.Duration = TimeSpan.FromMilliseconds(460);
+            shrink.Duration = TimeSpan.FromMilliseconds(Motion.Ms(460));
             shape.StartAnimation("Offset", move);
             shape.StartAnimation("Opacity", fade);
             shape.StartAnimation("Scale", shrink);

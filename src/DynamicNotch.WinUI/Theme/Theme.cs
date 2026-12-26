@@ -133,7 +133,9 @@ public static class Theme
     /// <summary>Space between the battery ring and the Claude usage rings on the closed notch (and between those rings).</summary>
     public const double UsageRingGap = 5;
     public const double HeaderRingSize = 20, HeaderRingThickness = 2.5; // the closed ring scaled up (16 / 2): the open/close flight hands over invisibly
-    public const double DeviceRingSize = 26, DeviceRingThickness = 1.75;
+    // Connected devices (bottom right of the open notch): the ring style, and the pill style (a circle with the glyph,
+    // widening on hover to show the %).
+    public const double DeviceRingSize = 20, DeviceRingThickness = 1.5, DevicePillSize = 16;
     public const double RingNumberFontSize = 7.5;
 
     // ---- Music page --------------------------------------------------------------------------

@@ -30,6 +30,7 @@ public sealed partial class NotchWindow
     {
         _askOv = new CompSpring(_shape.Props, "AskOv", Motion.HeaderPopupOpen, 0);
         _palOv = new CompSpring(_shape.Props, "PalOv", Motion.HeaderPopupOpen, 0);
+        _frame.BindOverlayBlur(_askOv, _palOv); // blur: the overlay blur reads these springs (never drives them)
         _frame.OverlayRequested += o => { _overlayFromHotkey = false; SetOverlay(o); };
         _frame.FeatureRequested += id => OpenFeature(id, toggle: true);
         var pal = _frame.Palette;
@@ -62,13 +63,12 @@ public sealed partial class NotchWindow
         {
             case NotchOverlay.Ask:
                 Pin();
-                TakeFocus();
-                _frame.Ask.FocusInput();
+                TakeFocusAfterFrame(() => Vm.Overlay == NotchOverlay.Ask, _frame.Ask.FocusInput);
                 break;
             case NotchOverlay.Palette:
                 Pin();
-                TakeFocus();
-                _frame.Palette.Reset();
+                _frame.Palette.Reset(focus: false);
+                TakeFocusAfterFrame(() => Vm.Overlay == NotchOverlay.Palette, _frame.Palette.FocusInput);
                 break;
             default:
                 _frame.Preview.SetShown(false);
@@ -94,7 +94,7 @@ public sealed partial class NotchWindow
         {
             if (Vm.Overlay != NotchOverlay.None) SetOverlay(NotchOverlay.None);
             _frame.Popup.CloseAll();
-            if (Vm.GoTo(id)) _page.SetTarget(Vm.PageIndex, Motion.Page);
+            if (Vm.GoTo(id)) _page.SetTarget(Vm.PageIndex, Views.PageMotion.PagerSpring);
             _overlayFromHotkey = fromHotkey && !wasOpen;
             Pin();
             if (id == PageId.Ask) { TakeFocus(); _frame.Ask.FocusInput(); }

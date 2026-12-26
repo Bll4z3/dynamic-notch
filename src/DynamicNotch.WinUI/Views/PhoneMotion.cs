@@ -60,9 +60,5 @@ public static class PhoneMotion
     public static bool Plain => Motion.LowPower || !Anim.Enabled;
 
     /// <summary>A duration in ms, scaled like the springs by the animation style and speed settings.</summary>
-    public static TimeSpan Ms(double ms)
-    {
-        double feel = Motion.Feel switch { "snappy" => 0.72, "bouncy" => 0.95, "calm" => 1.35, "reduced" => 0.6, _ => 1 };
-        return TimeSpan.FromMilliseconds(Math.Max(1, ms * feel / (Motion.Speed * Motion.DevSlowdown)));
-    }
+    public static TimeSpan Ms(double ms) => TimeSpan.FromMilliseconds(Motion.Ms(ms));
 }

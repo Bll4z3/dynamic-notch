@@ -22,6 +22,8 @@ public static class PerfLog
     private static string _name = "";
     private static bool _active, _framed, _hooked;
     private static double _lastFrame;
+    private static long _jitCount;
+    private static TimeSpan _jitTime;
 
     public static void Begin(string name)
     {
@@ -34,7 +36,10 @@ public static class PerfLog
         _framed = false;
         _lastFrame = 0;
         _active = true;
+        _jitCount = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true);
+        _jitTime = System.Runtime.JitInfo.GetCompilationTime(currentThread: true);
         Clock.Restart();
+        Marks.Add(($"began {DateTime.Now:HH:mm:ss.fff}", 0)); // lines the trace up with a profiler's
         if (!_hooked) { CompositionTarget.Rendering += OnFrame; _hooked = true; }
     }
 
@@ -77,6 +82,8 @@ public static class PerfLog
     {
         if (!Enabled || !_active) return;
         _active = false;
+        long jitted = System.Runtime.JitInfo.GetCompiledMethodCount(currentThread: true) - _jitCount;
+        double jitMs = (System.Runtime.JitInfo.GetCompilationTime(currentThread: true) - _jitTime).TotalMilliseconds;
         if (_hooked) { CompositionTarget.Rendering -= OnFrame; _hooked = false; }
         var lines = new List<string> { $"[{DateTime.Now:HH:mm:ss}] {_name}" };
         foreach (var (label, ms) in Marks.OrderBy(m => m.ms)) lines.Add($"  {ms,8:0.0} ms  {label}");
@@ -87,8 +94,33 @@ public static class PerfLog
             int dropped = Gaps.Count(g => g > 25);
             lines.Add($"  frames: {Gaps.Count + 1}, mean {Gaps.Average():0.0} ms, p95 {p95:0.0} ms, max {sorted[^1]:0.0} ms, >25 ms: {dropped}");
         }
+        lines.Add(FormattableString.Invariant($"  compiled on this thread meanwhile: {jitted} methods, {jitMs:0.0} ms"));
         Write(lines);
     }
+
+    /// <summary>The process's private memory now, as a note ("MEM label: private N MB, C# heap N MB"); for `--perf-memory`.</summary>
+    public static void Memory(string label)
+    {
+        if (!Enabled) return;
+        using var p = Process.GetCurrentProcess();
+        Note(FormattableString.Invariant($"MEM {label}: private {p.PrivateMemorySize64 / 1048576.0:0.0} MB, C# heap {GC.GetTotalMemory(false) / 1048576.0:0.0} MB"));
+    }
+
+    /// <summary>Notes every jump of 3 MB or more in private memory for <paramref name="seconds"/> (checked off the UI thread).</summary>
+    public static void MemoryTimeline(int seconds) => _ = Task.Run(async () =>
+    {
+        using var p = Process.GetCurrentProcess();
+        double last = 0;
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            p.Refresh();
+            double now = p.PrivateMemorySize64 / 1048576.0;
+            if (Math.Abs(now - last) >= 3) Note(FormattableString.Invariant($"MEM +{clock.Elapsed.TotalSeconds:0.00}s: private {now:0.0} MB ({now - last:+0.0;-0.0})"));
+            if (Math.Abs(now - last) >= 3) last = now;
+            await Task.Delay(50);
+        }
+    });
 
     /// <summary>A one-line note in perf.log (startup time, phase markers).</summary>
     public static void Note(string text)

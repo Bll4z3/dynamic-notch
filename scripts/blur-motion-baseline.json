@@ -1,0 +1,14 @@
+﻿{
+    "commit":  "37ddca3e8a0d9320abda2500612f34c0491a8c1a",
+    "recorded":  "2026-12-17T14:54:00",
+    "files":  {
+                  "src/DynamicNotch.WinUI/Theme/Motion.cs":  "F3449331695D869FBBBCBF0A372C9BFC6435544D9347F45ECE6B6E5965F7B725",
+                  "src/DynamicNotch.WinUI/Views/ClaudeMotion.cs":  "C2748CE3E7E0577B56E096B6BF4A85983FC41EFA7AD32FD78D71CE8A2BE90FCE",
+                  "src/DynamicNotch.WinUI/Views/PhoneMotion.cs":  "9EDBE3F53248DAC6DB015D68BD2D75729FBCA8C705ABC87B0F2665B77081ADD1",
+                  "src/DynamicNotch.WinUI/Views/Mascot/MascotMotion.cs":  "A374D59DDCA110DFE13819D33AEF6D43A6D94DDEE907E9734B54B1D47EBEA672",
+                  "src/DynamicNotch.WinUI/Animation/CompSpring.cs":  "372AD552C4D0612BD6A120B143411CBF5A2454544A7B0A7FE01F33AA6F1936DB",
+                  "src/DynamicNotch.WinUI/Animation/SpringModel.cs":  "1FB5B8EEC67456FB3F3B80BC253D31BCD02BE053BA3107F76AB27B310D84FB8F",
+                  "src/DynamicNotch.WinUI/Animation/Motions.cs":  "E1B675A859EF482B4DCCB9E00A8D5CDB058CC49FF534BF5B673385AE7DC9CDBF",
+                  "src/DynamicNotch.WinUI/Animation/Anim.cs":  "4DCA372F0E87722B302D386341874ADE9EEEE8F58C4E03C9A8ECBC0BE351BBA4"
+              }
+}

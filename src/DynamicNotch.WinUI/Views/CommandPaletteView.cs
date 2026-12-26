@@ -272,7 +272,7 @@ public sealed class CommandPaletteView : UserControl
         for (int i = 0; i < results.Count; i++)
         {
             bool isNew = !oldTitles.Contains(results[i].Title);
-            _rowViews[i].Bind(results[i], isNew ? entering++ * Motion.PaletteRowStagger : -1);
+            _rowViews[i].Bind(results[i], isNew ? entering++ * Motion.PaletteRowStagger * Motion.StaggerScale : -1);
         }
         bool none = results.Count == 0;
         bool typed = _vm.Query.Trim().Length > 0;
@@ -641,15 +641,15 @@ internal sealed class PaletteGlow
         _level.Snap(Math.Min(1, _level.Value + 0.12));
         _level.SetTarget(BaseLevel, Motion.PaletteGlow);
         _ripple.Offset = new Vector3((float)x - 60, -24, 0);
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.8f), new Vector2(0.3f, 1f));
+        var ease = Ease.Out(_c);
         var s = _c.CreateVector3KeyFrameAnimation();
         s.InsertKeyFrame(0, new Vector3(0.35f, 0.5f, 1));
         s.InsertKeyFrame(1, new Vector3(1.5f, 1.1f, 1), ease);
-        s.Duration = TimeSpan.FromMilliseconds(420);
+        s.Duration = TimeSpan.FromMilliseconds(Motion.Ms(420));
         var o = _c.CreateScalarKeyFrameAnimation();
         o.InsertKeyFrame(0, 0.7f);
         o.InsertKeyFrame(1, 0, ease);
-        o.Duration = TimeSpan.FromMilliseconds(420);
+        o.Duration = TimeSpan.FromMilliseconds(Motion.Ms(420));
         _ripple.StartAnimation("Scale", s);
         _ripple.StartAnimation("Opacity", o);
     }
@@ -686,7 +686,7 @@ internal sealed class PaletteGlow
         f.InsertKeyFrame(0.5f, 0.8f);
         f.InsertKeyFrame(0.75f, 0.5f);
         f.InsertKeyFrame(1, 1);
-        f.Duration = TimeSpan.FromMilliseconds(460);
+        f.Duration = TimeSpan.FromMilliseconds(Motion.Ms(460));
         _p.StartAnimation("F", f);
     }
 
@@ -696,8 +696,8 @@ internal sealed class PaletteGlow
         _p.InsertScalar("SA", (float)strength);
         var a = _c.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(0, reverse ? 1 : 0);
-        a.InsertKeyFrame(1, reverse ? 0 : 1, _c.CreateCubicBezierEasingFunction(new Vector2(0.3f, 0.1f), new Vector2(0.3f, 1f)));
-        a.Duration = TimeSpan.FromMilliseconds(ms);
+        a.InsertKeyFrame(1, reverse ? 0 : 1, Ease.Standard(_c));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ms));
         _p.StartAnimation("S", a);
     }
 }

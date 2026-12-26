@@ -29,9 +29,12 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <AssemblyName>DynamicNotch</AssemblyName>
     <RootNamespace>DynamicNotch</RootNamespace>
-    <Version>2.13.0</Version>
+    <Version>2.14.1</Version>
     <!-- Program.cs owns Main (single-instance check before XAML starts). -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- Releases are compiled ahead of time: otherwise .NET compiles each thing the first time it runs, on the UI thread, in
+         the middle of the first open (docs/OPTIMISATION.md). -->
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
   </PropertyGroup>
 
   <ItemGroup>
@@ -63,6 +66,15 @@
     <Content Include="Assets\Fonts\*.ttf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Assets\Fonts\*-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- ...but only what runs while the notch animates: the rest would add 40 MB to the install for nothing you would notice. -->
+  <Target Name="TrimReadyToRun" BeforeTargets="PrepareReadyToRunFiles;_PrepareForReadyToRunCompilation">
+    <ItemGroup>
+      <_NotchReadyToRun Include="DynamicNotch.dll;Microsoft.WinUI.dll;Microsoft.InteractiveExperiences.Projection.dll;Microsoft.Graphics.Canvas.Interop.dll;WinRT.Runtime.dll" />
+      <_NotchNotReadyToRun Include="@(ResolvedFileToPublish->'%(Filename)%(Extension)')" Exclude="@(_NotchReadyToRun)" />
+      <PublishReadyToRunExclude Include="@(_NotchNotReadyToRun)" />
+    </ItemGroup>
+  </Target>
 
   <!-- With package identity (the setup's identity package, or an MSIX) WinUI reads the app's XAML resources from
        resources.pri; without it, from DynamicNotch.pri. Ship both, so a copy that gains identity doesn't hang or crash at

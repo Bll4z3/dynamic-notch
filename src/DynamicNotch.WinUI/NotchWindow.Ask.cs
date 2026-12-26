@@ -116,6 +116,21 @@ public sealed partial class NotchWindow
     }
 
     // ---- Focus ownership ---------------------------------------------------------------------------
+    /// <summary>
+    /// Takes focus for what is opening, once the first frame of its animation has gone out: Windows can hold the UI thread
+    /// while it hands focus over (over half a second the first time), and the animation would otherwise wait for it.
+    /// </summary>
+    private void TakeFocusAfterFrame(Func<bool> stillWanted, Action focus)
+    {
+        EventHandler<object>? once = null;
+        once = (_, _) =>
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= once;
+            Ui.Post(() => { if (stillWanted()) { TakeFocus(); focus(); } }, Microsoft.UI.Dispatching.DispatcherQueuePriority.Low);
+        };
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += once;
+    }
+
     /// <summary>Take keyboard focus (only on a deliberate invoke), remembering who had it.</summary>
     private void TakeFocus()
     {

@@ -489,7 +489,7 @@ internal sealed class GeneralTabView : Grid
             var (open, set) = Motions.Value(c, Motion.Pop, 0);
             _open = open;
             var cv = Anim.VisualOf(_card, translation: true);
-            cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+            cv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
             cv.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * -6, 0)", ("p", set)));
             cv.StartAnimation("Scale", Anim.Expr(c, "Vector3(1, 0.96 + 0.04 * p.v, 1)", ("p", set)));
             Refresh();

@@ -32,6 +32,7 @@ public sealed class Popover : Grid
     private readonly VectorIcon _icon = new();
     private readonly TextBlock _title = new(), _caption = new();
     private readonly CompSpring _open;
+    private readonly BlurLayer _blur;
     private SpriteVisual? _caster;
 
     public Popover(string icon, string title)
@@ -103,7 +104,7 @@ public sealed class Popover : Grid
         string s = $"({Anim.F(Motion.PopoverStartScale)} + (1 - {Anim.F(Motion.PopoverStartScale)}) * p.v)";
         cv.StartAnimation("Scale", Anim.Expr(c, $"Vector3({s}, {s}, 1)", ("p", set)));
         cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v * 1.8, 0, 1)", ("p", set)));
-        Anim.VisualOf(_dim).StartAnimation("Opacity", Anim.Expr(c, $"Clamp(p.v, 0, 1) * {Anim.F(Theme.PopoverDimOpacity)}", ("p", set)));
+        Anim.VisualOf(_dim).StartAnimation("Opacity", Anim.Expr(c, $"{Anim.Fade("p.v")} * {Anim.F(Theme.PopoverDimOpacity)}", ("p", set)));
         // The shadow (a Win2D-rendered surface) is built off the start-up path: a moment after load, or on first open.
         _shadowSet = set;
         Loaded += (_, _) => DispatcherQueue.GetForCurrentThread().CreateTimer().Also(t => { t.IsRepeating = false; t.Interval = TimeSpan.FromSeconds(2.5); t.Tick += (_, _) => { t.Stop(); EnsureShadow(); }; t.Start(); });
@@ -112,7 +113,17 @@ public sealed class Popover : Grid
             var size = new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height);
             if (_caster != null) SoftShadow.Layout(_caster, size);
             _shadowHost.Width = e.NewSize.Width;
+            _blur.SetBounds(Vector3.Zero, size); // blur
+            _blur.ClipRounded(Vector2.Zero, size, (float)Theme.CornerRadiusSmall); // blur
         };
+        // Motion blur (docs/BLUR-PLAN.md Phase A): a layer riding on the card (its child visual: it scales and fades with
+        // it from the tile), blurred while it springs open or closed, sharp once open. Only reads the open spring.
+        _blur = new BlurLayer(c, "popover");
+        var blurHost = c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_card, blurHost);
+        _blur.Attach(blurHost);
+        _blur.Drive(BlurExpr.Appear("p.v"), BlurTuning.Popover, ("p", set));
+        _blur.Follow(_open);
         KeyDown += (_, e) => { if (e.Key == VirtualKey.Escape && IsOpen) { Close(); e.Handled = true; } };
     }
 
@@ -194,7 +205,7 @@ public sealed class Popover : Grid
         _shadowHost.HorizontalAlignment = HorizontalAlignment.Right;
         _shadowHost.IsHitTestVisible = false;
         _caster = SoftShadow.Create(c, Theme.CornerRadiusSmall, Theme.PopoverShadowBlur, 1, Theme.PopoverShadowOffsetY);
-        _caster.StartAnimation("Opacity", Anim.Expr(c, $"Clamp(p.v, 0, 1) * {Anim.F(Theme.PopoverShadowOpacity)}", ("p", set)));
+        _caster.StartAnimation("Opacity", Anim.Expr(c, $"{Anim.Fade("p.v")} * {Anim.F(Theme.PopoverShadowOpacity)}", ("p", set)));
         ElementCompositionPreview.SetElementChildVisual(_shadowHost, _caster);
         // The shadow follows the card's open motion.
         var sv = ElementCompositionPreview.GetElementVisual(_shadowHost);

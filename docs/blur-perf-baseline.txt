@@ -1,0 +1,22 @@
+﻿# Phase 1 perf baseline (an A/A run): no blur layer was drawn in either mode, so every difference below is
+# run-to-run noise. It set the gap tolerance in scripts/blur-perf.ps1. Later phases are judged by the same rule:
+# median p95 no more than 1 ms worse, and no more than 2 extra gaps over 34 ms per run.
+Motion blur perf A/B  2026-12-10T23:08:47  exe=src\DynamicNotch.WinUI\bin\x64\Debug\net8.0-windows10.0.19041.0\win-x64\DynamicNotch.exe  repeat=2  extra=
+[off] GPU 3D app 4.1% (max 17.9%) | dwm 2.1% (max 8.3%) | blur layers shown: 0
+[strong] GPU 3D app 3.4% (max 17.9%) | dwm 1.7% (max 8.1%) | blur layers shown: 0
+
+Trace (median p95 ms / gaps >34 ms, all runs)              off          strong
+Expand (collapsed → open)                           17.3 / 3        17.2 / 3
+Page switch Music → Clipboard                       17.1 / 0        18.0 / 3
+Page switch Clipboard → Screenshots                 17.2 / 0        17.5 / 0
+Page switch Screenshots → Phone                     17.2 / 0        17.5 / 3
+Page switch Phone → Claude                          17.5 / 1        17.1 / 0
+Quick actions pop-up                                17.3 / 2        17.2 / 1
+Bluetooth popup                                     17.1 / 0        17.1 / 0
+Wi-Fi popup                                         17.3 / 2        17.3 / 1
+Notifications pop-up                                17.4 / 3        17.3 / 0
+Page switch → Clipboard                             17.2 / 0        17.1 / 0
+Clipboard hover preview                             17.1 / 0        17.3 / 2
+Collapse (open → collapsed)                         17.1 / 2        17.5 / 1
+
+RESULT: PASS (current rule). The first rule (one extra gap per run) flagged two rows: noise, since nothing blurred.

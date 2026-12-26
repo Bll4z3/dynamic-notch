@@ -117,9 +117,9 @@ public static class NavigatorTuning
     public const double PillPressShrink = 0.08;
     public static readonly SpringPreset PillPress = SpringPreset.FromResponse(0.2, 0.9);
     public static readonly SpringPreset PillRelease = SpringPreset.FromResponse(0.38, 0.5);
-    /// <summary>A soft light blooms under the finger / pointer: grows while held, spreads and fades on release.</summary>
-    public const double BloomSize = 30;
-    public const float BloomPeakOpacity = 0.16f, BloomHeldScale = 0.95f, BloomStartScale = 0.5f, BloomReleaseScale = 1.3f;
+    /// <summary>A soft light fades in over the whole pill while held and fades out on release. It's the pill's own size and
+    /// shape; held, it undoes the button's squash so it still matches the pill under it.</summary>
+    public const float BloomPeakOpacity = 0.16f, BloomHeldScale = (float)((1 - PillPressShrink) / PressScale);
     public const double BloomInMs = 160, BloomOutMs = 420;
 
     // ---- Badge --------------------------------------------------------------------------------------------

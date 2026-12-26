@@ -15,7 +15,7 @@ public partial class App : Application
     private TrayService? _tray;
     private NotchWindow? _window;
     private DispatcherQueueTimer? _devCycle; // held: an unreferenced timer is collected and stops
-    private DispatcherQueueTimer? _devOpen, _devSpotify, _devMedia;
+    private DispatcherQueueTimer? _devOpen, _devSpotify, _devMedia, _devTrack, _devPages, _devClip, _devShelf;
     private SpotifyUpNext? _upNext;
     private DispatcherQueueTimer? _devPreview, _devPerf;
     private DispatcherQueueTimer? _devAsk;
@@ -66,11 +66,25 @@ public partial class App : Application
     protected override async void OnLaunched(LaunchActivatedEventArgs launchArgs)
     {
         Ui.Initialize();
+        bool memoryRun = _args.Contains("--perf-memory", StringComparer.OrdinalIgnoreCase);
+        if (memoryRun) { PerfLog.Enabled = true; PerfLog.MemoryTimeline(50); } // before anything is built, so the start-up steps are in the log too
+        // Dev: `--perf-memory empty`: one blank window and nothing else, the least this kind of app can use.
+        if (memoryRun && _args.Contains("empty")) { _lab = new Window { Content = new Microsoft.UI.Xaml.Controls.Grid() }; _lab.Activate(); _ = MemoryRunAsync(null); return; }
         Theme.Initialize();
         // Dev: `--anim-slow 0.25` (or 0.1) slows every animation down to check it frame by frame.
         int slowAt = Array.FindIndex(_args, a => a.Equals("--anim-slow", StringComparison.OrdinalIgnoreCase));
         if (slowAt >= 0 && slowAt + 1 < _args.Length && double.TryParse(_args[slowAt + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var slow))
             Design.Motion.DevSlowdown = Math.Clamp(slow, 0.02, 1);
+        // Dev: `--blur off|subtle|standard|strong` overrides the Blur effects setting for this run (never saved; for
+        // A/B perf runs, since dev builds share the real settings.json); `--blur-debug` tints live blur layers and logs
+        // each show / hide to logs\blur.log.
+        int blurAt = Array.FindIndex(_args, a => a.Equals("--blur", StringComparison.OrdinalIgnoreCase));
+        string? blurMode = blurAt >= 0 && blurAt + 1 < _args.Length ? _args[blurAt + 1].ToLowerInvariant() : null;
+        if (blurMode is "off" or "subtle" or "standard" or "strong") MotionBlur.DevOverride = blurMode;
+        MotionBlur.Debug = _args.Contains("--blur-debug", StringComparer.OrdinalIgnoreCase);
+        // Dev: `--pages depth|slide|smooth` overrides Settings ▸ Customisation ▸ Motion ▸ Page change for this run (never saved).
+        int pagesAt = Array.FindIndex(_args, a => a.Equals("--pages", StringComparison.OrdinalIgnoreCase));
+        if (pagesAt >= 0 && pagesAt + 1 < _args.Length) Views.PageMotion.DevOverride = Views.PageMotion.Parse(_args[pagesAt + 1].ToLowerInvariant());
         var settings = new SettingsService();
         settings.Load();
         // The chosen UI font goes into Theme before any style or view is built.
@@ -81,6 +95,7 @@ public partial class App : Application
         theme.ApplySaved();
         Styles.Register(Resources);
         Anim.RefreshSystemSetting();
+        MotionBlur.Refresh();
 
         // Dev: `--mascot-lab [tour|stress|three]` opens the mascot lab alone (no notch, no tray; see MascotLabWindow).
         if (_args.Contains("--mascot-lab", StringComparer.OrdinalIgnoreCase))
@@ -149,7 +164,7 @@ public partial class App : Application
         var vm = new MainViewModel(settings,
             musicVm,
             clipVm,
-            new ShelfViewModel(shelf),
+            new ShelfViewModel(shelf, settings),
             new AskViewModel(claude, secrets),
             new StatusViewModel(clock, battery),
             devices,
@@ -236,15 +251,22 @@ public partial class App : Application
         };
         updates.QuitRequested += Quit;
 
+        PerfLog.Memory("services and view models");
         _window = new NotchWindow(vm);
+        PerfLog.Memory("notch window built");
         _window.AttachTheme(theme);
         _window.AttachClaudeCode(claudeCode);
         // Performance mode: Low power when chosen, or (auto) on battery saver and in remote desktop sessions.
+        // Dev: `--low-power` forces it for this run without touching the setting (scripts/blur-perf.ps1 -LowPower);
+        // `--full-power` keeps it off for this run (e.g. checking motion on battery while Energy Saver is on).
+        bool devLowPower = _args.Contains("--low-power", StringComparer.OrdinalIgnoreCase);
+        bool devFullPower = _args.Contains("--full-power", StringComparer.OrdinalIgnoreCase);
         void ApplyPower()
         {
-            Motion.LowPower = theme.ResolveLowPower(quick.EnergySaverOn);
+            Motion.LowPower = !devFullPower && (devLowPower || theme.ResolveLowPower(quick.EnergySaverOn));
             Views.Visualizer.FrameRate = Motion.LowPower ? 15 : Motion.VisualizerFps;
             Views.ProgressAmbient.Refresh(); // performance mode stops the indicators' breathing and bolt pulse
+            MotionBlur.Refresh();            // and turns motion blur off
         }
         ApplyPower();
         quick.Changed += ApplyPower;
@@ -396,6 +418,9 @@ public partial class App : Application
         };
         notifications.AccessChanged += a => Ui.Post(() => _tray?.SetNotificationAccess(a));
 
+        // First-use work that would otherwise land on the first open, once start-up has quietened down.
+        _ = Task.Delay(3000).ContinueWith(_ => Ui.Post(() => { if (_window is { } w) MotionBlur.Prime(w.Compositor); }, DispatcherQueuePriority.Low), TaskScheduler.Default);
+
         // Start everything (all event-driven).
         clock.Start();
         battery.Start();
@@ -509,6 +534,87 @@ public partial class App : Application
             t.Tick += (_, _) => { if (i < steps.Length) steps[i++](); else t.Stop(); };
             t.Start();
         }
+        // Dev: `--track-demo` replays the media player's track-change slide every 2.5 s, alternating direction (the motion
+        // blur's soft text and cover). It sends no media command: the song is never skipped.
+        if (_args.Contains("--track-demo", StringComparer.OrdinalIgnoreCase))
+        {
+            int dir = +1;
+            var t = _devTrack = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            t.Interval = TimeSpan.FromMilliseconds(2500);
+            t.Tick += (_, _) => { _window?.DevReplayTrackChange(dir); dir = -dir; };
+            t.Start();
+        }
+        // Dev: `--page-demo` (with `--open 0`): changes page on a loop, a plain change then quick ones that interrupt each
+        // other (forward, forward again mid-way, back mid-way), to compare Page change: depth / slide and check that a
+        // change mid-animation carries on smoothly. Every step: [delay before it in ms, page index].
+        // Dev: `--shelf open|closed|demo` (with `--open clipboard`): the Shelf strip open or closed for this run (never saved);
+        // demo closes and reopens it on a loop, the last two presses interrupting each other mid-way.
+        int shelfAt = Array.FindIndex(_args, a => a.Equals("--shelf", StringComparison.OrdinalIgnoreCase));
+        if (shelfAt >= 0 && shelfAt + 1 < _args.Length)
+        {
+            string how = _args[shelfAt + 1].ToLowerInvariant();
+            if (how is "open" or "closed") vm.Shelf.PreviewOpen(how == "open");
+            else if (how == "demo")
+            {
+                var waits = new[] { 2500, 2500, 2500, 90, 2500, 90 };
+                int k = 0;
+                var t = _devShelf = DispatcherQueue.GetForCurrentThread().CreateTimer();
+                t.IsRepeating = false;
+                t.Interval = TimeSpan.FromMilliseconds(waits[0]);
+                t.Tick += (_, _) =>
+                {
+                    vm.Shelf.PreviewOpen(!vm.Shelf.IsOpen);
+                    t.Interval = TimeSpan.FromMilliseconds(waits[++k % waits.Length]);
+                    t.Start();
+                };
+                t.Start();
+            }
+        }
+        // Dev: `--clip-demo` (with `--open clipboard --demo`): puts a few of the app's own files on the Shelf for this run
+        // (never saved), then loops the carousel: next, next, back, "Copied" on the centre card (the real clipboard is
+        // never touched), the Text / Images / All filters.
+        if (_args.Contains("--clip-demo", StringComparer.OrdinalIgnoreCase))
+        {
+            var dir = AppContext.BaseDirectory;
+            var samples = new[] { "DynamicNotch.dll", "Assets\\AppIcon.ico", "Assets" }.Select(p => System.IO.Path.Combine(dir, p))
+                .Where(p => System.IO.File.Exists(p) || System.IO.Directory.Exists(p)).ToList();
+            vm.Shelf.AddPreview(samples);
+            var steps = new Action<Views.ClipboardShelfPage>[]
+            {
+                p => p.DevStep(+1), p => p.DevStep(+1), p => p.DevStep(-1), p => p.DevFlashCopied(),
+                p => p.DevFilter(1), p => p.DevFilter(3), p => p.DevFilter(0), p => p.DevStep(-1),
+            };
+            int k = 0;
+            var t = _devClip = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            t.Interval = TimeSpan.FromMilliseconds(1600);
+            t.Tick += (_, _) => { if (_window?.DevShelfPage is { } page) steps[k++ % steps.Length](page); };
+            t.Start();
+        }
+        int pageDemoAt = Array.FindIndex(_args, a => a.Equals("--page-demo", StringComparison.OrdinalIgnoreCase));
+        if (pageDemoAt >= 0)
+        {
+            bool fromEnd = pageDemoAt + 1 < _args.Length && _args[pageDemoAt + 1].Equals("last", StringComparison.OrdinalIgnoreCase);
+            var script = new (int ms, int page)[] { (1800, 1), (1800, 0), (1800, 1), (150, 2), (1800, 1), (200, 0), (1800, 2), (120, 1), (120, 2), (1800, 0) };
+            int k = 0;
+            var t = _devPages = DispatcherQueue.GetForCurrentThread().CreateTimer();
+            t.IsRepeating = false;
+            void Next()
+            {
+                var (ms, page) = script[k];
+                t.Interval = TimeSpan.FromMilliseconds(ms);
+                t.Start();
+            }
+            t.Tick += (_, _) =>
+            {
+                int n = vm.Pages.Enabled.Count;
+                // `--page-demo last`: the same steps counted from the last page backwards (e.g. the Claude page and back).
+                int page = fromEnd ? n - 1 - script[k].page : script[k].page;
+                if (n > 1) vm.PageIndex = Math.Clamp(page, 0, n - 1);
+                k = (k + 1) % script.Length;
+                Next();
+            };
+            Next();
+        }
         // Dev: `--spotify-panel [search:<text> | playlist[:<n>]]` (with `--open music`): opens the media player's Spotify
         // panel, then optionally types a search or opens the n-th playlist. Read-only: nothing is played or queued.
         int spIdx = Array.FindIndex(_args, a => a.Equals("--spotify-panel", StringComparison.OrdinalIgnoreCase));
@@ -550,6 +656,9 @@ public partial class App : Application
         // Dev: `--perf-all` measures startup, then (after a 25 s idle window for external CPU sampling) the
         // expand, every page switch, both popups, the clipboard preview and the collapse, into perf.log.
         if (_args.Contains("--perf-all", StringComparer.OrdinalIgnoreCase)) StartPerfRun(vm);
+        // Dev: `--perf-memory` visits fixed points (start, every page, ten copied screenshots, closed again) and notes the
+        // memory at each in perf.log; scripts/memory-check.ps1 runs it.
+        if (memoryRun) _ = MemoryRunAsync(vm);
         if (_args.Contains("--perf-overlay", StringComparer.OrdinalIgnoreCase)) Views.PerfOverlay.Show();
         // Dev: `--perf-popovers` opens page 4 and opens/closes the Bluetooth and Wi-Fi popups a few times,
         // writing click → frame → list timings to %LocalAppData%\DynamicNotch\perf.log.
@@ -661,7 +770,7 @@ public partial class App : Application
             // Sample clipboard items (memory only: the real clipboard and the shelf file are untouched).
             vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Text, Text = "Meeting moved to 4pm. Bring the quarterly numbers and the draft for the new onboarding flow.", Fingerprint = "demo:t1" });
             vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Link, Text = "https://learn.microsoft.com/windows/apps/windows-app-sdk/", Fingerprint = "demo:l1" });
-            vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Image, Image = DemoImage(), Fingerprint = "demo:i1" });
+            vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Image, Image = await DemoClipAsync(DemoImage()), Fingerprint = "demo:i1" });
             vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Text, Text = "dotnet build -c Release", Fingerprint = "demo:t2" });
             await Task.Delay(1500);
             vm.EnqueuePill(new PillRequest(PillSource.Device, "WH-1000XM5", "Connected", Icons.Headphone, Badge: "80%"));
@@ -724,6 +833,41 @@ public partial class App : Application
     private DispatcherQueueTimer? _devPerfAll;
     private Window? _progressDebug; // dev: `--progress-debug`
 
+    /// <summary>Dev (`--perf-memory`): the notch at rest, after every page, after ten copied screenshots, and closed again.
+    /// Each "MEM-POINT" is held for a few seconds so the script can read the system's own counters too.</summary>
+    private async Task MemoryRunAsync(MainViewModel? vm)
+    {
+        async Task Point(string name, int settleSeconds)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(settleSeconds));
+            PerfLog.Memory("at " + name);
+            PerfLog.Note("MEM-POINT " + name);
+            await Task.Delay(TimeSpan.FromSeconds(8));
+        }
+        await Point("start", 45);
+        if (vm == null || _args.Contains("start")) { PerfLog.Note("MEM-DONE"); return; } // `--perf-memory start`: at rest only
+        _window!.PinOpen(0);
+        for (int p = 0; p < vm.Pages.Enabled.Count; p++)
+        {
+            vm.PageIndex = p;
+            await Task.Delay(1800);
+            PerfLog.Memory("page " + vm.Pages.Enabled[p]);
+        }
+        await Point("pages", 2);
+        int clip = vm.Pages.Enabled.ToList().IndexOf(PageId.Clipboard);
+        if (clip >= 0) vm.PageIndex = clip;
+        var pixels = new byte[2256 * 1504 * 4]; // one buffer for them all, so the test's own garbage isn't measured
+        for (int i = 0; i < 10; i++)
+        {
+            vm.Clipboard.AddPreview(new ClipContent { Kind = ClipKind.Image, Image = await DemoClipAsync(DemoImage(2256, 1504, seed: i, pixels)), Fingerprint = $"mem:{i}" });
+            await Task.Delay(400);
+        }
+        await Point("images", 5);
+        _window.DevToggle();
+        await Point("closed", 60);
+        PerfLog.Note("MEM-DONE");
+    }
+
     /// <summary>Dev (`--perf-all`): startup time, a quiet idle window, then each animation traced in perf.log.</summary>
     private void StartPerfRun(MainViewModel vm)
     {
@@ -746,6 +890,12 @@ public partial class App : Application
         steps.Add(("#MUSIC-START (expanded music page, 10 s)", () => { }));
         for (int k = 0; k < 6; k++) steps.Add(("", () => { }));
         steps.Add(("#MUSIC-END", () => { }));
+        // The media page's own motions (Phase C blur): the track slide replayed (no media command), and the lyrics layout
+        // opened and closed again (two toggles: the saved LyricsPanelOpen ends as it was).
+        steps.Add(("Track change (replay)", () => _window?.DevReplayTrackChange(+1)));
+        steps.Add(("-hover", () => _window?.DevHoverLyricsButton())); // as the pointer does on its way to a click
+        steps.Add(("Lyrics open", () => vm.Lyrics.TogglePanel()));
+        steps.Add(("Lyrics close", () => vm.Lyrics.TogglePanel()));
         int n = vm.Pages.Enabled.Count;
         for (int p = 1; p < n; p++)
         {
@@ -759,6 +909,11 @@ public partial class App : Application
         steps.Add(("-close", () => _window?.DevQuickActions.ClosePopover()));
         steps.Add(("Notifications pop-up", () => _window?.DevHeaderPopup(PageId.Notifications)));
         steps.Add(("-close", () => _window?.DevHeaderPopup(null)));
+        // Ask and the palette as they open from their header icons (slide in over the pages, then back).
+        steps.Add(("Ask overlay", () => _window?.DevHeaderPopup(PageId.Ask)));
+        steps.Add(("-close", () => _window?.DevCloseOverlay()));
+        steps.Add(("Palette overlay", () => _window?.DevHeaderPopup(PageId.Palette)));
+        steps.Add(("-close", () => _window?.DevCloseOverlay()));
         int clip = vm.Pages.Enabled.ToList().IndexOf(PageId.Clipboard);
         if (clip >= 0)
         {
@@ -766,6 +921,12 @@ public partial class App : Application
             steps.Add(("Clipboard hover preview", () => _window?.ShowFirstPreview()));
         }
         steps.Add(("Collapse (open → collapsed)", () => _window?.DevToggle()));
+        // `--perf-all quick`: without the idle and music waits (those are for sampling CPU from outside).
+        if (_args.Contains("quick", StringComparer.OrdinalIgnoreCase)) steps.RemoveAll(s => s.name.Length == 0);
+        // `--perf-all twice`: everything again in the same run, since the first time of each thing includes one-off work.
+        if (_args.Contains("twice", StringComparer.OrdinalIgnoreCase))
+            foreach (var (name, act) in steps.Skip(steps.FindIndex(s => s.name.StartsWith("Expand"))).ToList())
+                steps.Add((name.Length == 0 || "#-!".Contains(name[0]) ? name : name + " (2nd)", act));
         steps.Add(("#DONE", () => { }));
 
         int i = 0;
@@ -860,19 +1021,30 @@ public partial class App : Application
         """;
     }
 
-    /// <summary>A colourful 320×200 gradient for the `--demo` image tile.</summary>
-    private static Windows.Graphics.Imaging.SoftwareBitmap DemoImage()
+    /// <summary>A colourful gradient (320×200 for the `--demo` image tile; <paramref name="seed"/> shifts its colours).</summary>
+    private static Windows.Graphics.Imaging.SoftwareBitmap DemoImage(int w = 320, int h = 200, int seed = 0, byte[]? into = null)
     {
-        const int w = 320, h = 200;
-        var px = new byte[w * h * 4];
+        var px = into ?? new byte[w * h * 4];
         for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
         {
             int i = (y * w + x) * 4;
-            px[i] = (byte)(255 * y / h); px[i + 1] = (byte)(120 + 100 * x / w); px[i + 2] = (byte)(255 - 255 * x / w); px[i + 3] = 255;
+            px[i] = (byte)(255 * y / h + seed * 20); px[i + 1] = (byte)(120 + 100 * x / w); px[i + 2] = (byte)(255 - 255 * x / w); px[i + 3] = 255;
         }
         return Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromBuffer(System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsBuffer(px),
             Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, w, h, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+    }
+
+    /// <summary>Dev: an image as the clipboard would hand it over (a stream, decoded by <see cref="ClipImage"/>).</summary>
+    private static async Task<ClipImage?> DemoClipAsync(Windows.Graphics.Imaging.SoftwareBitmap bitmap)
+    {
+        using var full = bitmap;
+        using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
+        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.BmpEncoderId, stream);
+        encoder.SetSoftwareBitmap(full);
+        await encoder.FlushAsync();
+        stream.Seek(0);
+        return await ClipImage.LoadAsync(stream);
     }
 
     private readonly List<object> _devTimers = new();

@@ -97,6 +97,12 @@ public sealed class UsagePage : Grid
         _metersFade = Fader(c, _meters);
         _unavailableFade = Fader(c, _unavailable);
         _loadingFade = Fader(c, _loading);
+        // Motion blur (docs/BLUR-PLAN.md Phase D): one layer over the body, blurred mid crossfade between numbers,
+        // unavailable and loading (a Between over each state's Opacity), sharp whichever shows. Only reads the faders.
+        var states = new FrameworkElement[] { _meters, _unavailable, _loading };
+        var blur = BodyBlur.Over(_body, "usage", BlurTerms.Crossfade(states.Select((_, i) => $"s{i}.Opacity").ToList()), BlurTuning.Usage,
+            states.Select((el, i) => ($"s{i}", (CompositionObject)Anim.VisualOf(el))).ToArray()); // blur
+        foreach (var fade in new[] { _metersFade, _unavailableFade, _loadingFade }) blur.Follow(fade, when: () => _vm.IsVisible); // blur
 
         _labels = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _labels.Interval = TimeSpan.FromSeconds(1);
@@ -115,7 +121,7 @@ public sealed class UsagePage : Grid
     private static CompSpring Fader(Compositor c, UIElement el)
     {
         var (spring, set) = Motions.Value(c, Motion.StateFade, 0);
-        Anim.VisualOf(el).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        Anim.VisualOf(el).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         return spring;
     }
 

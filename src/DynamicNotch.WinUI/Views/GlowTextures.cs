@@ -32,13 +32,20 @@ internal sealed class GlowTextures
 
     private readonly Compositor _c;
     private readonly CompositionGraphicsDevice _device;
-    private readonly List<Action> _redraw = new();
+    private readonly List<Action> _redraw = new(); // the masks
+    private readonly List<(Action Draw, IDisposable[] Owned)> _arts = new();
+    private const int ArtsKept = 3; // the two the glow fades between, and the one being replaced
 
     public GlowTextures(Compositor c)
     {
         _c = c;
-        _device = CanvasComposition.CreateCompositionGraphicsDevice(c, CanvasDevice.GetSharedDevice());
-        _device.RenderingDeviceReplaced += (_, _) => { foreach (var r in _redraw) try { r(); } catch { } };
+        _device = CanvasComposition.CreateCompositionGraphicsDevice(c, SharedCanvas.Device);
+        _device.RenderingDeviceReplaced += (_, _) =>
+        {
+            foreach (var r in _redraw) try { r(); } catch { }
+            foreach (var a in _arts) try { a.Draw(); } catch { }
+            foreach (var s in _soft) try { s.Draw(); } catch { }
+        };
         Disc = Mask(256, r => MathF.Pow(1 - r * r, 2.6f));
         Ring = Mask(256, r => r >= 1 ? 0 : MathF.Exp(-MathF.Pow((r - 0.74f) / 0.1f, 2)) * Math.Clamp((1 - r) / 0.08f, 0, 1));
         Sharp = Mask(64, r => r >= 1 ? 0 : r < 0.2f ? 1 : MathF.Pow(1 - (r - 0.2f) / 0.8f, 2.4f));
@@ -121,12 +128,69 @@ internal sealed class GlowTextures
                 Upload(vivid, Grade(blurred, VividSaturation, ArtLiftTo + 0.1f, seed: 13), ArtSize, ArtSize);
             }
             Draw();
-            _redraw.Add(Draw);
-            if (_redraw.Count > 12) _redraw.RemoveAt(5); // keep the masks (first five) and the latest arts
+            SharedCanvas.TrimSoon();
             CompositionSurfaceBrush Brush(CompositionDrawingSurface s) { var b = _c.CreateSurfaceBrush(s); b.Stretch = CompositionStretch.Fill; b.BitmapInterpolationMode = CompositionBitmapInterpolationMode.MagLinearMinLinearMipLinear; return b; }
-            return (Brush(normal), Brush(vivid));
+            var brushes = (Normal: Brush(normal), Vivid: Brush(vivid));
+            _arts.Add((Draw, new IDisposable[] { brushes.Normal, brushes.Vivid, normal, vivid }));
+            while (_arts.Count > ArtsKept)
+            {
+                foreach (var d in _arts[0].Owned) try { d.Dispose(); } catch { }
+                _arts.RemoveAt(0);
+            }
+            return brushes;
         }
         catch (Exception ex) { App.LogError(new InvalidOperationException("Blurred album art unavailable", ex)); return null; }
+    }
+
+    private readonly List<(SoftwareBitmap Art, float Px, CompositionDrawingSurface Surface, CompositionSurfaceBrush Brush, Action Draw)> _soft = new();
+    private const int SoftKept = 3;
+
+    /// <summary>
+    /// The cover lightly blurred for the media player's track change (motion blur, technique C): centre-cropped to a
+    /// square like the art's UniformToFill, drawn at <see cref="BlurTuning.SoftArtPx"/> and Gaussian-blurred by
+    /// <paramref name="blurPx"/> (texture pixels), with no grade and no fade. Drawn straight into the surface (no read
+    /// back), cached per cover; the latest few are kept. Null if it can't be drawn.
+    /// </summary>
+    public CompositionSurfaceBrush? SoftArt(SoftwareBitmap art, float blurPx)
+    {
+        foreach (var s in _soft)
+            if (ReferenceEquals(s.Art, art) && s.Px == blurPx) return s.Brush;
+        try
+        {
+            int size = BlurTuning.SoftArtPx;
+            var surface = _device.CreateDrawingSurface(new Size(size, size),
+                Microsoft.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized, Microsoft.Graphics.DirectX.DirectXAlphaMode.Premultiplied);
+            var source = art.BitmapPixelFormat == BitmapPixelFormat.Bgra8 && art.BitmapAlphaMode == BitmapAlphaMode.Premultiplied
+                ? art : SoftwareBitmap.Convert(art, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+            void Draw()
+            {
+                var device = CanvasComposition.GetCanvasDevice(_device);
+                using var bmp = CanvasBitmap.CreateFromSoftwareBitmap(device, source);
+                var b = bmp.Bounds;
+                double side = Math.Min(b.Width, b.Height);
+                var crop = new Rect(b.X + (b.Width - side) / 2, b.Y + (b.Height - side) / 2, side, side);
+                using var scaled = new CanvasCommandList(device);
+                using (var ds = scaled.CreateDrawingSession()) ds.DrawImage(bmp, new Rect(0, 0, size, size), crop);
+                using var blur = new GaussianBlurEffect { Source = scaled, BlurAmount = Math.Max(0, blurPx), BorderMode = EffectBorderMode.Hard, Optimization = EffectOptimization.Quality };
+                using var target = CanvasComposition.CreateDrawingSession(surface);
+                target.Clear(Color.FromArgb(0, 0, 0, 0));
+                target.DrawImage(blur);
+            }
+            Draw();
+            SharedCanvas.TrimSoon();
+            var brush = _c.CreateSurfaceBrush(surface);
+            brush.Stretch = CompositionStretch.Fill;
+            brush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.MagLinearMinLinearMipLinear;
+            _soft.Add((art, blurPx, surface, brush, Draw));
+            while (_soft.Count > SoftKept)
+            {
+                var old = _soft[0];
+                _soft.RemoveAt(0);
+                try { old.Brush.Dispose(); old.Surface.Dispose(); } catch { }
+            }
+            return brush;
+        }
+        catch (Exception ex) { App.LogError(new InvalidOperationException("Soft album art unavailable", ex)); return null; }
     }
 
     /// <summary>

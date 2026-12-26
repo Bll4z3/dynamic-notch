@@ -655,8 +655,8 @@ public sealed class ClaudeProgressView : Grid
     {
         var a = _c.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(0, 0);
-        a.InsertKeyFrame(1, 1, _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.7f), new Vector2(0.3f, 1)));
-        a.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(ClaudeMotion.PingMs / 1000.0));
+        a.InsertKeyFrame(1, 1, Ease.Out(_c));
+        a.Duration = TimeSpan.FromSeconds(ClaudeMotion.Seconds(ClaudeMotion.PingMs / 1000.0) * Motion.FeelTime);
         a.DelayTime = TimeSpan.FromMilliseconds(80); // as the glyph lands
         var batch = _c.CreateScopedBatch(CompositionBatchTypes.Animation);
         _p.StartAnimation("pg", a);
@@ -687,8 +687,8 @@ public sealed class ClaudeProgressView : Grid
         // Both start from wherever the colour is now (a change mid-change carries on) and use the same curve as the XAML
         // brushes (CubicEase out), so the glow, fill, glyph and number tint stay in step.
         var a = _c.CreateVector3KeyFrameAnimation();
-        a.InsertKeyFrame(1, rgb, _c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1)));
-        a.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.ColorMs);
+        a.InsertKeyFrame(1, rgb, Ease.Out(_c));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ClaudeMotion.ColorMs));
         _p.StartAnimation("rgb", a);
         ClaudePage.AnimateBrush(_stateBrush, color, animate: true);
         ClaudePage.AnimateBrush(_tintBrush, color, animate: true);
@@ -702,12 +702,12 @@ public sealed class ClaudeProgressView : Grid
             _tickClip.RightInset = 0;
             return;
         }
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0), new Vector2(0.2f, 1));
+        var ease = Ease.Standard(_c);
         var flash = _c.CreateScalarKeyFrameAnimation();
         flash.InsertKeyFrame(0, 0);
         flash.InsertKeyFrame(0.22f, 0.85f, ease);
         flash.InsertKeyFrame(1, 0, ease);
-        flash.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.FlashMs);
+        flash.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ClaudeMotion.FlashMs));
         flash.DelayTime = TimeSpan.FromMilliseconds(220); // once the fill has reached the end
         _p.StartAnimation("fl", flash);
 
@@ -717,14 +717,14 @@ public sealed class ClaudeProgressView : Grid
         pulse.InsertKeyFrame(0, 0);
         pulse.InsertKeyFrame(0.3f, (float)((rich ? 1.0 : 0.9) * ClaudeMotion.GlowScale), ease);
         pulse.InsertKeyFrame(1, 0, ease);
-        pulse.Duration = TimeSpan.FromMilliseconds(ClaudeMotion.FlashMs * (rich ? 1.6 : 2));
+        pulse.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ClaudeMotion.FlashMs * (rich ? 1.6 : 2)));
         pulse.DelayTime = TimeSpan.FromMilliseconds(220);
         _p.StartAnimation("gp", pulse);
 
         var draw = _c.CreateScalarKeyFrameAnimation();
         draw.InsertKeyFrame(0, (float)SparkSize);
         draw.InsertKeyFrame(1, 0, ease);
-        draw.Duration = TimeSpan.FromMilliseconds(320);
+        draw.Duration = TimeSpan.FromMilliseconds(Motion.Ms(320));
         draw.DelayTime = TimeSpan.FromMilliseconds(140);
         _tickClip.StartAnimation("RightInset", draw);
         if (!rich) return;
@@ -734,7 +734,7 @@ public sealed class ClaudeProgressView : Grid
         pop.InsertKeyFrame(0, 0);
         pop.InsertKeyFrame(0.4f, 1, ease);
         pop.InsertKeyFrame(1, 0, ease);
-        pop.Duration = TimeSpan.FromMilliseconds(360);
+        pop.Duration = TimeSpan.FromMilliseconds(Motion.Ms(360));
         pop.DelayTime = TimeSpan.FromMilliseconds(380);
         _p.StartAnimation("tp", pop);
         if (!_compact && _fx != null)
@@ -822,7 +822,7 @@ public sealed class ClaudeProgressView : Grid
         double rest = ClaudeMotion.Seconds(ClaudeMotion.ShimmerRest * (1 - 0.4 * near));
         var a = _c.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(0, 0);
-        a.InsertKeyFrame((float)(sweep / (sweep + rest)), 1, _c.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1)));
+        a.InsertKeyFrame((float)(sweep / (sweep + rest)), 1, Ease.InOut(_c));
         a.InsertKeyFrame(1, 1);
         a.Duration = TimeSpan.FromSeconds(sweep + rest);
         var batch = _c.CreateScopedBatch(CompositionBatchTypes.Animation);
@@ -846,7 +846,7 @@ public sealed class ClaudeProgressView : Grid
         var a = _c.CreateScalarKeyFrameAnimation();
         a.InsertKeyFrame(0, 0);
         CompositionEasingFunction e = eased
-            ? _c.CreateCubicBezierEasingFunction(new Vector2(0.45f, 0), new Vector2(0.55f, 1))
+            ? Ease.InOut(_c)
             : _c.CreateLinearEasingFunction();
         a.InsertKeyFrame(1, 1, e);
         a.Duration = TimeSpan.FromSeconds(seconds);

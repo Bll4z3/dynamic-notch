@@ -113,7 +113,7 @@ internal sealed class ChatBubbleView : StackPanel
         _p.InsertScalar("s0", 1);
         _enter = new CompSpring(_p, "v", PhoneMotion.Arrive, 1);
         _press = new CompSpring(_p, "k", Motion.Press, 1); // the press squash, multiplied into the same scale
-        visual.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", _p)));
+        visual.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", _p)));
         visual.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - p.v) * p.dx, (1 - p.v) * p.dy, 0)", ("p", _p)));
         visual.StartAnimation("Scale", Anim.Expr(c, "Vector3((p.s0 + (1 - p.s0) * p.v) * p.k, (p.s0 + (1 - p.s0) * p.v) * p.k, 1)", ("p", _p)));
         _body.SizeChanged += (_, _) => UpdateGrowOrigin();
@@ -179,6 +179,7 @@ internal sealed class ChatBubbleView : StackPanel
         _p.InsertScalar("dy", 0);
         _p.InsertScalar("s0", 0.86f);
         _enter.SetTarget(0, Motion.FadeOut);
+        Blur();
         return PhoneMotion.Ms(170);
     }
 
@@ -215,7 +216,7 @@ internal sealed class ChatBubbleView : StackPanel
         }
         var c = row.Compositor;
         var fade = c.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(1, 0, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.4f, 0), new System.Numerics.Vector2(1, 1)));
+        fade.InsertKeyFrame(1, 0, Ease.Out(c));
         fade.Duration = PhoneMotion.Ms(130);
         row.StartAnimation("Opacity", fade);
         var lift = c.CreateVector3KeyFrameAnimation();
@@ -262,6 +263,15 @@ internal sealed class ChatBubbleView : StackPanel
         _p.InsertScalar("s0", (float)(fromTyping ? PhoneMotion.FromTypingStartScale : PhoneMotion.ArriveStartScale));
         _enter.Snap(0);
         _enter.SetTarget(1, PhoneMotion.Arrive, delay.TotalSeconds);
+        Blur();
+    }
+
+    /// <summary>Motion blur (docs/BLUR-PLAN.md Phase D): a pool layer on the bubble while it arrives or leaves (after a
+    /// burst's delay; at most four at once, the rest stay sharp). Reads the entrance spring through the body's Opacity.</summary>
+    private void Blur()
+    {
+        double corner = Math.Max(Math.Max(_corners.TopLeft, _corners.TopRight), Math.Max(_corners.BottomLeft, _corners.BottomRight));
+        ItemBlur.Follow(_body, _enter, BlurTerms.Item("e.Opacity"), BlurTuning.Item, corner);
     }
 
     /// <summary>Bubbles grow from their tail corner: bottom-right for mine, bottom-left for the phone's.</summary>

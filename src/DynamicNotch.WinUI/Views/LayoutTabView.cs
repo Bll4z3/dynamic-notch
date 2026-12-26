@@ -295,12 +295,12 @@ internal sealed class LayoutTabView : Grid
         Motions.CentreOrigin(row);
         var c = v.Compositor;
         var lift = c.CreateVector3KeyFrameAnimation();
-        lift.InsertKeyFrame(1, new Vector3(1.025f, 1.025f, 1), c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.3f, 1f)));
-        lift.Duration = TimeSpan.FromMilliseconds(160);
+        lift.InsertKeyFrame(1, new Vector3(1.025f, 1.025f, 1), Ease.Out(c));
+        lift.Duration = TimeSpan.FromMilliseconds(Motion.Ms(160));
         v.StartAnimation("Scale", lift);
         var fade = c.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(1, 0.94f);
-        fade.Duration = TimeSpan.FromMilliseconds(160);
+        fade.Duration = TimeSpan.FromMilliseconds(Motion.Ms(160));
         v.StartAnimation("Opacity", fade);
     }
 
@@ -407,19 +407,19 @@ internal sealed class LayoutTabView : Grid
         var v = Anim.VisualOf(row, translation: true);
         var c = v.Compositor;
         var to = row.TransformToVisual(this).TransformPoint(new Windows.Foundation.Point(0, 0));
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.3f, 1f));
+        var ease = Ease.Out(c);
         var back = c.CreateVector3KeyFrameAnimation();
         back.InsertKeyFrame(0, new Vector3((float)(from.X - to.X), (float)(from.Y - to.Y), 0));
         back.InsertKeyFrame(1, Vector3.Zero, ease);
-        back.Duration = TimeSpan.FromMilliseconds(240);
+        back.Duration = TimeSpan.FromMilliseconds(Motion.Ms(240));
         v.StartAnimation("Translation", back);
         var scale = c.CreateVector3KeyFrameAnimation();
         scale.InsertKeyFrame(1, Vector3.One, ease);
-        scale.Duration = TimeSpan.FromMilliseconds(200);
+        scale.Duration = TimeSpan.FromMilliseconds(Motion.Ms(200));
         v.StartAnimation("Scale", scale);
         var fade = c.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(1, 1f);
-        fade.Duration = TimeSpan.FromMilliseconds(200);
+        fade.Duration = TimeSpan.FromMilliseconds(Motion.Ms(200));
         v.StartAnimation("Opacity", fade);
         Motions.SlideIntoPlace(row);
     }

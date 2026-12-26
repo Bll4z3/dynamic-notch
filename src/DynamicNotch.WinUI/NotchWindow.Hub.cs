@@ -34,6 +34,12 @@ public sealed partial class NotchWindow
         OpenFeature(id, toggle: false);
     }
 
+    /// <summary>Dev (`--perf-all`): back from Ask / the palette to the pages, as their × does.</summary>
+    internal void DevCloseOverlay()
+    {
+        if (Vm.Overlay != ViewModels.NotchOverlay.None) SetOverlay(ViewModels.NotchOverlay.None);
+    }
+
     /// <summary>Dev (--perf-popovers): Quick actions' Wi-Fi / Bluetooth popover.</summary>
     internal Views.QuickActionsPanel DevQuickActions => _frame.QuickActions;
 }

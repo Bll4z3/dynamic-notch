@@ -149,7 +149,7 @@ internal sealed class ChatThreadView : Grid
         var c = pv.Compositor;
         var (spring, set) = Motions.Value(c, PhoneMotion.NewPillIn, 0);
         _newPillShow = spring;
-        pv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        pv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         pv.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.8 + 0.2 * p.v, 0.8 + 0.2 * p.v, 1)", ("p", set)));
         pv.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * 8, 0)", ("p", set)));
         _newPill.SizeChanged += (_, e) => pv.CenterPoint = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height, 0);
@@ -250,7 +250,7 @@ internal sealed class ChatThreadView : Grid
         if (_glide != null) return _glide;
         var offset = c.CreateVector3KeyFrameAnimation();
         offset.Target = "Offset";
-        offset.InsertExpressionKeyFrame(1, "this.FinalValue", c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.25f, 1f)));
+        offset.InsertExpressionKeyFrame(1, "this.FinalValue", Ease.Out(c));
         offset.Duration = PhoneMotion.Ms(PhoneMotion.GlideMs);
         _glide = c.CreateImplicitAnimationCollection();
         _glide["Offset"] = offset;
@@ -429,7 +429,7 @@ internal sealed class ChatThreadView : Grid
             var c = v.Compositor;
             var down = c.CreateVector3KeyFrameAnimation();
             down.InsertKeyFrame(0, new Vector3(0, -(float)(before - after), 0));
-            down.InsertKeyFrame(1, Vector3.Zero, c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.9f), new Vector2(0.25f, 1f)));
+            down.InsertKeyFrame(1, Vector3.Zero, Ease.Out(c));
             down.Duration = PhoneMotion.Ms(PhoneMotion.GlideMs);
             v.StartAnimation("Translation", down);
         }
@@ -572,7 +572,7 @@ internal sealed class TypingBubble : Grid
         var c = v.Compositor;
         var (spring, set) = Motions.Value(c, PhoneMotion.TypingIn, 0);
         _show = spring;
-        v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        v.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         var scale = Anim.Expr(c, "Vector3(S + (1 - S) * Clamp(p.v, 0, 1.1), S + (1 - S) * Clamp(p.v, 0, 1.1), 1)", ("p", set));
         scale.SetScalarParameter("S", (float)PhoneMotion.TypingStartScale);
         v.StartAnimation("Scale", scale);
@@ -625,7 +625,7 @@ internal sealed class TypingBubble : Grid
             if (!on) { v.StopAnimation("Opacity"); v.StopAnimation("Scale"); v.Opacity = 1; v.Scale = Vector3.One; continue; }
             var c = v.Compositor;
             v.CenterPoint = new Vector3(3, 3, 0);
-            var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.4f, 0f), new Vector2(0.6f, 1f));
+            var ease = Ease.InOut(c);
             var period = PhoneMotion.Ms(PhoneMotion.DotPeriodMs);
             var delay = PhoneMotion.Ms(PhoneMotion.DotStaggerMs * i);
             var o = c.CreateScalarKeyFrameAnimation();

@@ -175,6 +175,8 @@ public sealed partial class NotchWindow : Window
         ApplyTargets(immediate: true);
         AppWindow.Show(activateWindow: false);
         Native.MakeSeeThroughPopup(_hwnd); // again: showing re-applies the presenter frame
+        _region = new();
+        UpdateRegion();
         ReassertTopmost();
         _shadowWindow?.Show(_hwnd);
         UpdateHotkey();
@@ -219,6 +221,7 @@ public sealed partial class NotchWindow : Window
         _winTop = bounds.Top; // always flush with the top edge of the screen
         Native.SetWindowPos(_hwnd, Native.HWND_TOPMOST, _winLeft, _winTop, w, h, Native.SWP_NOACTIVATE);
         _shadowWindow?.Place(_hwnd, _winLeft, _winTop, w, h, NotchScale);
+        _region = new(); // the window itself changed: set it again even if the rectangles are the same
         UpdateRegion();
     }
 
@@ -233,6 +236,7 @@ public sealed partial class NotchWindow : Window
             case Native.WM_SETTINGCHANGE:
                 Anim.RefreshSystemSetting();
                 ProgressAmbient.Refresh();
+                MotionBlur.Refresh(); // Windows' animation effects turned off: no motion blur either
                 break;
             case Native.WM_HOTKEY when wParam.ToInt32() == AskHotkeyId:
                 Ui.Post(OnAskHotkey);
@@ -305,6 +309,7 @@ public sealed partial class NotchWindow : Window
         n.InsertScalar("QuickFly", 0); // the indicators' quick plain flight (performance mode / animations off)
         n.InsertScalar("Plain", 0);
         n.InsertScalar("Full", (float)_morphFullHeight);
+        MotionBlur.Warm(c); // the blur effects compile now, not on the first animation that blurs
 
         // All content is clipped to the live body shape, so nothing ever overflows the morph.
         Anim.VisualOf(ContentRoot).Clip = _shape.CreateBodyClip();
@@ -326,6 +331,16 @@ public sealed partial class NotchWindow : Window
         var pillScale = Anim.Expr(c, "Vector3(S + (1 - S) * N.Pill, S + (1 - S) * N.Pill, 1)", ("N", n));
         pillScale.SetScalarParameter("S", (float)Motion.PillStartScale);
         pill.StartAnimation("Scale", pillScale);
+        // Motion blur (docs/BLUR-PLAN.md Phase B): a layer riding on the pill (it scales and fades with it), blurred
+        // while it pops in or out, sharp once up. Only reads the pill spring.
+        var pillBlur = new BlurLayer(c, "notif");
+        var pillBlurHost = c.CreateContainerVisual();
+        Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.SetElementChildVisual(PillLayer, pillBlurHost);
+        pillBlur.Attach(pillBlurHost);
+        pillBlur.SetBounds(Vector3.Zero, new Vector2((float)Theme.PillWidth, (float)Theme.PillHeight));
+        PillLayer.SizeChanged += (_, e) => pillBlur.SetBounds(Vector3.Zero, new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height));
+        pillBlur.Drive(BlurExpr.Appear("N.Pill"), BlurTuning.Pill, ("N", n));
+        pillBlur.Follow(_pillContent);
 
         // Any retarget may move a reveal threshold or change how much room the shape needs.
         _width.Changed += OnMorphChanged;
@@ -409,6 +424,7 @@ public sealed partial class NotchWindow : Window
         : (Theme.ExpandedWidth, Vm.IsMusicPage && !_frame.Popup.IsOpen
             ? (_frame.Music.IsLyricsLayout ? Theme.LyricsExpandedHeight : Theme.MusicExpandedHeight + (Vm.SpotifyLibrary.IsOpen ? Theme.SpotifyPanelHeight : 0))
             : ClaudePageTall ? ClaudePageHeight
+            : Vm.IsShelfPage && !_frame.Popup.IsOpen ? Theme.ExpandedHeight + Views.ClipLayout.PageExtraHeight(Vm.Shelf.IsOpen) // taller for the Shelf strip
             : Theme.ExpandedHeight);
 
     private void ApplyTargets(bool immediate = false)
@@ -446,7 +462,7 @@ public sealed partial class NotchWindow : Window
                     // lyrics close, shrinks only once they've moved back up (follow), so nothing is cut off at the edge.
                     bool grow = h > _height.Target;
                     preset = grow ? Motion.LyricsLead : Motion.LyricsFollow;
-                    if (!grow) heightDelay = Motion.LyricsAxisDelay / Math.Max(0.5, Motion.Speed);
+                    if (!grow) heightDelay = Motion.LyricsAxisDelay * Motion.FeelTime / Math.Max(0.5, Motion.Speed);
                 }
                 break;
             case NotchState.Pill:
@@ -476,9 +492,7 @@ public sealed partial class NotchWindow : Window
             // One continuous expansion: both axes on the same spring, so width, height and position move as one shape
             // (a lead / follow pair here read as two separate jumps). Closing is the same, a little quicker. Performance
             // mode: critically damped, no overshoot.
-            bool opening = h > _height.Target + 0.5;
-            var morph = opening ? (Motion.LowPower ? Motion.NotchOpenPlain : Motion.NotchOpen)
-                                : (Motion.LowPower ? Motion.NotchClosePlain : Motion.NotchClose);
+            var morph = Motion.NotchResize(grow: h > _height.Target + 0.5);
             _width.SetTarget(w, morph);
             _height.SetTarget(h, morph);
             preset = morph;
@@ -604,7 +618,17 @@ public sealed partial class NotchWindow : Window
     /// else is click-through. It covers the hover targets plus the largest the animated shape will get
     /// before it settles (springs overshoot), and shrinks again when the morph is done.
     /// </summary>
+    /// <remarks>One change of state asks for it several times (each spring, then the layout): it runs once, right after them.</remarks>
     private void UpdateRegion()
+    {
+        if (_regionQueued || _hwnd == IntPtr.Zero) return;
+        _regionQueued = DispatcherQueue.TryEnqueue(DispatcherQueuePriority.High, () => { _regionQueued = false; ApplyRegion(); });
+    }
+
+    private bool _regionQueued;
+    private List<Native.RECT> _region = new();
+
+    private void ApplyRegion()
     {
         if (_hwnd == IntPtr.Zero) return;
         _regionTimer.Stop();
@@ -620,7 +644,8 @@ public sealed partial class NotchWindow : Window
         rects.Add(Centered(maxW + 2 * s, maxH));
         // Hover strip along the top edge.
         rects.Add(Centered(HitStrip.Width, Theme.HoverStripHeight));
-        Native.SetRegion(_hwnd, rects);
+        if (!rects.SequenceEqual(_region)) Native.SetRegion(_hwnd, rects); // each set makes Windows redraw what's around it
+        _region = rects;
 
         double settle = Math.Max(_width.Model.SettleDuration() - _width.Model.Elapsed,
                                  _height.Model.SettleDuration() - _height.Model.Elapsed);
@@ -654,7 +679,7 @@ public sealed partial class NotchWindow : Window
         switch (e.PropertyName)
         {
             case nameof(MainViewModel.PageIndex):
-                _page.SetTarget(Vm.PageIndex, Motion.Page);
+                _page.SetTarget(Vm.PageIndex, Views.PageMotion.PagerSpring);
                 _frame.SelectPage(Vm.PageIndex); // the navigators' jelly pill follows
                 if (Vm.IsShelfPage) Vm.Shelf.RefreshExistence();
                 else _frame.Shelf.ClosePreview();

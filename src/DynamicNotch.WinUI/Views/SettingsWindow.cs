@@ -479,8 +479,8 @@ internal sealed class SettingsWindow : Window
             }
         if (blocks.Count == 0) return;
         var c = Anim.VisualOf(view).Compositor;
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.85f), new Vector2(0.25f, 1f)); // ease-out
-        var duration = TimeSpan.FromMilliseconds(Theme.SettingsEntranceMs / Motion.Speed);
+        var ease = Ease.Out(c); // ease-out
+        var duration = TimeSpan.FromMilliseconds(Motion.Ms(Theme.SettingsEntranceMs));
         for (int i = 0; i < blocks.Count; i++)
         {
             var v = Anim.VisualOf(blocks[i], translation: true);
@@ -648,7 +648,7 @@ internal sealed class ApiKeyTabView : StackPanel
         var (spring, set) = Motions.Value(c, Motion.Pop, 0);
         _checkSpring = spring;
         cv.CenterPoint = new Vector3((float)Theme.IconSmall / 2, (float)Theme.IconSmall / 2, 0);
-        cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        cv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         cv.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.4 + 0.6 * p.v, 0.4 + 0.6 * p.v, 1)", ("p", set)));
 
         vm.PropertyChanged += (_, _) => Refresh();

@@ -113,6 +113,7 @@ internal sealed class ProgressPill : Canvas
     private ProgressPalette.Band? _band;
     private Color _color = ProgressPalette.Good;
     private bool _hasColor, _expanded, _colorBlind;
+    private bool _compact;        // a device: a circle with just its glyph at rest, the % slides out on hover
     private string? _deviceGlyph; // a device's glyph (always shown); else the bolt / check while charging
     private bool _batteryGlyphs;  // the notch's battery: bolt while charging, check once full
     private int _lastWhole = int.MinValue;
@@ -233,6 +234,16 @@ internal sealed class ProgressPill : Canvas
     /// <summary>Raised when <see cref="BaseWidth"/> changes (the number got a digit more or less, the bolt came or went).</summary>
     public event Action? BaseWidthChanged;
 
+    /// <summary>
+    /// Compact (connected devices): at rest a circle the pill's height with only the device glyph, centred; hovered it
+    /// widens to the full pill ([glyph] [%]) and the number fades in as it's uncovered. Needs a device glyph.
+    /// </summary>
+    public bool Compact
+    {
+        get => _compact;
+        set { if (_compact == value) return; _compact = value; Recompute(animate: false); }
+    }
+
     /// <param name="batteryGlyphs">The notch's battery: the bolt while charging, a check once full.</param>
     public void Layout(double size, bool batteryGlyphs, string? deviceGlyph, bool colorBlind)
     {
@@ -278,9 +289,17 @@ internal sealed class ProgressPill : Canvas
             _detailW = _detail.Margin.Left + Math.Ceiling(_detail.DesiredSize.Width) + 1;
         }
         double baseW = Math.Ceiling(2 * PadFor(_fs) + _rowBaseW);
+        double fullW = Math.Ceiling(baseW + _detailW);
+        if (IsCompact)
+        {
+            // A circle with the glyph at rest; the full pill (glyph, colour-blind glyph, number) once widened.
+            fullW = baseW;
+            _rowBaseW = _glyph.Size;
+            baseW = Math.Max(_h, Math.Ceiling(_glyph.Size + 2));
+        }
         bool baseChanged = baseW != _baseW;
         _baseW = baseW;
-        _fullW = Math.Ceiling(_baseW + _detailW);
+        _fullW = fullW;
         Retarget(animate && _hasWidth);
         _hasWidth = true;
         if (baseChanged) BaseWidthChanged?.Invoke();
@@ -300,11 +319,19 @@ internal sealed class ProgressPill : Canvas
         double reveal = _fullW > _baseW + 0.5 ? Math.Clamp((_w - _baseW) / (_fullW - _baseW), 0, 1) : 0;
         double centred = (_w - _rowBaseW) / 2;
         double left = reveal > 0 ? pad : centred;
+        if (IsCompact)
+        {
+            // The glyph glides from the circle's centre to the pill's padding as it widens; the % fades in behind it.
+            left = centred + (pad - centred) * reveal;
+            _number.Opacity = _cb.Opacity = reveal * reveal;
+        }
+        else _number.Opacity = _cb.Opacity = 1;
         SetLeft(_row, left);
         _detail.Opacity = P.DetailOpacity * reveal * reveal;
 
-        // Clip only what's right of the capsule's inner edge, and never the glyphs / number.
-        double visible = Math.Max(_rowBaseW + _fs, _w - left - pad * 0.4);
+        // Clip only what's right of the capsule's inner edge, and never the glyphs / number (compact: the number is
+        // uncovered as the circle widens).
+        double visible = IsCompact ? Math.Max(_glyph.Size + 1, _w - left - pad * 0.4) : Math.Max(_rowBaseW + _fs, _w - left - pad * 0.4);
         _rowClip.Left = (float)-_fs;
         _rowClip.Top = (float)-_fs;
         _rowClip.Right = (float)visible;
@@ -350,7 +377,7 @@ internal sealed class ProgressPill : Canvas
         {
             var a = _c.CreateScalarKeyFrameAnimation();
             a.InsertKeyFrame(1, cr, EaseOut);
-            a.Duration = TimeSpan.FromMilliseconds(P.ColorMs);
+            a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(P.ColorMs));
             _p.StartAnimation("cr", a);
         }
         Recompute(animate);
@@ -366,7 +393,7 @@ internal sealed class ProgressPill : Canvas
         if (!animate) { _p.StopAnimation("rgb"); _p.InsertVector3("rgb", v); _textBrush.Color = target; return; }
         var a = _c.CreateVector3KeyFrameAnimation();
         a.InsertKeyFrame(1, v, EaseOut);
-        a.Duration = TimeSpan.FromMilliseconds(ms);
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ms));
         _p.StartAnimation("rgb", a);
         var sb = new Storyboard();
         var ca = new ColorAnimation
@@ -380,7 +407,7 @@ internal sealed class ProgressPill : Canvas
         sb.Begin();
     }
 
-    private CompositionEasingFunction EaseOut => _c.CreateCubicBezierEasingFunction(new Vector2(0.215f, 0.61f), new Vector2(0.355f, 1f));
+    private CompositionEasingFunction EaseOut => Ease.Out(_c);
 
     /// <summary>The tint brightens briefly (a value change, or a Claude usage reset). Not in reduced motion.</summary>
     public void Flash(double peak, int ms)
@@ -390,7 +417,7 @@ internal sealed class ProgressPill : Canvas
         a.InsertKeyFrame(0, 0);
         a.InsertKeyFrame(0.3f, (float)(peak - P.TintOpacity), EaseOut);
         a.InsertKeyFrame(1, 0, EaseOut);
-        a.Duration = TimeSpan.FromMilliseconds(ms);
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ms));
         _p.StartAnimation("fl", a);
     }
 
@@ -408,6 +435,8 @@ internal sealed class ProgressPill : Canvas
     }
 
     public bool IsExpanded => _expanded;
+
+    private bool IsCompact => _compact && _deviceGlyph != null;
 
     public void SetExpanded(bool expanded)
     {

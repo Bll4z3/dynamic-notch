@@ -88,6 +88,56 @@
   `--mascot-lab [tour|stress|transitions|alloc|openclose] [--static] [--low]` (openclose: frame gaps after going live, %TEMP%\mascot-open.txt) (galleries + the real page on a fake session,
   runs beside the notch); `--open claude --claude-demo mascots|mascots-stress` in the notch.
 
+## Motion blur (built in phases, `docs/BLUR-PLAN.md` is the source of truth)
+
+- The blur only follows animations: never change a spring, timing, delay, easing or stagger for it. Engine
+  `Animation/MotionBlur.cs` (`MotionBlur` gate + "MB.K", `BlurExpr` terms, `BlurLayer`, `BlurPool`), every number in
+  `Views/BlurTuning.cs`. Settings `MotionBlur` / `MotionBlurStrength` (Customisation ▸ Motion); off whenever
+  `ClaudeMotion.Plain`. Dev: `--blur off|subtle|standard|strong` (session override), `--blur-debug` (tint + `logs\blur.log`),
+  `--low-power` / `--full-power` (force performance mode on / off for the run: Energy Saver on battery turns the blur
+  off), `--blur-selftest [--out f]` (headless). Layers use Balanced blur (Speed ghosted text at small radii). Checks: `scripts/blur-motion-guard.ps1` (protected motion files
+  byte-identical to the recorded baseline, no animation line changed elsewhere; tag blur-only lines `// blur`) and
+  `scripts/blur-perf.ps1 -Exe <exe>` (perf A/B; needs the user's notch closed).
+- Surfaces so far: `ExpandedFrame`'s "pager" layer (page slides + the current page's entrance, read from its stagger
+  blocks' visual Opacity) and "footer" layer (entrance only); timing from `BlurTiming` (StaggerGroup's own numbers,
+  read-only). Page slides are iOS-style: a subtle peak (`BlurTuning.Page`) and the pager up only while the slide's blur
+  is at least `BlurTuning.SlideFloor` (`BlurTiming.Window` + `BlurLayer.ArmWindow`, faded in by `SetOpacityFloor`): a
+  full-viewport backdrop on every slide frame dropped frames on the user's Iris Xe. Mascots are never blurred: while a
+  slide or entrance involves the Claude page, the pager stops above the Agents panel (`ClaudePage.MascotBounds`) with a
+  rectangle clip; otherwise it has no clip (never a path clip on a backdrop layer: it costs a mask pass every frame).
+  `MusicPage.EntranceBlocks` must match `RegisterEntrance`. Phase A: the "overlay" layer over Ask / the palette
+  (`BlurTerms.Overlay`; the pager leaves slides next to them to it), the header
+  pop-up card ("popup") and the Wi-Fi / Bluetooth popover cards ("popover"), each riding on its card. Phase B: the
+  closed notch's activity pill ("pill", `BlurTerms.Activity`: reveal plus the three-block view's kind swap, gated by
+  `G.Blk`), notification pill ("notif") and Claude strip ("strip"), each riding on its layer. Phase C (media page):
+  "track", no backdrop: `SoftTextLine` soft text copies (a dimmer wrapper; `TitleLine` takes it as `host`;
+  `MusicPage.TrackTextSlide` must match the text's slide) and `SoftArtCopy` with `GlowTextures.SoftArt`, both in
+  `Views/TrackSoftCopy.cs`, shown by `BlurCopies`. "music", one backdrop layer on the page: Between terms only
+  (`BlurTerms.Music`), its area set per motion (morph / Spotify panel row / side views; `BlurArea.Union`). Dev:
+  `--track-demo` (replays the track slide, no media command). Phase D (items): `ItemBlur` lends one of the
+  `BlurPool`'s 4 Soft layers to a moving item (its child visual, sized to it, after any start delay; a fifth stays
+  sharp): Clipboard / Shelf tiles (PopIn / `ItemBlur.Leave`), the hover preview (`s` only), the screenshot drop (`d`),
+  history rows (`HistoryRow.Blur()`, never while dragged), Ask turn pops, chat bubbles. `BodyBlur.Over` layers
+  "usage" and "ask" blur the state crossfades (`BlurTerms.Crossfade`). An item that already has a non-container child
+  visual is skipped.
+
+## Page change and the Shelf strip
+
+- Page change styles (`PageTransition`: depth | slide | smooth): every number in `PageMotion` (`Views/PageTransition.cs`),
+  `PageDepth` places the pages for depth and smooth (`PageMotion.Stacked`, `N.Stacked` in expressions). Smooth uses timed
+  eases (`CompSpring.EaseTo`, curve `Ease.Out`), depth uses springs; both start from the current value when interrupted.
+- The Clipboard page's Shelf strip opens and closes (`ShelfViewModel.IsOpen`, setting `ShelfOpen`). Both heights come from
+  `ClipLayout.PageExtraHeight(open)`. Nothing is laid out again while it moves: see `ClipboardShelfPage.ArrangeShelf`.
+- Dev: `--pages depth|slide|smooth`, `--page-demo`, `--shelf open|closed|demo` (none of them saved), `--pages-selftest`.
+
+## Memory and smoothness (`docs/OPTIMISATION.md`)
+
+- Never call `CanvasDevice.GetSharedDevice()`: use `SharedCanvas.Device`, which keeps it alive (a collected device is rebuilt on the
+  UI thread mid-animation). Dispose bitmaps that leave (`ImageLoader.Release`): the collector can't see native memory.
+- Copied images are `ClipImage`: draw `Preview`, hand out `OriginalAsync()`.
+- Measure: `--perf-all quick twice` (perf.log, includes compile time per action), `scripts/memory-check.ps1`, `--clip-selftest`.
+  Release build, screen unlocked, build servers shut down, old and new alternated.
+
 ## Notch Link (PC ↔ phone link)
 
 - **`docs/PHASES.md`** (build plan, phase checklists, rules) and **`docs/protocol.md`** (wire protocol) are the source of truth. Read both before any Notch Link work.

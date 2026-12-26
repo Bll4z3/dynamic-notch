@@ -41,7 +41,8 @@ public static class ClaudeMotion
     public static SpringPreset Fill => Spring(FillBase);
     private static readonly SpringPreset FillBase = SpringPreset.FromResponse(0.6, 0.82);
     /// <summary>The strip arriving on / leaving the closed notch.</summary>
-    public static readonly SpringPreset Show = SpringPreset.FromResponse(0.42, 0.9);
+    public static SpringPreset Show => Spring(ShowBase);
+    private static readonly SpringPreset ShowBase = SpringPreset.FromResponse(0.42, 0.9);
     /// <summary>The spark ⇄ tick ⇄ alert morph (a little overshoot, no wobble).</summary>
     public static SpringPreset Morph => Spring(MorphBase);
     private static readonly SpringPreset MorphBase = SpringPreset.FromResponse(0.4, 0.72);
@@ -58,7 +59,8 @@ public static class ClaudeMotion
     public static readonly SpringPreset Nudge = SpringPreset.FromResponse(0.22, 0.42);
     public const double NudgeImpulse = 70;
     /// <summary>The strip leaving after the completion moment: a soft shrink, slower than the quick fade.</summary>
-    public static readonly SpringPreset Leave = SpringPreset.FromResponse(0.38, 1.0);
+    public static SpringPreset Leave => Spring(LeaveBase);
+    private static readonly SpringPreset LeaveBase = SpringPreset.FromResponse(0.38, 1.0);
     /// <summary>The spark's slow turn while working (s per turn) and its breath.</summary>
     public const double SparkTurnPeriod = 6, SparkBreathPeriod = 1.8;
     /// <summary>Permission: the amber pulse (s); input: the slower breath (s).</summary>
@@ -90,7 +92,9 @@ public static class ClaudeMotion
     /// <summary>A leaving row's fade before it is taken out (ms), and the glide of the rows that close the gap (ms).</summary>
     public const int RowLeaveMs = 200, RowGlideMs = 300;
     /// <summary>Rows: arriving (rise from below, slight grow), leaving (slide left), the neighbours' push (a spring).</summary>
-    public static readonly SpringPreset RowEnter = SpringPreset.FromResponse(0.34, 0.86), RowPush = SpringPreset.FromResponse(0.36, 0.86);
+    public static SpringPreset RowEnter => Spring(RowEnterBase);
+    public static SpringPreset RowPush => Spring(RowPushBase);
+    private static readonly SpringPreset RowEnterBase = SpringPreset.FromResponse(0.34, 0.86), RowPushBase = SpringPreset.FromResponse(0.36, 0.86);
     public const double RowRise = 4, RowLeaveSlide = 8, RowStartScale = 0.97;
     /// <summary>The page's entrance: task rows cascade in this far apart (s), at most this many staggered.</summary>
     public const double EntranceRowStep = 0.03;
@@ -98,9 +102,11 @@ public static class ClaudeMotion
     /// <summary>The active task's lane: its tint alpha, the breath's low point and period (s), its glide between rows.</summary>
     public const byte LaneAlpha = 0x17;
     public const double LaneBreathLow = 0.55, LaneBreathPeriod = 2.4;
-    public static readonly SpringPreset LaneMove = SpringPreset.FromResponse(0.4, 0.84);
+    public static SpringPreset LaneMove => Spring(LaneMoveBase);
+    private static readonly SpringPreset LaneMoveBase = SpringPreset.FromResponse(0.4, 0.84);
     /// <summary>A finished task's strike-through sweep and the label dimming after it.</summary>
-    public static readonly SpringPreset Strike = SpringPreset.FromResponse(0.36, 1.0);
+    public static SpringPreset Strike => Spring(StrikeBase);
+    private static readonly SpringPreset StrikeBase = SpringPreset.FromResponse(0.36, 1.0);
     /// <summary>A fill change on the page's rings (ms) and the running agent's spinner (s per turn).</summary>
     public const int RingFillMs = 450;
     /// <summary>The closed strip: after a wheel step it names the session and its place ("Notch · 2/3") this long (ms);
@@ -177,13 +183,17 @@ public static class ClaudeMotion
     /// <summary>The extras (blur, particles, bloom, hover lift, edge pulse): not at Subtle, never when <see cref="Plain"/>.</summary>
     public static bool Rich => !Plain && Intensity != ClaudeIntensity.Subtle;
 
-    /// <summary>A spring under the intensity: Subtle never overshoots, Expressive overshoots a touch more.</summary>
+    /// <summary>
+    /// A spring under the intensity: Subtle never overshoots, Expressive allows a small overshoot on surfaces. An absolute,
+    /// idempotent mapping on Morph and Playful springs only (settle and elastic springs are left alone).
+    /// </summary>
     public static SpringPreset Spring(SpringPreset p)
     {
         if (Intensity == ClaudeIntensity.Standard) return p;
         double w = Math.Sqrt(p.Stiffness / p.Mass);
         double response = 2 * Math.PI / w, zeta = p.Damping / (2 * Math.Sqrt(p.Stiffness * p.Mass));
-        zeta = Intensity == ClaudeIntensity.Subtle ? Math.Max(zeta, 1) : Math.Max(0.5, zeta - 0.08);
+        if (zeta >= 0.999 || zeta < 0.65) return p;
+        zeta = Intensity == ClaudeIntensity.Subtle ? 1.0 : zeta >= 0.75 ? Math.Min(zeta, 0.78) : zeta;
         return SpringPreset.FromResponse(response, zeta);
     }
 

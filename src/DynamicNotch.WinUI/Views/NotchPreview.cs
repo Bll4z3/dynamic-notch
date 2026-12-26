@@ -264,8 +264,8 @@ internal sealed class NotchPreview : Grid
         float scale = (float)(Math.Max(ActualWidth, ActualHeight) / 60 * 2.2);
         var s = c.CreateVector3KeyFrameAnimation();
         s.InsertKeyFrame(0, new Vector3(0.2f, 0.2f, 1));
-        s.InsertKeyFrame(1, new Vector3(scale, scale, 1), c.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0.7f), new Vector2(0.3f, 1)));
-        s.Duration = TimeSpan.FromMilliseconds(650);
+        s.InsertKeyFrame(1, new Vector3(scale, scale, 1), Ease.Out(c));
+        s.Duration = TimeSpan.FromMilliseconds(Motion.Ms(650));
         var o = c.CreateScalarKeyFrameAnimation();
         o.InsertKeyFrame(0, 0.32f);
         o.InsertKeyFrame(1, 0);

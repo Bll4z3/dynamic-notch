@@ -262,7 +262,7 @@ public sealed class NotchShape
         double l = Math.Max(0, Math.Min(r * (1 + Theme.CornerSmoothing), Math.Min(h, w / 2)));
         double d = l * 0.22;
         Vector2 P(double x, double y) => new((float)x, (float)y);
-        using var b = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice());
+        using var b = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(SharedCanvas.Device);
         // The shoulders are part of the same figure: a concave quarter circle (radius s = min(R, H / 2)) from the screen
         // edge into each side, so the body, the shoulders and everything clipped to this path (fill, glow, washes) are
         // one shape: no separate shoulder shapes, brushes or seams.
@@ -296,7 +296,7 @@ public sealed class NotchShape
         double l = Math.Max(0, Math.Min(r * (1 + Theme.CornerSmoothing), Math.Min(bottom, iw / 2)));
         double d = l * 0.22;
         Vector2 P(double x, double y) => new((float)x, (float)y);
-        using var b = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(Microsoft.Graphics.Canvas.CanvasDevice.GetSharedDevice());
+        using var b = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(SharedCanvas.Device);
         b.BeginFigure(P(x0, top), Microsoft.Graphics.Canvas.Geometry.CanvasFigureFill.DoesNotAffectFills);
         b.AddLine(P(x0, bottom - l));
         b.AddCubicBezier(P(x0, bottom - d), P(x0 + d, bottom), P(x0 + l, bottom));

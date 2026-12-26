@@ -51,6 +51,7 @@ public sealed partial class NotchWindow
     {
         _frame = new ExpandedFrame(Vm, _shape.Props) { HorizontalAlignment = HorizontalAlignment.Center };
         ExpandedLayer.Children.Add(_frame);
+        _frame.BindBlur(_page); // blur: the pager blur reads the page spring (never drives it)
 
         // The header ring/time only exist on pages 1-2 (the Ask page gets its own header in stage 4).
         AddMatched(NotchRing, _frame.HeaderRing, edge: +1, parentShifted: false, want: 0,
@@ -192,8 +193,8 @@ public sealed partial class NotchWindow
         if (immediate || !plain) { n.StopAnimation("QuickFly"); n.InsertScalar("QuickFly", target); return; }
         var c = n.Compositor;
         var a = c.CreateScalarKeyFrameAnimation();
-        a.InsertKeyFrame(1, target, c.CreateCubicBezierEasingFunction(new System.Numerics.Vector2(0.215f, 0.61f), new System.Numerics.Vector2(0.355f, 1f)));
-        a.Duration = TimeSpan.FromMilliseconds(Motion.QuickFlyMs);
+        a.InsertKeyFrame(1, target, Ease.Out(c));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(Motion.QuickFlyMs));
         n.StartAnimation("QuickFly", a); // from wherever it is: a quick reversal turns around smoothly
     }
 

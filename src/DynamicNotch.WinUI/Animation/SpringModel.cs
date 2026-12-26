@@ -21,6 +21,7 @@ public sealed class SpringModel
     public static double Now => Clock.Elapsed.TotalSeconds;
 
     private double _x0, _v0, _t0; // displacement from target, velocity, start time of this segment
+    private double _ease;          // > 0: this segment is a timed ease-out (Ease.Out) this many seconds long, not a spring
 
     public SpringModel(SpringPreset preset, double initial = 0)
     {
@@ -49,6 +50,12 @@ public sealed class SpringModel
         double t = time - _t0;
         if (t <= 0) return (Target + _x0, _v0);
         if (_x0 == 0 && _v0 == 0) return (Target, 0);
+        if (_ease > 0)
+        {
+            if (t >= _ease) return (Target, 0);
+            var (p, slope) = Ease.OutAt(t / _ease);
+            return (Target + _x0 * (1 - p), -_x0 * slope / _ease);
+        }
         var (x, v) = Solve(_x0, _v0, t, Preset);
         return (Target + x, v);
     }
@@ -77,14 +84,30 @@ public sealed class SpringModel
         _x0 = x - target;
         _v0 = delay > 0 ? 0 : v;
         _t0 = now + Math.Max(0, delay);
+        _ease = 0;
         return true;
+    }
+
+    /// <summary>
+    /// Goes to <paramref name="target"/> from the current value on a timed ease-out (<see cref="Ease.Out"/>) of
+    /// <paramref name="seconds"/>, after <paramref name="delay"/>: for motion designed to exact timings. Interrupting it, by
+    /// another ease or a spring, starts from wherever it is.
+    /// </summary>
+    public void EaseTo(double target, double seconds, double delay = 0)
+    {
+        double now = Now;
+        _x0 = StateAt(now).x - target;
+        _v0 = 0;
+        Target = target;
+        _t0 = now + Math.Max(0, delay);
+        _ease = Math.Max(0.001, seconds);
     }
 
     /// <summary>Jump without animating.</summary>
     public void Snap(double value)
     {
         Target = value;
-        _x0 = _v0 = 0;
+        _x0 = _v0 = _ease = 0;
         _t0 = Now;
     }
 
@@ -96,12 +119,14 @@ public sealed class SpringModel
         _x0 = x - Target;
         _v0 = v + velocity;
         _t0 = now;
+        _ease = 0;
     }
 
     /// <summary>Seconds from the start of the current segment until the spring is at rest.</summary>
     public double SettleDuration()
     {
         if (_x0 == 0 && _v0 == 0) return 0;
+        if (_ease > 0) return _ease;
         const double step = 1.0 / 240;
         for (double t = step; t < MaxDuration; t += step)
             if (IsSettledAt(_t0 + t)) return t;

@@ -26,6 +26,7 @@ public sealed class HeaderPopup : Grid
         public required FrameworkElement View;
         public required CompSpring Show;
         public required double Width;
+        public string Key = ""; // its swap spring's name in the set ("k{n}"; the blur reads it)
     }
 
     private readonly Border _dim = new(), _shadowHost = new();
@@ -72,7 +73,40 @@ public sealed class HeaderPopup : Grid
         {
             _shadowHost.Width = e.NewSize.Width;
             if (_caster != null) SoftShadow.Layout(_caster, new Vector2((float)e.NewSize.Width, (float)e.NewSize.Height));
+            LayoutBlur(e.NewSize.Width, e.NewSize.Height); // blur
         };
+        BuildBlur(); // blur
+    }
+
+    // ---- Motion blur (docs/BLUR-PLAN.md Phase A) ----------------------------------------------------------------------
+    // A layer riding on the card (its child visual: it slides and fades with it), rounded like the card. It follows the
+    // card's open / close (sharp once open; the card is invisible when closed) and the panel swaps inside it (sharp at
+    // both ends of a swap). Only reads the springs.
+    private BlurLayer _blur = null!;
+
+    private void BuildBlur()
+    {
+        _blur = new BlurLayer(_c, "popup");
+        var host = _c.CreateContainerVisual();
+        ElementCompositionPreview.SetElementChildVisual(_card, host);
+        _blur.Attach(host);
+        _blur.Follow(_open);
+        DriveBlur();
+    }
+
+    private void LayoutBlur(double w, double h)
+    {
+        var size = new Vector2((float)w, (float)h);
+        _blur.SetBounds(Vector3.Zero, size);
+        _blur.ClipRounded(Vector2.Zero, size, (float)Theme.CornerRadiusSmall);
+    }
+
+    /// <summary>The term over the card and every panel's swap spring (re-bound when panels come and go).</summary>
+    private void DriveBlur()
+    {
+        var swaps = _panels.Values.Select(p => p.Key).Select(k => BlurExpr.Between($"p.{k}")).ToArray();
+        string panels = $"({BlurExpr.Max(swaps)} * {Anim.F(BlurTuning.PopupPanel / BlurTuning.Popup)})";
+        _blur.Drive(BlurExpr.Max(BlurExpr.Appear("p.o"), panels), BlurTuning.Popup, ("p", _set));
     }
 
     /// <summary>The panel showing now (null while closed).</summary>
@@ -103,7 +137,9 @@ public sealed class HeaderPopup : Grid
         var v = Anim.VisualOf(view, translation: true);
         v.StartAnimation("Opacity", Anim.Expr(_c, $"Clamp(p.{key}, 0, 1)", ("p", _set)));
         v.StartAnimation("Translation", Anim.Expr(_c, $"Vector3((1 - Clamp(p.{key}, 0, 1)) * {Anim.F(Motion.HeaderPanelSlide)}, 0, 0)", ("p", _set)));
-        _panels[id] = new Panel { View = view, Show = show, Width = width };
+        _panels[id] = new Panel { View = view, Show = show, Width = width, Key = key };
+        _blur.Follow(show); // blur
+        DriveBlur(); // blur
     }
 
     /// <summary>Gives a panel's view back (detached, its pop-up motion cleared), e.g. it became a page.</summary>
@@ -118,6 +154,7 @@ public sealed class HeaderPopup : Grid
         v.Opacity = 1;
         v.Properties.InsertVector3("Translation", Vector3.Zero);
         p.View.IsHitTestVisible = true;
+        DriveBlur(); // blur
         return p.View;
     }
 

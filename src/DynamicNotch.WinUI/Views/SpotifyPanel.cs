@@ -111,7 +111,7 @@ public sealed class SpotifyPanel : Grid
         // Results ⇄ playlists cross-fade (a small rise on the incoming side).
         (_resultsShow, var rset) = Motions.Value(c, Motion.FadeIn, 0);
         var rv = Anim.VisualOf(_resultScroll, translation: true);
-        rv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", rset)));
+        rv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", rset)));
         rv.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - p.v) * 6, 0)", ("p", rset)));
         var pv = Anim.VisualOf(_playlistScroll, translation: true);
         pv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(1 - p.v, 0, 1)", ("p", rset)));
@@ -234,9 +234,9 @@ public sealed class SpotifyPanel : Grid
         Anim.VisualOf(iconHost).StartAnimation("Scale", Anim.Expr(c, "Vector3(1 + 0.08 * f.v, 1 + 0.08 * f.v, 1)", ("f", fset)));
         Motions.CentreOrigin(_clear);
         var cv = Anim.VisualOf(_clear);
-        cv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", cset)));
+        cv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", cset)));
         cv.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.55 + 0.45 * p.v, 0.55 + 0.45 * p.v, 1)", ("p", cset)));
-        Anim.VisualOf(_searchRing).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", sset)));
+        Anim.VisualOf(_searchRing).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", sset)));
 
         field.PointerEntered += (_, _) => _fieldHover.SetTarget(1, Motion.Hover);
         field.PointerExited += (_, _) => _fieldHover.SetTarget(0, Motion.Hover);
@@ -497,7 +497,7 @@ public sealed class SpotifyPanel : Grid
         var (show, set) = Motions.Value(c, Motion.Pop, 0);
         Motions.CentreOrigin(host);
         var v = Anim.VisualOf(host, translation: true);
-        v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+        v.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
         v.StartAnimation("Scale", Anim.Expr(c, "Vector3(0.6 + 0.4 * p.v, 0.6 + 0.4 * p.v, 1)", ("p", set)));
         v.StartAnimation("Translation", Anim.Expr(c, "Vector3(0, (1 - Clamp(p.v, 0, 1)) * 5, 0)", ("p", set)));
         host.IsHitTestVisible = false;

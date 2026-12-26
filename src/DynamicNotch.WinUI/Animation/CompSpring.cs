@@ -42,6 +42,27 @@ public sealed class CompSpring
         Play();
     }
 
+    /// <summary>A timed ease-out to <paramref name="target"/> from the current value (<see cref="SpringModel.EaseTo"/>), under
+    /// the animation style and speed settings (<see cref="Motion.Ms"/>).</summary>
+    public void EaseTo(double target, double ms, double delayMs = 0)
+    {
+        double from = _model.Value;
+        _model.EaseTo(target, Motion.Ms(ms) / 1000, delayMs > 0 ? Motion.Ms(delayMs) / 1000 : 0);
+        if (!Anim.Enabled || from == target) { Snap(target); return; }
+        var c = _target.Compositor;
+        var a = c.CreateScalarKeyFrameAnimation();
+        a.InsertKeyFrame(0, (float)from);
+        a.InsertKeyFrame(1, (float)target, Ease.Out(c));
+        a.Duration = TimeSpan.FromMilliseconds(Motion.Ms(ms));
+        if (delayMs > 0)
+        {
+            a.DelayTime = TimeSpan.FromMilliseconds(Motion.Ms(delayMs));
+            a.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay; // holds where it is until it starts
+        }
+        _target.StartAnimation(_property, a);
+        Changed?.Invoke();
+    }
+
     public void Snap(double value)
     {
         _model.Snap(value);

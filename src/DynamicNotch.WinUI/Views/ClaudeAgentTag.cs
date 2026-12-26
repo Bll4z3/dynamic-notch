@@ -235,7 +235,7 @@ internal sealed class ClaudeAgentTag
         if (on == _pinging) return;
         _pinging = on;
         if (!on) { _ping.StopAnimation("Scale"); _ping.StopAnimation("Opacity"); _ping.Opacity = 0; return; }
-        var ease = _c.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1), new Vector2(0.36f, 1));
+        var ease = DynamicNotch.Animation.Ease.Out(_c);
         var s = _c.CreateVector3KeyFrameAnimation();
         s.InsertKeyFrame(0, new Vector3((float)M.PingFrom, (float)M.PingFrom, 1));
         s.InsertKeyFrame(1, new Vector3((float)M.PingTo, (float)M.PingTo, 1), ease);
@@ -319,7 +319,7 @@ internal static class TagText
 
     public static CompositionGraphicsDevice Device(Compositor c)
     {
-        if (!Devices.TryGetValue(c, out var d)) Devices[c] = d = CanvasComposition.CreateCompositionGraphicsDevice(c, CanvasDevice.GetSharedDevice());
+        if (!Devices.TryGetValue(c, out var d)) Devices[c] = d = CanvasComposition.CreateCompositionGraphicsDevice(c, SharedCanvas.Device);
         return d;
     }
 
@@ -342,7 +342,7 @@ internal static class TagText
                 FontWeight = Microsoft.UI.Text.FontWeights.Normal,
             };
         }
-        var layout = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), text, _format, 10000, 1000);
+        var layout = new CanvasTextLayout(SharedCanvas.Device, text, _format, 10000, 1000);
         if (text.Length > 0) layout.SetCharacterSpacing(0, text.Length, 0, (float)(M.TagFont * M.TagLetterSpacing), 0);
         return layout;
     }

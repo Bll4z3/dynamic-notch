@@ -197,17 +197,17 @@ internal sealed class LyricLineView : LyricRow
         shapes.Shapes.Add(shape);
         ElementCompositionPreview.SetElementChildVisual(_rippleHost, shapes);
         float reach = Math.Max(size.X, size.Y) * 1.1f;
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.6f), new Vector2(0.25f, 1f));
+        var ease = Ease.Out(c);
         var grow = c.CreateVector2KeyFrameAnimation();
         grow.InsertKeyFrame(0, new Vector2(6, 6));
         grow.InsertKeyFrame(1, new Vector2(reach, reach), ease);
-        grow.Duration = TimeSpan.FromMilliseconds(520);
+        grow.Duration = TimeSpan.FromMilliseconds(Motion.Ms(520));
         circle.StartAnimation("Radius", grow);
         var fade = c.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(0, 1);
         fade.InsertKeyFrame(0.35f, 0.9f);
         fade.InsertKeyFrame(1, 0, ease);
-        fade.Duration = TimeSpan.FromMilliseconds(620);
+        fade.Duration = TimeSpan.FromMilliseconds(Motion.Ms(620));
         shapes.StartAnimation("Opacity", fade);
         _hoverSpring.Impulse(4); // a tiny flash of the highlight
     }

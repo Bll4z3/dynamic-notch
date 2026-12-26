@@ -32,7 +32,7 @@ public static class MascotMotion
     public const double LeaveSpin = 1.6;
     /// <summary>The main ghost's swell on an arrival and the ring flash in the agent's colour.</summary>
     public const double BumpDur = 0.6, BumpAmount = 0.08, FlashDur = 0.9;
-    public const double PulsePeriod = 1.6, GlowPeriod = 2.4, PingPeriod = 1.8;
+    public const double PulsePeriod = 1.6, PingPeriod = 1.8;
     public const double BobAmp = 3, BobFreq = 2.4, BobPhase = 1.7, PulsePhase = 0.33;
     /// <summary>Depth: scale 0.8→1.1, opacity 0.6→1; hover: +15 % and others dimmed by 65 %.</summary>
     public const double DepthScale0 = 0.8, DepthScaleRange = 0.3, DepthOpacity0 = 0.6, DepthOpacityRange = 0.4;
@@ -40,13 +40,20 @@ public static class MascotMotion
     /// <summary>Dash patterns (SVG units) and how fast they flow (px/s).</summary>
     public const double RingDashFlow = 6, LineDashFlow = 8;
     public const double LineOpacity = 0.3, LineHoverOpacity = 0.5;
-    public const double GlowR0 = 28, GlowRGrow = 18, GlowOpacity = 0.28, GlowAloneOpacity = 0.6, GlowStroke = 1.5;
-    public const double FlashR0 = 20, FlashRGrow = 40, FlashOpacity = 0.7, FlashStroke = 1.5;
+    /// <summary>
+    /// Pixel sparks (not in the spec: they replace its pulsing glow ring and arrival flash ring, asked for). Little squares
+    /// in the main ghost's colour drift up around it; distances are in its own unscaled DIPs, so they keep to its size.
+    /// </summary>
+    public const int Sparks = 7;
+    public const double SparkPeriod = 2.8, SparkSize = 3.6, SparkSpread = 62, SparkFrom = 34, SparkRise = 84, SparkOpacity = 0.75;
+    /// <summary>How many of them there are to see: all while it works, fainter while idle, none asleep (eased at this rate, 1/s).</summary>
+    public const double SparkIdle = 0.5, SparkRate = 4;
+    /// <summary>An agent arriving: a burst of squares in the agent's colour flies out from the main ghost (DIPs).</summary>
+    public const int BurstSparks = 10;
+    public const double BurstR0 = 22, BurstGrow = 40, BurstSize = 3, BurstOpacity = 0.9;
     public const double PulseR = 2.5;
-    /// <summary>The expanding rings' soft glow (not in the spec, asked for): stroke width and blur (DIPs) under the line, and how much stronger than the line it starts.</summary>
-    public const double HaloWidth = 6, HaloBlur = 4, HaloGain = 1.6;
-    /// <summary>The glow ring takes the main ghost's colour, easing to a new one at this rate (1/s; ~150 ms, like the sprite's cross-fade).</summary>
-    public const double GlowColourRate = 14;
+    /// <summary>The sparks take the main ghost's colour, easing to a new one at this rate (1/s; ~150 ms, like the sprite's cross-fade).</summary>
+    public const double SparkColourRate = 14;
     /// <summary>Tag offset under the agent (× its scale) and the slide-up while it fades in.</summary>
     public const double TagDrop = 12, TagSlide = 6;
 
@@ -74,7 +81,7 @@ public static class MascotMotion
     public const int TagDwellMs = 1200;
 
     // ---- Colours ----
-    public static readonly Color Ring = C(0x2E, 0x2E, 0x2E), Glow = C(0x37, 0x8A, 0xDD);
+    public static readonly Color Ring = C(0x2E, 0x2E, 0x2E);
     public static readonly Color TagFill = Color.FromArgb((byte)Math.Round(0.86 * 255), 26, 26, 26);
     public static readonly Color TagBorder = Color.FromArgb((byte)Math.Round(0.08 * 255), 255, 255, 255);
     public static readonly Color TagText = C(0xE8, 0xE8, 0xE8);
@@ -107,7 +114,7 @@ public static class MascotMotion
     // ---- Modes ----
     /// <summary>Windows animations off or the Reduced feel: no orbit movement, instant transitions, static sprites.</summary>
     public static bool Static => DevStatic || !Animation.Anim.Enabled || Design.Motion.Feel == "reduced";
-    /// <summary>Performance mode: the orbit at ~30 fps, no glow, pulse dots, ping or tag blur.</summary>
+    /// <summary>Performance mode: the orbit at ~30 fps, no sparks, pulse dots, ping or tag blur.</summary>
     public static bool Low => DevLow || Design.Motion.LowPower;
     /// <summary>Dev (the mascot lab's --static / --low): act as if animations were off / performance mode were on.</summary>
     public static bool DevStatic { get; set; }

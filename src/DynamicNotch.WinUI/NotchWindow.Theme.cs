@@ -52,6 +52,7 @@ public sealed partial class NotchWindow
             UpdateState();
         }
         if (parts.HasFlag(ThemeService.Part.Layout)) PositionWindow();
+        if (parts.HasFlag(ThemeService.Part.Motion)) _frame?.ApplyPageTransition(); // Page change: depth, slide or smooth
         if (parts.HasFlag(ThemeService.Part.Lyrics))
         {
             Vm.Lyrics.ApplySettings(s); // text size, word-by-word, sync offset, closed-notch line: all live

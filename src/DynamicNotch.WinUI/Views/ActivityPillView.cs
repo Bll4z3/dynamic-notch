@@ -41,6 +41,7 @@ public sealed class ActivityPillView : Grid
     private readonly CompositionPropertySet _p;
     private readonly CompSpring _shackle, _click, _upper, _rays, _glowLevel, _iconPop;
     private readonly List<CompSpring> _blocks = new();
+    private readonly List<Microsoft.UI.Composition.Visual> _blockVisuals = new(); // blur: read-only
     private readonly DispatcherQueueTimer _swap, _count;
     private ActivityKind? _kind;
     private Activity? _pendingSwap;
@@ -213,11 +214,12 @@ public sealed class ActivityPillView : Grid
         {
             var v = Anim.VisualOf(el, translation: true);
             var (spring, set) = Motions.Value(c, Motion.FadeIn, 0);
-            v.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", set)));
+            v.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", set)));
             var rise = Anim.Expr(c, "Vector3(0, (1 - p.v) * R, 0)", ("p", set));
             rise.SetScalarParameter("R", (float)Motion.ActivityRise);
             v.StartAnimation("Translation", rise);
             _blocks.Add(spring);
+            _blockVisuals.Add(v); // blur
         }
 
         _swap = DispatcherQueue.GetForCurrentThread().CreateTimer();
@@ -232,6 +234,10 @@ public sealed class ActivityPillView : Grid
     }
 
     public Activity? Current { get; private set; }
+    /// <summary>The three staggered blocks' springs (icon, centre, value), read-only: the motion blur follows them.</summary>
+    public IReadOnlyList<CompSpring> BlockSprings => _blocks;
+    /// <summary>The three blocks' visuals (their Opacity is the block's fade), read-only: the motion blur reads them.</summary>
+    public IReadOnlyList<Microsoft.UI.Composition.Visual> BlockVisuals => _blockVisuals;
     /// <summary>The level track (its hover keeps the pill open; dragging sets the real value).</summary>
     public LevelTrack Track => _track;
 
@@ -287,7 +293,7 @@ public sealed class ActivityPillView : Grid
         for (int i = 0; i < _blocks.Count; i++)
         {
             _blocks[i].Snap(0);
-            _blocks[i].SetTarget(1, Motion.FadeIn, i * Motion.ActivityStaggerMs / 1000.0);
+            _blocks[i].SetTarget(1, Motion.FadeIn, i * Motion.ActivityStaggerMs / 1000.0 * Motion.StaggerScale);
         }
     }
 
@@ -340,7 +346,7 @@ public sealed class ActivityPillView : Grid
         if (!Anim.Enabled || !(low || charging)) return;
         var v = Anim.VisualOf(_icon);
         var c = v.Compositor;
-        var ease = c.CreateCubicBezierEasingFunction(new Vector2(0.3f, 0.6f), new Vector2(0.4f, 1f));
+        var ease = Ease.Out(c);
         _powerMotion = true;
         if (charging)
         {
@@ -350,7 +356,7 @@ public sealed class ActivityPillView : Grid
             twist.InsertKeyFrame(0.4f, 11, ease);
             twist.InsertKeyFrame(0.62f, -5, ease);
             twist.InsertKeyFrame(1, 0, ease);
-            twist.Duration = TimeSpan.FromMilliseconds(460);
+            twist.Duration = TimeSpan.FromMilliseconds(Motion.Ms(460));
             twist.DelayTime = TimeSpan.FromMilliseconds(90);
             v.StartAnimation("RotationAngleInDegrees", twist);
             var flash = c.CreateScalarKeyFrameAnimation();
@@ -358,7 +364,7 @@ public sealed class ActivityPillView : Grid
             flash.InsertKeyFrame(0.2f, 0.45f, ease);
             flash.InsertKeyFrame(0.45f, 1, ease);
             flash.InsertKeyFrame(1, 1);
-            flash.Duration = TimeSpan.FromMilliseconds(420);
+            flash.Duration = TimeSpan.FromMilliseconds(Motion.Ms(420));
             flash.DelayTime = TimeSpan.FromMilliseconds(90);
             v.StartAnimation("Opacity", flash);
         }
@@ -368,7 +374,7 @@ public sealed class ActivityPillView : Grid
             pulse.InsertKeyFrame(0, 1);
             pulse.InsertKeyFrame(0.5f, 0.4f, ease);
             pulse.InsertKeyFrame(1, 1, ease);
-            pulse.Duration = TimeSpan.FromMilliseconds(900);
+            pulse.Duration = TimeSpan.FromMilliseconds(Motion.Ms(900));
             pulse.IterationCount = 3;
             pulse.IterationBehavior = AnimationIterationBehavior.Count;
             pulse.DelayTime = TimeSpan.FromMilliseconds(150);

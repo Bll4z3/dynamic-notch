@@ -130,11 +130,11 @@ public sealed class NextSongView : Grid
         av.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v * 1.6, 0, 1)", ("p", artSet)));
         (_textIn, var textSet) = Motions.Value(c, Motion.FadeIn, 1);
         var tv = Anim.VisualOf(_text, translation: true);
-        tv.StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", textSet)));
+        tv.StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", textSet)));
         tv.StartAnimation("Translation", Anim.Expr(c, "Vector3((1 - p.v) * -10, (1 - p.v) * 4, 0)", ("p", textSet)));
         (_washIn, var washSet) = Motions.Value(c, Motion.GlowDim, 1);
-        Anim.VisualOf(_wash).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1) * 0.62", ("p", washSet)));
-        Anim.VisualOf(_tint).StartAnimation("Opacity", Anim.Expr(c, "Clamp(p.v, 0, 1)", ("p", washSet)));
+        Anim.VisualOf(_wash).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v") + " * 0.62", ("p", washSet)));
+        Anim.VisualOf(_tint).StartAnimation("Opacity", Anim.Expr(c, Anim.Fade("p.v"), ("p", washSet)));
 
         _swap = DispatcherQueue.GetForCurrentThread().CreateTimer();
         _swap.IsRepeating = false;
@@ -172,7 +172,7 @@ public sealed class NextSongView : Grid
         _artIn.Snap(0);
         _artIn.SetTarget(1, Motion.Pop);
         _textIn.Snap(0);
-        _textIn.SetTarget(1, Motion.FadeIn, Motion.ActivityStaggerMs * 2 / 1000.0);
+        _textIn.SetTarget(1, Motion.FadeIn, Motion.ActivityStaggerMs * 2 / 1000.0 * Motion.StaggerScale);
     }
 
     private async void Build(Activity a)

@@ -40,7 +40,7 @@ public sealed class MascotFrameCache
     private MascotFrameCache(Compositor c)
     {
         _c = c;
-        _device = CanvasComposition.CreateCompositionGraphicsDevice(c, CanvasDevice.GetSharedDevice());
+        _device = CanvasComposition.CreateCompositionGraphicsDevice(c, Views.SharedCanvas.Device);
         _device.RenderingDeviceReplaced += (_, _) =>
         {
             foreach (var a in _atlases.Values) try { Draw(a); } catch { }
@@ -110,7 +110,7 @@ public sealed class MascotFrameCache
         var queue = new Queue<(byte, byte, byte)>(sprites);
         void Next()
         {
-            if (queue.Count == 0) return;
+            if (queue.Count == 0) { Views.SharedCanvas.TrimSoon(); return; }
             var (s, w, h) = queue.Dequeue();
             try { AtlasFor(s, w, h); } catch (Exception ex) { App.LogError(ex); }
             q.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Next);
